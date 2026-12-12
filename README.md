@@ -14,6 +14,14 @@ pnpm studio      # 启动可视化编辑器 → http://localhost:4321
 pnpm chart       # 图表引擎样稿出图 → out-chart/
 ```
 
+一键自检（环境 → 编译 → 四平台双次渲染确定性，跨平台）：
+
+```bash
+bash scripts/verify.sh
+```
+
+**macOS 测试机**见 [macOS-测试指南.md](macOS-测试指南.md)：Playwright 浏览器缓存路径、思源 CJK 字体安装、确定性的跨机边界、`PLAYWRIGHT_CHROMIUM_PATH` 复用系统 Chrome，都写在里面。引擎已支持 macOS 平台自动发现 Chromium。
+
 ## 可视化 Studio
 
 零构建的本地 Web 编辑器：左侧写 Markdown，右侧实时预览卡片，切换主题/平台，一键导出。

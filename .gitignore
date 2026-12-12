@@ -13,3 +13,4 @@ themes-export*.json
 *.pdf
 *.log
 .DS_Store
+.verify/

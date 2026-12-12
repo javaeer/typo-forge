@@ -120,28 +120,41 @@ async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: Desig
   console.warn(`  ⚠ 第 ${pageNo} 页在 ${max} 次降级后仍偏密，建议拆分内容`);
 }
 
-// 自动发现可用的 Chromium：环境变量 → Playwright 自带 → 缓存目录扫描
+// 自动发现可用的 Chromium：环境变量 → Playwright 自带 → 缓存目录扫描（跨平台）
 function findChromium(): string | undefined {
   if (process.env.PLAYWRIGHT_CHROMIUM_PATH && fs.existsSync(process.env.PLAYWRIGHT_CHROMIUM_PATH)) {
     return process.env.PLAYWRIGHT_CHROMIUM_PATH;
   }
-  // Playwright 期望的默认路径
+  // Playwright 期望的默认路径（标准 playwright install 后必然命中）
   try {
     const expected = chromium.executablePath();
     if (fs.existsSync(expected)) return expected;
   } catch { /* ignore */ }
-  // 扫描缓存里已安装的其他版本（headless shell 优先）
-  const cache = path.join(process.env.HOME || '/root', '.cache', 'ms-playwright');
+  // 扫描缓存里已安装的其他版本（应对版本错配）
+  const home = process.env.HOME || '/root';
+  const cache = process.platform === 'darwin'
+    ? path.join(home, 'Library', 'Caches', 'ms-playwright')
+    : path.join(home, '.cache', 'ms-playwright');
   if (fs.existsSync(cache)) {
     const dirs = fs.readdirSync(cache).sort().reverse();
+    // 每个平台的候选相对路径（headless shell 优先）
+    const rels = process.platform === 'darwin'
+      ? [
+          'chrome-headless-shell-mac-arm64/chrome-headless-shell',
+          'chrome-headless-shell-mac-x64/chrome-headless-shell',
+          'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
+        ]
+      : [
+          'chrome-headless-shell-linux64/chrome-headless-shell',
+          'chrome-linux/chrome',
+          'chrome-linux64/chrome',
+        ];
     for (const d of dirs) {
       if (!d.startsWith('chromium')) continue;
-      const candidates = [
-        path.join(cache, d, 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
-        path.join(cache, d, 'chrome-linux', 'chrome'),
-        path.join(cache, d, 'chrome-linux64', 'chrome'),
-      ];
-      for (const c of candidates) if (fs.existsSync(c)) return c;
+      for (const r of rels) {
+        const c = path.join(cache, d, ...r.split('/'));
+        if (fs.existsSync(c)) return c;
+      }
     }
   }
   return undefined;
