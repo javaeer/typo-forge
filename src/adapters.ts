@@ -3,8 +3,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ContentIR, DesignToken, LayoutPlan, RenderManifest } from './types';
 import { renderSlot, renderPages, renderPDF } from './renderer';
+import { chartToSVG, chartHeight } from './chart/render';
 
 export type Platform = 'xhs' | 'wechat' | 'x' | 'pdf';
+
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
 export function supportedPlatforms(): string[] {
   return ['xhs', 'wechat', 'x', 'pdf'];
@@ -55,6 +60,16 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
       case 'divider':
         parts.push(`<hr style="${style.hr}">`);
         break;
+      case 'chart-bar': case 'chart-line': case 'chart-timeline': case 'chart-pie': case 'chart-stacked-bar': {
+        if (block.chart) {
+          const w = token.canvas.width - 120;
+          const h = chartHeight(block.chart, token);
+          const svg = chartToSVG(block.chart, token, w, h);
+          // 公众号内联 SVG；外容器固定宽度保证缩放
+          parts.push(`<section style="margin:0 0 28px;overflow:hidden;">${svg}<p style="font-size:${b - 4}px;color:${token.color.muted};text-align:center;margin:8px 0 0;">图：${esc(block.chart.options.title || block.chart.series.map((s) => s.name).join(' / '))}</p></section>`);
+        }
+        break;
+      }
       case 'callout':
         parts.push(`<blockquote style="background:${token.color.surface};border:1px solid ${token.color.border};border-top:6px solid ${token.color.accent};padding:32px;border-radius:${token.radius}px;font-size:${b}px;line-height:${token.type.lineHeight};margin:0 0 28px;">${safe}</blockquote>`);
         break;
@@ -91,6 +106,16 @@ export function adaptX(ir: ContentIR, maxWeight = 280): Tweet[] {
   const units: string[] = [];
   for (const b of ir.blocks) {
     if (b.type === 'divider') continue;
+    // 图表块：X 不支持矢量图，转成可读的数据摘要（数值真实、不改写）
+    if (b.type === 'chart' && b.chart) {
+      const spec = b.chart;
+      const head = spec.options.title ? `【图】${spec.options.title}` : '【图】数据';
+      const rows = spec.categories.map((cat, i) =>
+        `${cat}: ${spec.series.map((s, j) => `${s.name} ${spec.values[j][i]}`).join('，')}`
+      );
+      units.push([head, ...rows].join('\n'));
+      continue;
+    }
     const plain = b.text.replace(/<[^>]+>/g, '');
     if (b.items) {
       b.items.forEach((it, i) => units.push(`${b.ordered ? `${i + 1}.` : '•'} ${it.replace(/<[^>]+>/g, '')}`));
@@ -186,7 +211,7 @@ export function buildManifest(
 ): RenderManifest {
   return {
     engine: 'TypoForge',
-    version: '0.3.0',
+    version: '0.4.0',
     theme: opts.theme,
     platform: opts.platform,
     input: opts.source || 'stdin',

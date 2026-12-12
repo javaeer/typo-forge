@@ -22,6 +22,14 @@ export function annotate(block: Block, plugins: Plugin[] = []): Annotation {
   if (block.type === 'code') features.push('has-code');
   if ((block.items || []).length > 3) features.push('dense');
 
+  // 图表块：独立语义，不套用文本规则（施工图 §2 理解层）
+  if (block.type === 'chart' && block.chart) {
+    features.push('has-chart', 'chart-' + block.chart.type);
+    const intent: Intent = block.chart.type === 'timeline' ? 'sequence' : 'compare';
+    const density = Math.min(1, block.chart.categories.length / 40);
+    return applyAnnotatePlugins(block, { intent, density, depth: 0, features }, plugins);
+  }
+
   let intent: Intent;
   if (block.type === 'heading') intent = 'define';
   else if (block.type === 'quote' || block.type === 'code') intent = 'evidence';

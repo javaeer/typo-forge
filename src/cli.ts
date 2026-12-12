@@ -5,6 +5,7 @@ import * as path from 'path';
 import { compileAndRender, compileToPlan, loadTheme } from './compiler';
 import { parseMarkdown } from './parser';
 import { supportedPlatforms } from './adapters';
+import { parseChart, chartToSVG, chartHeight } from './chart';
 
 const args = process.argv.slice(2);
 const cmd = args[0];
@@ -31,6 +32,8 @@ async function main() {
   typoforge theme <list|export|import|validate> ...
   typoforge brand <list|init>
   typoforge plugins
+  typoforge chart check  <file.md>       # 只校验图表块契约
+  typoforge chart preview <file.md>      # 输出图表 SVG 到 stdout
 
 选项:
   --theme      主题 id 或 JSON 路径（editorial / swiss）
@@ -103,6 +106,36 @@ async function main() {
     const list = loadPlugins();
     console.log(list.length ? list.map((p: any) => `  · ${p.name}`).join('\n') : '  (暂无插件，在 plugins/ 下创建 .js)');
     return;
+  }
+
+  if (cmd === 'chart') {
+    const sub = args[1];
+    const chartFile = args[2];
+    if (!chartFile || !fs.existsSync(chartFile)) {
+      console.error('用法：chart check <file.md> | chart preview <file.md>');
+      process.exit(1);
+    }
+    const src = fs.readFileSync(chartFile, 'utf-8');
+    const token = loadTheme(arg('--theme', 'editorial'));
+    const ir = parseMarkdown(src, chartFile);
+    const charts = ir.blocks.filter((b) => b.type === 'chart');
+    if (sub === 'check') {
+      console.log(`图表体检 · ${path.basename(chartFile)}`);
+      console.log(`  图表块：${charts.length}`);
+      charts.forEach((b, i) => {
+        const c = b.chart!;
+        console.log(`  ${i + 1}. ${c.type.padEnd(12)} ${c.categories.length} 类 / ${c.series.length} 系列 / ${c.series.map((s) => s.name).join(',')}`);
+      });
+      console.log('  ✓ 全部图表契约校验通过（解析阶段已逐值校验）');
+      return;
+    }
+    if (sub === 'preview') {
+      const out = charts.map((b) => chartToSVG(b.chart!, token, 900, chartHeight(b.chart!, token))).join('\n');
+      process.stdout.write(out || '<!-- 无图表块 -->\n');
+      return;
+    }
+    console.error('用法：chart check <file.md> | chart preview <file.md>');
+    process.exit(1);
   }
 
   if (cmd === 'selftest') {

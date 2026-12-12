@@ -1,6 +1,7 @@
 // ① 内容层：Markdown → ContentIR
 // 纯函数、无 IO、无正则魔法之外的依赖，保证确定性。
 import { ContentIR, Block } from './types';
+import { parseChart } from './chart/parse';
 
 function inline(text: string): string {
   // 仅做安全的行内转换，不做内容改写
@@ -22,7 +23,7 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
   while (i < lines.length) {
     const line = lines[i];
 
-    // 代码块
+    // 代码块 / 图表块
     if (/^```/.test(line)) {
       const start = i;
       const lang = line.slice(3).trim();
@@ -30,7 +31,14 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
       i++;
       while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
       if (i < lines.length) i++; // 跳过收尾 ```
-      blocks.push({ id: id(), type: 'code', text: buf.join('\n'), lang, src: { start, end: i - 1 } });
+      const raw = buf.join('\n');
+      // 图表块：```chart bar / ```chart:pie —— 解析失败明确抛错，不静默降级
+      if (/^chart\b|^chart:/i.test(lang)) {
+        const chart = parseChart(raw, lang);
+        blocks.push({ id: id(), type: 'chart', text: raw, lang, chart, src: { start, end: i - 1 } });
+      } else {
+        blocks.push({ id: id(), type: 'code', text: raw, lang, src: { start, end: i - 1 } });
+      }
       continue;
     }
     // 标题

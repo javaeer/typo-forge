@@ -4,6 +4,7 @@ import { chromium, Page } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
 import { LayoutSlot, DesignToken } from './types';
+import { chartToSVG, chartHeight } from './chart/render';
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -16,8 +17,15 @@ export function safeHtml(s: string): string {
     .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, '<code class="inline">$1</code>');
 }
 
-export function renderSlot(slot: LayoutSlot): string {
+export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): string {
   const { variant, block } = slot;
+  // 图表块：确定性 SVG 直出，宽度=内容区宽，高度与估算同源
+  if (variant.startsWith('chart-') && block.chart && token) {
+    const w = Math.round((token.canvas.width - token.space.cardPadding * 2) * scale);
+    const h = Math.round(chartHeight(block.chart, token) * scale);
+    const svg = chartToSVG(block.chart, token, w, h);
+    return `<div class="slot chart-slot">${svg}</div>`;
+  }
   switch (variant) {
     case 'cover':
       return `<div class="slot cover"><div class="kicker">FEATURE / 专题</div><h1>${safeHtml(block.text)}</h1><div class="cover-rule"></div></div>`;
@@ -41,7 +49,7 @@ export function renderSlot(slot: LayoutSlot): string {
 }
 
 export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
-  const body = slots.map(renderSlot).join('\n');
+  const body = slots.map((s) => renderSlot(s, token, scale)).join('\n');
   const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
     * { margin:0; padding:0; box-sizing:border-box; }
@@ -83,6 +91,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       border-top:6px solid ${token.color.accent}; padding:${Math.round(32 * scale)}px;
       font-size:${b}px; line-height:${token.type.lineHeight}; border-radius:${token.radius}px; }
     .divider { border:none; border-top:2px solid ${token.color.border}; margin:24px 0; }
+    .chart-slot svg { display:block; width:100%; height:auto; }
     .footer { position:absolute; bottom:40px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       border-top:1px solid ${token.color.border}; padding-top:16px; font-family:"Noto Sans CJK SC",sans-serif; }

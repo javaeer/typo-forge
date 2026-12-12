@@ -9,7 +9,7 @@ import { dispatch, buildManifest, Platform } from './adapters';
 import { loadPlugins } from './plugin';
 import { loadBrand, applyBrand } from './ecosystem';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 
 export function loadTheme(idOrPath: string, brand?: string): DesignToken {
   const direct = path.resolve(idOrPath);

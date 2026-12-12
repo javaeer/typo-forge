@@ -7,8 +7,9 @@ import * as path from 'path';
 import { compileToPlan, compileAndRender, loadTheme } from './compiler';
 import { buildHTML } from './renderer';
 import { supportedPlatforms } from './adapters';
+import { parseChart, chartToSVG, chartHeight } from './chart';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 // stdio 协议：所有日志走 stderr，绝不污染 stdout
 const log = (...args: unknown[]) => process.stderr.write(`[typoforge-mcp] ${args.join(' ')}\n`);
@@ -59,6 +60,21 @@ const TOOLS = [
     description: '列出可用的设计系统主题。',
     inputSchema: { type: 'object', properties: {} },
   },
+  {
+    name: 'typoforge_chart',
+    description: '把 CSV/JSON 数据渲染成确定性 SVG 图表（bar/line/pie/timeline/stacked-bar），配色与主题同源。零 AI、纯规则、矢量直出。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['bar', 'line', 'pie', 'timeline', 'stacked-bar'], description: '图表类型，默认 bar' },
+        data: { type: 'string', description: 'CSV 文本（首行表头）或 JSON 字符串' },
+        theme: { type: 'string', description: '主题 id，默认 editorial' },
+        title: { type: 'string', description: '图表标题（可选）' },
+        width: { type: 'number', description: 'SVG 宽度，默认 900' },
+      },
+      required: ['data'],
+    },
+  },
 ];
 
 // 调用工具期间静默 compiler 的 stdout 日志
@@ -96,6 +112,20 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<{ 
           2
         ),
       };
+    }
+    case 'typoforge_chart': {
+      const token = loadTheme(String(args.theme || 'editorial'));
+      const type = String(args.type || 'bar');
+      const data = String(args.data || '');
+      let raw = data;
+      if (args.title && !/^\s*[{[]/.test(data)) {
+        raw = `title=${args.title}\n${data}`;
+      }
+      const spec = parseChart(raw, 'chart ' + type);
+      const w = Number(args.width || 900);
+      const h = chartHeight(spec, token);
+      const svg = chartToSVG(spec, token, w, h);
+      return { text: JSON.stringify({ type: spec.type, categories: spec.categories.length, series: spec.series.length, width: w, height: h, svg }, null, 2) };
     }
     case 'typoforge_render': {
       const outDir = path.resolve(process.cwd(), String(args.outDir || 'output/mcp'));
@@ -190,6 +220,21 @@ export function startMCP(): void {
               name: 'typoforge_themes',
               description: '列出可用的设计系统主题',
               inputSchema: { type: 'object', properties: {} },
+            },
+            {
+              name: 'typoforge_chart',
+              description: '把 CSV/JSON 渲染成确定性 SVG 图表（bar/line/pie/timeline/stacked-bar），配色与主题同源，零AI矢量直出。',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  type: { type: 'string', enum: ['bar', 'line', 'pie', 'timeline', 'stacked-bar'], description: '图表类型，默认 bar' },
+                  data: { type: 'string', description: 'CSV 文本（首行表头）或 JSON 字符串' },
+                  theme: { type: 'string', description: '主题 id，默认 editorial' },
+                  title: { type: 'string', description: '图表标题（可选）' },
+                  width: { type: 'number', description: 'SVG 宽度，默认 900' },
+                },
+                required: ['data'],
+              },
             },
           ],
         };

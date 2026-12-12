@@ -1,6 +1,6 @@
 {
   "name": "typoforge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "确定性、纯规则的图文排版引擎 —— 一次创作，多端出版",
   "license": "MIT",
   "bin": {
@@ -12,7 +12,8 @@
     "demo": "node dist/cli.js render examples/demo.md --platform xhs --theme editorial -o output",
     "check": "node dist/cli.js check examples/demo.md",
     "test": "node dist/cli.js selftest",
-    "studio": "node dist/cli.js studio"
+    "studio": "node dist/cli.js studio",
+    "chart": "node dist/cli.js render examples/chart-demo.md --platform xhs -o out-chart"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

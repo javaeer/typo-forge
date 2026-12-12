@@ -1,4 +1,5 @@
 // TypoForge 核心数据模型 —— 层间唯一契约
+import type { ChartSpec } from './chart/types';
 
 export type BlockType =
   | 'heading'
@@ -6,7 +7,8 @@ export type BlockType =
   | 'list'
   | 'quote'
   | 'code'
-  | 'divider';
+  | 'divider'
+  | 'chart';
 
 export type Intent = 'define' | 'compare' | 'sequence' | 'evidence' | 'narrate';
 
@@ -32,6 +34,7 @@ export interface Block {
   lang?: string;           // code 语言
   annotate?: Annotation;
   src?: SourceRange;       // 回溯源码位置（双向绑定用）
+  chart?: ChartSpec;       // 图表块的结构化数据（type==='chart' 时存在）
 }
 
 export interface ContentIR {

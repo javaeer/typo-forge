@@ -1,6 +1,7 @@
 // ③+④ 设计层 + 排版引擎：版式决策、高度估算、分页
 import { Block, DesignToken, LayoutPlan, LayoutSlot } from './types';
 import { Plugin, applyVariantPlugins } from './plugin';
+import { chartHeight } from './chart/render';
 
 export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   const a = block.annotate;
@@ -12,6 +13,7 @@ export function decideVariant(block: Block, plugins: Plugin[] = []): string {
       case 'list': variant = a.intent === 'sequence' ? 'numbered-list' : 'bullet-list'; break;
       case 'quote': variant = 'pull-quote'; break;
       case 'code': variant = 'code-block'; break;
+      case 'chart': variant = 'chart-' + (block.chart?.type || 'bar'); break;
       case 'divider': variant = 'divider'; break;
       case 'paragraph': variant = a.intent === 'evidence' ? 'callout' : 'prose'; break;
       default: variant = 'prose';
@@ -25,6 +27,10 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
   const { block, variant } = slot;
   const [small, , body, heading, title] = token.type.scale;
   const pad = token.space.cardPadding;
+  // 图表块：与渲染共用同一高度公式，保证估算=实绘
+  if (variant.startsWith('chart-') && block.chart) {
+    return chartHeight(block.chart, token) + pad * 0.5;
+  }
   switch (variant) {
     case 'cover':
       return 420;
