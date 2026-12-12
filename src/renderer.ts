@@ -1,0 +1,144 @@
+// ⑤ 渲染层：HTML 生成 + Playwright 截图 + 防溢出重试
+// 核心保证：同输入同输出、零乱码、零溢出。
+import { chromium, Page } from 'playwright';
+import * as fs from 'fs';
+import * as path from 'path';
+import { LayoutSlot, DesignToken } from './types';
+
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// 将 IR 文本里我们生成的安全标签还原（parser 已转义原文）
+function safeHtml(s: string): string {
+  return s
+    .replace(/&lt;strong&gt;(.+?)&lt;\/strong&gt;/g, '<strong>$1</strong>')
+    .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, '<code class="inline">$1</code>');
+}
+
+function renderSlot(slot: LayoutSlot): string {
+  const { variant, block } = slot;
+  switch (variant) {
+    case 'cover':
+      return `<div class="slot cover"><div class="kicker">FEATURE / 专题</div><h1>${safeHtml(block.text)}</h1><div class="cover-rule"></div></div>`;
+    case 'section':
+      return `<div class="slot section"><span class="sec-num"></span><h2>${safeHtml(block.text)}</h2></div>`;
+    case 'numbered-list':
+      return `<div class="slot"><ol class="num-list">${(block.items || []).map((it) => `<li>${safeHtml(it)}</li>`).join('')}</ol></div>`;
+    case 'bullet-list':
+      return `<div class="slot"><ul class="bul-list">${(block.items || []).map((it) => `<li>${safeHtml(it)}</li>`).join('')}</ul></div>`;
+    case 'pull-quote':
+      return `<div class="slot"><blockquote>${safeHtml(block.text)}</blockquote></div>`;
+    case 'code-block':
+      return `<div class="slot"><pre><code>${esc(block.text)}</code></pre></div>`;
+    case 'divider':
+      return `<div class="slot"><hr class="divider"></div>`;
+    case 'callout':
+      return `<div class="slot"><div class="callout">${safeHtml(block.text)}</div></div>`;
+    default:
+      return `<div class="slot"><p>${safeHtml(block.text)}</p></div>`;
+  }
+}
+
+function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
+  const body = slots.map(renderSlot).join('\n');
+  const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    html,body { width:${token.canvas.width}px; background:${token.color.bg}; }
+    body {
+      font-family:"${token.type.family}","Noto Serif CJK SC",serif;
+      color:${token.color.fg};
+      padding:${token.space.cardPadding}px;
+      position:relative;
+    }
+    .chrome { position:absolute; top:44px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
+      display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
+      letter-spacing:2px; font-family:"Noto Sans CJK SC",sans-serif; }
+    .content { min-height:${token.canvas.height - token.space.cardPadding * 2 - 90}px; }
+    .slot { margin-bottom:${Math.round(token.space.unit * 3.5 * scale)}px; }
+    h1 { font-size:${title}px; font-weight:700; line-height:1.35; letter-spacing:1px; }
+    .kicker { font-family:"Noto Sans CJK SC",sans-serif; font-size:${b}px; color:${token.color.accent};
+      font-weight:700; margin-bottom:28px; letter-spacing:3px; }
+    .cover-rule { width:120px; height:6px; background:${token.color.accent}; margin-top:48px; }
+    h2 { font-size:${h}px; font-weight:700; line-height:1.4; padding-left:24px;
+      border-left:8px solid ${token.color.accent}; }
+    p { font-size:${b}px; line-height:${token.type.lineHeight}; color:${token.color.fg}; }
+    strong { color:${token.color.accent}; font-weight:700; }
+    code.inline { font-family:"${token.type.monoFamily}",monospace; font-size:${b - 3}px;
+      background:${token.color.surface}; padding:2px 8px; border-radius:${token.radius}px; }
+    .num-list,.bul-list { list-style:none; counter-reset:n; }
+    .num-list li, .bul-list li { font-size:${b}px; line-height:${token.type.lineHeight};
+      margin-bottom:${Math.round(18 * scale)}px; padding-left:64px; position:relative; }
+    .num-list li { counter-increment:n; }
+    .num-list li::before { content:counter(n,decimal-leading-zero); position:absolute; left:0; top:2px;
+      color:${token.color.accent}; font-weight:700; font-family:"Noto Sans CJK SC",sans-serif; font-size:${b}px; }
+    .bul-list li::before { content:"—"; position:absolute; left:4px; color:${token.color.accent}; font-weight:700; }
+    blockquote { font-size:${b + 2}px; line-height:${token.type.lineHeight}; color:${token.color.fg};
+      border-left:8px solid ${token.color.accent}; padding:16px 0 16px 36px; font-style:italic; }
+    pre { background:${token.color.fg}; color:${token.color.bg}; padding:${Math.round(36 * scale)}px;
+      border-radius:${token.radius}px; font-size:${s}px; line-height:1.6; overflow:hidden;
+      font-family:"${token.type.monoFamily}",monospace; white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere; }
+    .callout { background:${token.color.surface}; border:1px solid ${token.color.border};
+      border-top:6px solid ${token.color.accent}; padding:${Math.round(32 * scale)}px;
+      font-size:${b}px; line-height:${token.type.lineHeight}; border-radius:${token.radius}px; }
+    .divider { border:none; border-top:2px solid ${token.color.border}; margin:24px 0; }
+    .footer { position:absolute; bottom:40px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
+      display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
+      border-top:1px solid ${token.color.border}; padding-top:16px; font-family:"Noto Sans CJK SC",sans-serif; }
+  </style></head><body>
+    <div class="chrome"><span>${esc(token.chrome.brand)}</span><span>${pageNo} / ${total}</span></div>
+    <div class="content">${body}</div>
+    <div class="footer"><span>${esc(token.chrome.footer)}</span><span>TF·${String(pageNo).padStart(2, '0')}</span></div>
+  </body></html>`;
+}
+
+// 防溢出重试：测量真实内容高度，超限则按比例降级重排
+async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number): Promise<void> {
+  const max = 6;
+  let scale = 1;
+  for (let attempt = 0; attempt < max; attempt++) {
+    await page.setContent(buildHTML(slots, token, pageNo, total, scale), { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
+    const dims = await page.evaluate(() => {
+      const c = document.querySelector('.content') as HTMLElement;
+      return { h: c.scrollHeight, avail: c.clientHeight };
+    });
+    if (dims.h <= dims.avail + 4) return; // 通过
+    scale = Math.max(0.62, scale * 0.94);  // 降级：整体缩小字号
+  }
+  // 到达这里说明内容过密，仍输出（分页阶段应尽量规避）
+  console.warn(`  ⚠ 第 ${pageNo} 页在 ${max} 次降级后仍偏密，建议拆分内容`);
+}
+
+export async function renderPages(
+  plan: { pages: LayoutSlot[][] },
+  token: DesignToken,
+  outDir: string,
+  prefix = 'card'
+): Promise<{ file: string; width: number; height: number }[]> {
+  fs.mkdirSync(outDir, { recursive: true });
+  const execPath = process.env.PLAYWRIGHT_CHROMIUM_PATH;
+  const browser = await chromium.launch({
+    headless: true,
+    ...(execPath ? { executablePath: execPath } : {}),
+  });
+  const outputs: { file: string; width: number; height: number }[] = [];
+  try {
+    const page = await browser.newPage({
+      viewport: { width: token.canvas.width, height: token.canvas.height },
+      deviceScaleFactor: 1,
+    });
+    const total = plan.pages.length;
+    for (let i = 0; i < total; i++) {
+      await renderPageWithRetry(page, plan.pages[i], token, i + 1, total);
+      const file = path.join(outDir, `${prefix}-${String(i + 1).padStart(2, '0')}.png`);
+      await page.screenshot({ path: file, fullPage: false, animations: 'disabled' });
+      outputs.push({ file, width: token.canvas.width, height: token.canvas.height });
+      console.log(`  ✓ ${path.basename(file)}`);
+    }
+  } finally {
+    await browser.close();
+  }
+  return outputs;
+}

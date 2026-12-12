@@ -1,0 +1,24 @@
+{
+  "id": "editorial",
+  "extends": "base",
+  "name": "Editorial · 书刊",
+  "color": {
+    "bg": "#F9F9F6",
+    "fg": "#1A1A1A",
+    "muted": "#6B6B63",
+    "accent": "#C0392B",
+    "surface": "#FFFFFF",
+    "border": "#E8E6D9"
+  },
+  "type": {
+    "family": "Noto Serif CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [24, 28, 34, 44, 56, 72],
+    "weight": [400, 700],
+    "lineHeight": 1.9
+  },
+  "space": { "unit": 8, "cardPadding": 90 },
+  "radius": 4,
+  "canvas": { "width": 1080, "height": 1440 },
+  "chrome": { "brand": "TYPOFORGE / 印造", "footer": "确定性排版 · 纯规则生成" }
+}

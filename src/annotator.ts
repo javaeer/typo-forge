@@ -1,0 +1,38 @@
+// ② 理解层：规则标注语义（零 AI、零模型）
+import { Block, Annotation, Intent } from './types';
+
+const CJK = /[\u4e00-\u9fff]/g;
+
+function cjkRatio(text: string): number {
+  const plain = text.replace(/<[^>]+>/g, '');
+  if (!plain.length) return 0;
+  return (plain.match(CJK) || []).length / plain.length;
+}
+
+function hasNumber(text: string): boolean {
+  return /\d/.test(text.replace(/<[^>]+>/g, ''));
+}
+
+export function annotate(block: Block): Annotation {
+  const features: string[] = [];
+  const text = block.text || (block.items || []).join(' ');
+  if (cjkRatio(text) > 0.5) features.push('cjk-heavy');
+  if (hasNumber(text)) features.push('has-number');
+  if (block.type === 'code') features.push('has-code');
+  if ((block.items || []).length > 3) features.push('dense');
+
+  let intent: Intent;
+  if (block.type === 'heading') intent = 'define';
+  else if (block.type === 'quote' || block.type === 'code') intent = 'evidence';
+  else if (block.type === 'list' && block.ordered) intent = 'sequence';
+  else if (block.type === 'list' && hasNumber(text)) intent = 'compare';
+  else intent = 'narrate';
+
+  const len = text.length + (block.items || []).join('').length;
+  const density = Math.min(1, len / 260);
+  return { intent, density, depth: block.level || 0, features };
+}
+
+export function annotateAll(blocks: Block[]): Block[] {
+  return blocks.map((b) => ({ ...b, annotate: annotate(b) }));
+}

@@ -1,0 +1,24 @@
+{
+  "name": "typoforge",
+  "version": "0.1.0",
+  "description": "确定性、纯规则的图文排版引擎 —— 一次创作，多端出版",
+  "license": "MIT",
+  "bin": {
+    "typoforge": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "demo": "node dist/cli.js render examples/demo.md --platform xhs --theme editorial -o output",
+    "check": "node dist/cli.js check examples/demo.md",
+    "test": "node dist/cli.js selftest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "playwright": "^1.49.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

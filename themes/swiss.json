@@ -1,0 +1,24 @@
+{
+  "id": "swiss",
+  "extends": "base",
+  "name": "Swiss · 国际主义",
+  "color": {
+    "bg": "#FFFFFF",
+    "fg": "#111111",
+    "muted": "#767676",
+    "accent": "#E60000",
+    "surface": "#F4F4F4",
+    "border": "#D8D8D8"
+  },
+  "type": {
+    "family": "Noto Sans CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [22, 26, 32, 40, 52, 68],
+    "weight": [400, 700],
+    "lineHeight": 1.65
+  },
+  "space": { "unit": 8, "cardPadding": 80 },
+  "radius": 0,
+  "canvas": { "width": 1080, "height": 1440 },
+  "chrome": { "brand": "TYPOFORGE / SWISS", "footer": "GRID · ORDER · CLARITY" }
+}
