@@ -11,7 +11,8 @@
     "dev": "tsc -p tsconfig.json --watch",
     "demo": "node dist/cli.js render examples/demo.md --platform xhs --theme editorial -o output",
     "check": "node dist/cli.js check examples/demo.md",
-    "test": "node dist/cli.js selftest"
+    "test": "node dist/cli.js selftest",
+    "studio": "node dist/cli.js studio"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

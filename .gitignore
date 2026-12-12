@@ -2,5 +2,10 @@ node_modules/
 dist/
 output/
 output-*/
+out-*/
+verify-*/
+final-*/
+*.png
+*.pdf
 *.log
 .DS_Store

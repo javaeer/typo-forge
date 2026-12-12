@@ -1,13 +1,13 @@
-// 编译流水线编排：源文件 → IR → 标注 → 计划 → 渲染 → 产物
+// 编译流水线编排：源文件 → IR → 标注 → 计划 → 平台分发 → 产物
 import * as fs from 'fs';
 import * as path from 'path';
 import { ContentIR, DesignToken, LayoutPlan, RenderManifest } from './types';
 import { parseMarkdown } from './parser';
 import { annotateAll } from './annotator';
 import { buildPlan } from './layout';
-import { renderPages } from './renderer';
+import { dispatch, buildManifest, Platform } from './adapters';
 
-const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 export function loadTheme(idOrPath: string): DesignToken {
   const direct = path.resolve(idOrPath);
@@ -34,17 +34,12 @@ export async function compileAndRender(
   console.log(`  解析：${ir.blocks.length} 个块 / 主题 ${token.name} / 平台 ${opts.platform}`);
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);
 
-  const outputs = await renderPages(plan, token, opts.outDir, opts.platform);
-
-  return {
-    engine: 'TypoForge',
-    version: VERSION,
-    theme: token.id,
-    platform: opts.platform,
-    input: opts.source || 'stdin',
-    deterministic: true,
-    outputs: outputs.map((o) => ({ ...o, file: path.relative(process.cwd(), o.file) })),
-    generatedAt: new Date(0).toISOString(), // 固定时间戳，保证 manifest 确定性
-    note: '零 AI / 纯规则 / 离线生成',
-  };
+  const result = await dispatch(opts.platform as Platform, ir, plan, token, opts.outDir);
+  const manifest = buildManifest(
+    { theme: opts.theme, platform: opts.platform, source: opts.source },
+    result.outputs,
+    result.detail
+  );
+  fs.writeFileSync(path.join(opts.outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  return manifest;
 }

@@ -26,11 +26,18 @@ async function main() {
   typoforge check  <file.md> [--theme editorial]
   typoforge selftest
   typoforge themes
+  typoforge studio  [--port 4321]
 
 选项:
   --theme      主题 id 或 JSON 路径（editorial / swiss）
   --platform   输出平台（${supportedPlatforms().join(' / ')}）
   -o           输出目录（默认 output）`);
+    return;
+  }
+
+  if (cmd === 'studio') {
+    const { startStudio } = require('./studio');
+    startStudio(parseInt(arg('--port', '4321'), 10));
     return;
   }
 
@@ -89,9 +96,8 @@ async function main() {
     const outDir = has('-o') ? arg('-o', 'output') : arg('--out', 'output');
     console.log('开始渲染…');
     const manifest = await compileAndRender(md, { theme, platform, outDir, source: path.basename(file) });
-    fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
-    console.log(`\n完成：${manifest.outputs.length} 张图片 → ${outDir}/`);
-    console.log(`确定性：${manifest.deterministic ? '是' : '否'} · 引擎 ${manifest.engine} v${manifest.version}`);
+    console.log(`\n完成：${manifest.outputs.length} 个文件 → ${outDir}/`);
+    console.log(`平台 ${manifest.platform} · 确定性 ${manifest.deterministic ? '是' : '否'} · 引擎 v${manifest.version}`);
     return;
   }
 

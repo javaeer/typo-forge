@@ -10,16 +10,27 @@
 pnpm install
 pnpm build
 pnpm demo        # 生成小红书卡片到 output/
+pnpm studio      # 启动可视化编辑器 → http://localhost:4321
 ```
 
-产物示例：
+## 可视化 Studio
+
+零构建的本地 Web 编辑器：左侧写 Markdown，右侧实时预览卡片，切换主题/平台，一键导出。
 
 ```bash
-node dist/cli.js render examples/demo.md --theme swiss --platform xhs -o output
-node dist/cli.js check  examples/demo.md
-node dist/cli.js themes
-node dist/cli.js selftest
+node dist/cli.js studio [--port 4321]
 ```
+
+## CLI
+
+```bash
+typoforge render <file.md> --theme editorial --platform xhs -o output
+typoforge check  <file.md>                    # 排版前体检
+typoforge themes                              # 列出主题
+typoforge selftest                            # 自检
+```
+
+`--platform` 支持：`xhs`（小红书 3:4 卡片）、`wechat`（公众号内联 HTML）、`x`（X 推文串，按 CJK=2 计数自动拆分）、`pdf`（A4 矢量 PDF）。
 
 ## 设计出发点
 
@@ -34,8 +45,9 @@ TypoForge 升维：不做模板工具，做**排版引擎 + 设计系统**。
 ② 理解层   Annotator：规则标注语义 / 密度 / 特征
 ③ 设计层   Tokens：主题解析 + 继承
 ④ 排版引擎 Layout：版式决策 → 约束求解 → 分页
-⑤ 渲染层   Renderer：Playwright / SVG 直出
+⑤ 渲染层   Renderer：Playwright / PDF
 ⑥ 分发层   Adapters：公众号 / 小红书 / X / PDF
+⑦ 应用层   Studio：零构建 Web 编辑器
 ```
 
 核心四层（①②③④）纯函数、无 IO，层间只通过数据契约通信。详见 [施工图](./TypoForge-施工图.md)。
@@ -45,18 +57,19 @@ TypoForge 升维：不做模板工具，做**排版引擎 + 设计系统**。
 - **零乱码**：思源 CJK 字体 + 真实字形度量
 - **零溢出**：渲染后测量真实高度，超限自动降级重排，重试 6 次
 - **零随机**：固定时间戳、确定性分页、无外部依赖
+- **自动发现浏览器**：优先环境变量 → Playwright 自带 → 扫描缓存目录，无需手动配置
 
 ## 主题
 
-JSON 格式，可继承。内置 `editorial`（书刊）与 `swiss`（国际主义）两套。
+JSON 格式，可继承。内置 `editorial`（书刊宋体）与 `swiss`（国际主义无衬线）两套。
 
-```bash
-node dist/cli.js themes
-```
+## Roadmap
 
-## 状态
-
-首版聚焦小红书 3:4 卡片。公众号内联 HTML / PDF 适配器的接口已预留，见施工图 Roadmap。
+- [x] S0 地基：ContentIR + 解析器
+- [x] S1 闭环：小红书卡片出图
+- [x] S2 多端：公众号 / X / PDF 适配器
+- [x] S3 体验：可视化 Studio
+- [ ] S4 生态：主题市场 + 团队品牌资产 + 插件
 
 ## 许可证
 

@@ -10,13 +10,13 @@ function esc(s: string): string {
 }
 
 // 将 IR 文本里我们生成的安全标签还原（parser 已转义原文）
-function safeHtml(s: string): string {
+export function safeHtml(s: string): string {
   return s
     .replace(/&lt;strong&gt;(.+?)&lt;\/strong&gt;/g, '<strong>$1</strong>')
     .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, '<code class="inline">$1</code>');
 }
 
-function renderSlot(slot: LayoutSlot): string {
+export function renderSlot(slot: LayoutSlot): string {
   const { variant, block } = slot;
   switch (variant) {
     case 'cover':
@@ -40,7 +40,7 @@ function renderSlot(slot: LayoutSlot): string {
   }
 }
 
-function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
+export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
   const body = slots.map(renderSlot).join('\n');
   const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
@@ -111,6 +111,70 @@ async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: Desig
   console.warn(`  ⚠ 第 ${pageNo} 页在 ${max} 次降级后仍偏密，建议拆分内容`);
 }
 
+// 自动发现可用的 Chromium：环境变量 → Playwright 自带 → 缓存目录扫描
+function findChromium(): string | undefined {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH && fs.existsSync(process.env.PLAYWRIGHT_CHROMIUM_PATH)) {
+    return process.env.PLAYWRIGHT_CHROMIUM_PATH;
+  }
+  // Playwright 期望的默认路径
+  try {
+    const expected = chromium.executablePath();
+    if (fs.existsSync(expected)) return expected;
+  } catch { /* ignore */ }
+  // 扫描缓存里已安装的其他版本（headless shell 优先）
+  const cache = path.join(process.env.HOME || '/root', '.cache', 'ms-playwright');
+  if (fs.existsSync(cache)) {
+    const dirs = fs.readdirSync(cache).sort().reverse();
+    for (const d of dirs) {
+      if (!d.startsWith('chromium')) continue;
+      const candidates = [
+        path.join(cache, d, 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
+        path.join(cache, d, 'chrome-linux', 'chrome'),
+        path.join(cache, d, 'chrome-linux64', 'chrome'),
+      ];
+      for (const c of candidates) if (fs.existsSync(c)) return c;
+    }
+  }
+  return undefined;
+}
+
+export async function launchBrowser() {
+  const execPath = findChromium();
+  return chromium.launch({
+    headless: true,
+    ...(execPath ? { executablePath: execPath } : {}),
+  });
+}
+
+// PDF 适配：把每一页排版渲染进一个 PDF 文件（矢量文字，可搜索可复制）
+export async function renderPDF(
+  plan: { pages: LayoutSlot[][] },
+  token: DesignToken,
+  outFile: string
+): Promise<{ file: string }> {
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: token.canvas.width, height: token.canvas.height } });
+    const total = plan.pages.length;
+    const html = plan.pages
+      .map((slots, i) => buildHTML(slots, token, i + 1, total, 1))
+      .join('<div style="page-break-after:always"></div>');
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
+    await page.pdf({ path: outFile, format: 'A4', printBackground: true, preferCSSPageSize: false });
+    // 归一化 PDF 元数据日期：Chromium 会嵌入当前时间，破坏确定性。
+    // 替换的字符串长度完全一致，不改变 xref 字节偏移。
+    const buf = fs.readFileSync(outFile);
+    const normalized = buf.toString('latin1').replace(/D:\d{14}/g, "D:20000101000000");
+    fs.writeFileSync(outFile, Buffer.from(normalized, 'latin1'));
+    console.log(`  ✓ ${path.basename(outFile)} (PDF)`);
+    return { file: outFile };
+  } finally {
+    await browser.close();
+  }
+}
+
 export async function renderPages(
   plan: { pages: LayoutSlot[][] },
   token: DesignToken,
@@ -118,11 +182,7 @@ export async function renderPages(
   prefix = 'card'
 ): Promise<{ file: string; width: number; height: number }[]> {
   fs.mkdirSync(outDir, { recursive: true });
-  const execPath = process.env.PLAYWRIGHT_CHROMIUM_PATH;
-  const browser = await chromium.launch({
-    headless: true,
-    ...(execPath ? { executablePath: execPath } : {}),
-  });
+  const browser = await launchBrowser();
   const outputs: { file: string; width: number; height: number }[] = [];
   try {
     const page = await browser.newPage({
