@@ -22,7 +22,7 @@ hash_dir() {
   done | _sha | cut -d' ' -f1
 }
 
-info "1/8 环境检查"
+info "1/9 环境检查"
 node -v
 node -e 'const v=+process.versions.node.split(".")[0];if(v<20){console.error("✗ 需要 Node >= 20");process.exit(1)}'
 if command -v pnpm >/dev/null 2>&1; then
@@ -36,14 +36,14 @@ else
 fi
 ok "环境就绪"
 
-info "2/8 安装依赖"
+info "2/9 安装依赖"
 pnpm install --frozen-lockfile 2>/dev/null || pnpm install
 
-info "3/8 编译"
+info "3/9 编译"
 pnpm build
 ok "编译通过"
 
-info "4/8 浏览器可用性"
+info "4/9 浏览器可用性"
 if node dist/cli.js render examples/demo.md --platform xhs -o .verify/probe >/dev/null 2>&1; then
   ok "Chromium 可用"
 else
@@ -53,11 +53,11 @@ else
   ok "Chromium 安装并验证通过"
 fi
 
-info "5/8 自检 + 图表引擎"
+info "5/9 自检 + 图表引擎"
 node dist/cli.js selftest
 node dist/cli.js chart check examples/chart-demo.md
 
-info "6/8 四平台双次渲染确定性（含图表的 chart-demo）"
+info "6/9 四平台双次渲染确定性（含图表的 chart-demo）"
 rm -rf .verify
 mkdir -p .verify
 for p in xhs wechat x pdf; do
@@ -67,7 +67,7 @@ for p in xhs wechat x pdf; do
   if [ "$ha" = "$hb" ]; then ok "$p 双次渲染字节一致 ($ha)"; else echo "  ✗ $p 哈希不一致"; exit 1; fi
 done
 
-info "7/8 参数台（画幅/纸张/配色/版式）"
+info "7/9 参数台（画幅/纸张/配色/版式）"
 # 同一套覆盖参数渲染两次：Studio 面板上的每一项都必须可复现
 PARAMS=(--ratio 16:9 --paper "grid:size=48" --accent "#1E6F9F" --archetype swiss --density compact)
 node dist/cli.js render examples/demo.md --platform xhs "${PARAMS[@]}" -o .verify/param-a >/dev/null 2>&1
@@ -124,7 +124,7 @@ const { createStudioServer } = require("./dist/studio");
 '
 ok "Markdown 上传（文件 → 落盘 → 预览 → 等价命令）"
 
-info "8/8 图片块（编译期内嵌 / 双次哈希 / 边界报错）"
+info "8/9 图片块（编译期内嵌 / 双次哈希 / 边界报错）"
 node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-a >/dev/null 2>&1
 node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-b >/dev/null 2>&1
 ka=$(hash_dir .verify/img-a); kb=$(hash_dir .verify/img-b)
@@ -150,6 +150,36 @@ if node dist/cli.js render .verify/missing.md -o .verify/missing-out >/dev/null 
   echo "  ✗ 缺图未报错"; exit 1
 else
   ok "缺图明确报错（不静默降级）"
+fi
+
+info "9/9 指令块（大数字 / 金句 / 步骤）"
+node dist/cli.js render examples/directive-demo.md --platform xhs -o .verify/dir-a >/dev/null 2>&1
+node dist/cli.js render examples/directive-demo.md --platform xhs -o .verify/dir-b >/dev/null 2>&1
+da=$(hash_dir .verify/dir-a); db=$(hash_dir .verify/dir-b)
+if [ "$da" = "$db" ]; then ok "指令块双次渲染字节一致 ($da)"; else echo "  ✗ 指令块哈希不一致"; exit 1; fi
+
+# 结构判据：数字与单位分开、署名独立成 cite、序号来自 CSS 计数器（不是手打的数字）
+if node -e '
+const fs = require("fs");
+const { compileToPlan, loadTheme } = require("./dist/compiler");
+const { buildHTML } = require("./dist/renderer");
+const md = fs.readFileSync("examples/directive-demo.md", "utf-8");
+const t = loadTheme("editorial");
+const { plan } = compileToPlan(md, t, "directive-demo.md");
+const html = plan.pages.map((p, i) => buildHTML(p, t, i + 1, plan.pages.length, 1)).join("\n");
+const okAll = html.includes("<span class=\"stat-num\">87</span><span class=\"stat-unit\">%</span>")
+  && /<cite>保罗·兰德<\/cite>/.test(html)
+  && html.includes("counter(st,decimal-leading-zero)")
+  && html.includes("text-wrap:balance");
+process.exit(okAll ? 0 : 1);
+' ; then ok "指令块结构正确（数字/单位分离 · 署名 cite · 序号计数器 · 金句平衡断行）"; else echo "  ✗ 指令块结构不符"; exit 1; fi
+
+# 边界：未闭合的指令块必须硬失败（静默吞掉半篇文章是最难查的错）
+printf ':::stat 87%%\n说明句\n\n## 忘了收尾\n\n正文\n' > .verify/bad-dir.md
+if node dist/cli.js render .verify/bad-dir.md -o .verify/bad-dir-out >/dev/null 2>&1; then
+  echo "  ✗ 未闭合的指令块未报错"; exit 1
+else
+  ok "未闭合指令块明确报错（不静默吞内容）"
 fi
 
 info "字体检查（影响字形度量与跨机哈希，不影响能否运行）"

@@ -6,7 +6,7 @@ import * as path from 'path';
 import { LayoutSlot, DesignToken, LayoutRecipe } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
 import { defaultRecipe, densityMultiplier } from './design/recipe';
-import { imageBox } from './layout';
+import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics } from './layout';
 import { paperCSS } from './design/paper';
 import { fontStack } from './design/fonts';
 
@@ -47,6 +47,25 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     const w = Math.round(box.width * scale), h = Math.round(box.height * scale);
     const cap = block.text ? `<figcaption>${safeHtml(block.text)}</figcaption>` : '';
     return `<div class="slot img-slot"><figure><img src="${img.uri}" width="${w}" height="${h}" alt="${esc(img.alt)}">${cap}</figure></div>`;
+  }
+  // 指令块：大数字 / 金句 / 步骤 —— 结构与度量都和估算同源
+  if (variant === 'stat' && block.directive) {
+    const { num, unit } = splitStat(block.directive.value);
+    const unitHtml = unit ? `<span class="stat-unit">${esc(unit)}</span>` : '';
+    const note = block.directive.note ? `<p class="stat-note">${safeHtml(block.directive.note)}</p>` : '';
+    return `<div class="slot stat-slot"><div class="stat-box">`
+      + `<div class="stat-value"><span class="stat-num">${esc(num)}</span>${unitHtml}</div>`
+      + `<p class="stat-label">${safeHtml(block.directive.label)}</p>${note}</div></div>`;
+  }
+  if (variant === 'quote-hero' && block.directive) {
+    const cite = block.directive.value ? `<cite>${safeHtml(block.directive.value)}</cite>` : '';
+    const body = safeHtml(block.text).replace(/\n/g, '<br>');
+    return `<div class="slot quote-hero"><blockquote><p>${body}</p>${cite}</blockquote></div>`;
+  }
+  if (variant === 'steps' && block.directive) {
+    const title = block.directive.value ? `<div class="steps-title">${safeHtml(block.directive.value)}</div>` : '';
+    const items = block.directive.items.map((it) => `<li>${safeHtml(it)}</li>`).join('');
+    return `<div class="slot steps-slot">${title}<ol class="steps">${items}</ol></div>`;
   }
   const mark = token ? (token.recipe || defaultRecipe()).ornament.coverMark : 'solid-bar';
   switch (variant) {
@@ -142,6 +161,58 @@ function isDefaultRecipe(recipe?: LayoutRecipe): boolean {
   return recipe.archetype === 'editorial' && recipe.density === 'normal';
 }
 
+// 指令块样式：按本页实际出现的种类注入（没有指令的文档，字节一个也不多）
+// 所有尺寸取自 layout 的 metrics —— 估算与实绘同一个数，改字号只改一处
+function directiveCSS(slots: LayoutSlot[], token: DesignToken, scale: number, sansStack: string): string {
+  const kinds = new Set(slots.map((s) => s.block.directive?.kind).filter(Boolean));
+  if (!kinds.size) return '';
+  const px = (n: number) => Math.round(n * scale);
+  const A = token.color.accent;
+  const out: string[] = [];
+
+  if (kinds.has('stat')) {
+    const m = statMetrics(token);
+    out.push(`
+    .stat-box { padding-top:${px(m.padTop)}px; }
+    .stat-value { display:flex; align-items:baseline; font-family:${sansStack}; font-weight:700;
+      line-height:${m.numLH}; color:${token.color.fg}; letter-spacing:-2px; }
+    .stat-num { font-size:${px(m.numSize)}px; }
+    .stat-unit { font-size:${px(m.unitSize)}px; margin-left:6px; color:${A}; letter-spacing:0; }
+    .stat-label { margin-top:${px(m.gapTop)}px; font-size:${px(m.labelSize)}px; line-height:${m.labelLH};
+      font-weight:700; color:${token.color.fg}; }
+    .stat-note { margin-top:${px(m.gapNote)}px; font-size:${px(m.noteSize)}px; line-height:${m.noteLH};
+      color:${token.color.muted}; letter-spacing:.3px; }`);
+  }
+  if (kinds.has('quote')) {
+    const m = quoteMetrics(token);
+    out.push(`
+    .quote-hero blockquote { border-left:0; padding:${px(m.padTop)}px 0 0; font-style:normal; }
+    .quote-hero p { font-size:${px(m.size)}px; line-height:${m.lh}; font-weight:700;
+      letter-spacing:.5px; color:${token.color.fg}; text-wrap:balance; }
+    .quote-hero cite { display:block; margin-top:${px(m.citeGap)}px; font-size:${px(m.citeSize)}px;
+      line-height:1.5; color:${token.color.muted}; font-style:normal; }
+    .quote-hero cite::before { content:"—— "; color:${A}; font-weight:700; }`);
+  }
+  if (kinds.has('steps')) {
+    const m = stepsMetrics(token);
+    out.push(`
+    .steps { list-style:none; counter-reset:st; }
+    .steps-title { font-family:${sansStack}; font-size:${px(m.titleSize)}px; line-height:1.5; color:${A};
+      font-weight:700; letter-spacing:2px; margin-bottom:${px(m.titleGap)}px; }
+    .steps li { counter-increment:st; position:relative; padding:0 0 ${px(m.gap)}px ${px(m.marker + 20)}px;
+      font-size:${px(m.size)}px; line-height:${m.lh}; }
+    .steps li:last-child { padding-bottom:0; }
+    .steps li::before { content:counter(st,decimal-leading-zero); position:absolute; left:0; top:2px;
+      width:${px(m.marker)}px; height:${px(m.marker)}px; border-radius:50%; background:${A};
+      color:${token.color.bg}; font-family:${sansStack}; font-size:${px(m.markerSize)}px;
+      font-weight:700; line-height:${px(m.marker)}px; text-align:center; }
+    .steps li::after { content:""; position:absolute; left:${Math.round(px(m.marker) / 2 - 1)}px;
+      top:${px(m.marker + 8)}px; bottom:${px(m.gap - 10)}px; width:2px; background:${token.color.border}; }
+    .steps li:last-child::after { display:none; }`);
+  }
+  return out.join('');
+}
+
 export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
   const body = slots.map((s) => renderSlot(s, token, scale)).join('\n');
   const hasImage = slots.some((x) => x.variant === 'image');
@@ -159,6 +230,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   const sansStack = token.type.sansFamily ? fontStack(token.type.sansFamily, 'sans') : '"Noto Sans CJK SC",sans-serif';
   const serifStack = token.type.family === 'Noto Serif CJK SC' ? '"Noto Serif CJK SC","Noto Serif CJK SC",serif' : fontStack(token.type.family, 'serif');
   const monoStack = `"${token.type.monoFamily}",monospace`;
+  const dirCSS = directiveCSS(slots, token, scale, sansStack);
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${fontFace}
     * { margin:0; padding:0; box-sizing:border-box; }
     html,body { width:${token.canvas.width}px; background:${token.color.bg}; }
@@ -204,7 +276,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
     .img-slot img { display:block; max-width:100%; height:auto; border-radius:${token.radius}px;
       background:${token.color.surface}; object-fit:contain; }
     .img-slot figcaption { margin-top:${Math.round(16 * scale)}px; font-size:${s}px; line-height:1.6;
-      color:${token.color.muted}; letter-spacing:.3px; border-left:3px solid ${token.color.accent}; padding-left:12px; }` : ''}
+      color:${token.color.muted}; letter-spacing:.3px; border-left:3px solid ${token.color.accent}; padding-left:12px; }` : ''}${dirCSS}
     .footer { position:absolute; bottom:${footerBottom}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}

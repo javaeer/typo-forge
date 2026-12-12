@@ -104,7 +104,20 @@ async function main() {
   --font "PingFang SC"        指定族名（自动尝试内嵌宿主机字体文件）
   --font-file ./font.ttf      直接内嵌字体文件（可重复）
   --font-family "自定义名"     配合 --font-file 命名
-  --mono "JetBrains Mono"     等宽字体`);
+  --mono "JetBrains Mono"     等宽字体
+
+内容指令（写进 Markdown，独立的 ::: 栅栏）:
+  :::stat 87%          大数字页：数字 + 一句说明 + 可选来源
+  说明句
+  来源：口径
+
+  :::quote 署名         金句页：正文放大成论点
+  一句值得被放大的话
+
+  :::steps 标题         步骤页：序号由版式生成，插入新步骤不用重排
+  1. 第一步
+  2. 第二步
+  （三种都要以单独一行 ::: 收尾；未闭合会直接报错，不会静默吞内容）`);
     return;
   }
 
@@ -268,6 +281,15 @@ async function main() {
     assert(plan.pages.length >= 1, '生成至少一页');
     assert(plan.slots.every((s) => s.variant.length > 0), '所有块都有版式变体');
     assert(plan.constraints.includes('no-overflow'), '启用防溢出约束');
+    // 指令块：三种都必须成块、必须有变体、必须能量出高度
+    const dm = ':::stat 87%\n说明\n来源\n:::\n\n:::quote 署名\n金句\n:::\n\n:::steps 三步\n甲\n乙\n:::\n';
+    const d = compileToPlan(dm, token, 'selftest-directive.md');
+    assert(d.ir.blocks.length === 3, '指令块解析为三个块');
+    assert(d.ir.blocks.map((b) => b.directive?.kind).join(',') === 'stat,quote,steps', '指令种类正确');
+    assert(d.plan.slots.every((s) => s.estimated > 0), '指令块高度可估');
+    let guarded = false;
+    try { compileToPlan(':::stat 87%\n说明\n', token, 'x.md'); } catch { guarded = true; }
+    assert(guarded, '未闭合的指令块必须报错');
     console.log('全部自检通过 ✓');
     return;
   }

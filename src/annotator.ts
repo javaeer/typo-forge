@@ -30,6 +30,15 @@ export function annotate(block: Block, plugins: Plugin[] = []): Annotation {
     return applyAnnotatePlugins(block, { intent, density, depth: 0, features }, plugins);
   }
 
+  // 指令块：语义由指令类型直接给出，不靠文本猜测
+  if (block.type === 'directive' && block.directive) {
+    const kind = block.directive.kind;
+    features.push('has-directive', 'directive-' + kind);
+    const intent: Intent = kind === 'steps' ? 'sequence' : kind === 'stat' ? 'evidence' : 'define';
+    const len = block.text.length + block.directive.items.join('').length;
+    return applyAnnotatePlugins(block, { intent, density: Math.min(1, len / 260), depth: 0, features }, plugins);
+  }
+
   let intent: Intent;
   if (block.type === 'heading') intent = 'define';
   else if (block.type === 'quote' || block.type === 'code') intent = 'evidence';

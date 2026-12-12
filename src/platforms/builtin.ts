@@ -65,6 +65,14 @@ const md: PlatformAdapter = {
       else if (b.type === 'chart') {
         // block.text 是 parser 保留的图表原文（CSV/JSON），直接回吐保证无损
         lines.push('```chart ' + (b.chart?.type || 'bar'), b.text || '', '```');
+      } else if (b.type === 'directive' && b.directive) {
+        // 指令块原样回吐成 ::: 栅栏，保证「导出再喂回」不变形
+        const d = b.directive;
+        lines.push(`:::${d.kind}${d.value ? ' ' + d.value : ''}`);
+        if (d.kind === 'steps') lines.push(...d.items);
+        else if (d.kind === 'stat') lines.push(d.label, ...(d.note ? [d.note] : []));
+        else lines.push(...b.text.split('\n'));
+        lines.push(':::');
       } else if (b.items) lines.push(...b.items.map((it) => `- ${it}`));
       else if (b.type === 'quote') lines.push(`> ${b.text}`);
       else if (b.type === 'divider') lines.push('---');

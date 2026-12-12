@@ -12,7 +12,7 @@ import { listHostFonts } from './design/fonts';
 import { RATIO_PRESETS, PAPER_PRESETS, COLOR_SLOTS, ARCHETYPE_LABELS, DENSITY_LABELS } from './design/catalog';
 import { ARCHETYPE_IDS, DENSITY_IDS } from './design/recipe';
 import { listBrands, validateTheme } from './ecosystem';
-import { normalizeState, stateToOptions, stateToCli, summarize, StudioState } from './studio-options';
+import { normalizeState, stateToOptions, stateToCli, summarize, StudioState, MD_SNIPPETS } from './studio-options';
 import { zipDir } from './zip';
 
 const ROOT = process.cwd();
@@ -171,6 +171,7 @@ function pageHTML(cfg: StudioConfig): string {
   button:hover{border-color:#555}
   button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
   button.mini{padding:2px 6px;font-size:11px;line-height:1.4}
+  select.mini{padding:2px 4px;font-size:11px;max-width:112px}
   button:disabled{opacity:.5;cursor:not-allowed}
   button.on{background:#2b2b2b;border-color:#666;color:#fff}
   #btnPanel{min-width:74px}
@@ -261,6 +262,9 @@ function pageHTML(cfg: StudioConfig): string {
   <section class="pane source-pane">
     <div class="pane-title"><span>MARKDOWN 源码</span>
       <span class="tools"><span class="filetag" id="fileTag"></span><span id="meta">—</span>
+      <select id="insKind" class="mini" title="在光标处插入指令块">
+        <option value="">插入指令块…</option>${MD_SNIPPETS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}
+      </select>
       <button class="mini" id="btnOpenMd" title="打开本地 .md 文件（也可直接拖进来，或用 Ctrl/⌘+O）">打开 .md</button></span>
     </div>
     <textarea id="md" spellcheck="false" placeholder="在这里写内容，或把 .md 文件拖进来…"></textarea>
@@ -369,6 +373,8 @@ function pageHTML(cfg: StudioConfig): string {
 <script>
 const $ = (id) => document.getElementById(id);
 const md = $('md'), cards = $('cards'), statusEl = $('status'), outline = $('outline');
+// 指令块模板由 studio-options 单一维护，这里只负责注入（避免模板字符串二次转义）
+const SNIPS = ${JSON.stringify(Object.fromEntries(MD_SNIPPETS.map((s) => [s.id, s.text])))};
 const editPanel = $('editPanel'), editText = $('editText'), editLabel = $('editLabel');
 let timer = null, currentBlock = null, outlineData = [], lastCli = '', baseColors = {}, themeColors = {};
 let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，避免卡片与状态栏错位
@@ -738,6 +744,21 @@ $('btnExport').onclick = async () => {
     setStatus('导出完成：' + d.outputs.length + ' 个文件');
   } catch (e) { setStatus(e.message, true); }
   finally { btn.disabled = false; }
+};
+
+// 插入指令块模板：光标处插入，插完光标落到模板末尾，直接就能改写
+$('insKind').onchange = (e) => {
+  const k = e.target.value;
+  e.target.value = '';
+  if (!SNIPS[k]) return;
+  const s = md.selectionStart == null ? md.value.length : md.selectionStart;
+  const en = md.selectionEnd == null ? s : md.selectionEnd;
+  md.value = md.value.slice(0, s) + SNIPS[k] + md.value.slice(en);
+  const pos = s + SNIPS[k].length;
+  md.focus();
+  md.setSelectionRange(pos, pos);
+  saveHash();
+  schedule();
 };
 
 md.addEventListener('input', () => { saveHash(); schedule(); });

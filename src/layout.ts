@@ -1,14 +1,17 @@
 // ③+④ 设计层 + 排版引擎：版式决策、高度估算、分页
-import { Block, DesignToken, LayoutPlan, LayoutSlot } from './types';
+import { Block, DesignToken, LayoutPlan, LayoutSlot, StatParts } from './types';
 import { Plugin, applyVariantPlugins } from './plugin';
 import { chartHeight } from './chart/render';
+
+const DIRECTIVE_VARIANT = { stat: 'stat', quote: 'quote-hero', steps: 'steps' } as const;
 
 export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   const a = block.annotate;
   let variant: string;
-  // 图片 / 图表的版式由自身结构决定，不依赖语义标注（没标注也绝不能退化成正文）
+  // 图片 / 图表 / 指令的版式由自身结构决定，不依赖语义标注（没标注也绝不能退化成正文）
   if (block.type === 'image') variant = 'image';
   else if (block.type === 'chart' && block.chart) variant = 'chart-' + block.chart.type;
+  else if (block.type === 'directive' && block.directive) variant = DIRECTIVE_VARIANT[block.directive.kind];
   else if (!a) variant = 'prose';
   else {
     switch (block.type) {
@@ -23,6 +26,48 @@ export function decideVariant(block: Block, plugins: Plugin[] = []): string {
     }
   }
   return applyVariantPlugins(block, variant, plugins);
+}
+
+// ===== 指令块度量：估算与实绘的唯一真源（renderer 按此生成 CSS，layout 按此累加高度）=====
+
+/** 「数字 + 单位」拆分：87% → 87 / %；2.4× → 2.4 / ×；￥1,200 → ￥1,200 / '' */
+export function splitStat(value: string): StatParts {
+  const v = value.trim();
+  const m = v.match(/^([^\d]*[\d.,]*\d)(.*)$/);
+  return m ? { num: m[1], unit: m[2].trim() } : { num: v, unit: '' };
+}
+
+export function statMetrics(token: DesignToken) {
+  const [small, , body, , , title] = token.type.scale;
+  return {
+    numSize: Math.round(title * 1.35), unitSize: Math.round(title * 0.55),
+    labelSize: body, noteSize: small,
+    padTop: 20, gapTop: 20, gapNote: 10,
+    numLH: 1.05, labelLH: 1.55, noteLH: 1.6,
+  };
+}
+
+export function quoteMetrics(token: DesignToken) {
+  const [small, , body] = token.type.scale;
+  return {
+    size: Math.round(body * 1.55), lh: 1.5,
+    citeSize: body, citeGap: 28, smallSize: small, padTop: 8,
+  };
+}
+
+export function stepsMetrics(token: DesignToken) {
+  const [small, , body] = token.type.scale;
+  return {
+    size: body, lh: token.type.lineHeight,
+    marker: 36, markerSize: small, gap: 26, titleGap: 20, titleSize: Math.round(body * 0.8),
+  };
+}
+
+// 估算用：把带标签的 IR 文本折成行数（CJK 一字≈一字号，宁多不少）
+function wrapLines(text: string, size: number, contentW: number): number {
+  const plain = text.replace(/<[^>]+>/g, '');
+  const per = Math.max(1, Math.floor(contentW / size));
+  return Math.max(1, Math.ceil(plain.length / per));
 }
 
 /**
@@ -50,6 +95,36 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
     const box = imageBox(block.image, token);
     const cap = block.text ? body * token.type.lineHeight + 10 : 0;
     return box.height + cap + pad * 0.5;
+  }
+  // 指令块：三处高度全部由 metrics 推出，改字号只改一处
+  if (variant === 'stat' && block.directive) {
+    const m = statMetrics(token);
+    const cw = token.canvas.width - pad * 2;
+    const d = block.directive;
+    const labelLines = wrapLines(d.label, m.labelSize, cw);
+    return m.padTop + m.numSize * m.numLH + m.gapTop
+      + labelLines * m.labelSize * m.labelLH
+      + (d.note ? m.gapNote + m.noteSize * m.noteLH : 0)
+      + pad * 0.5;
+  }
+  if (variant === 'quote-hero' && block.directive) {
+    const m = quoteMetrics(token);
+    const cw = token.canvas.width - pad * 2;
+    const lines = block.text.split('\n').reduce((s, l) => s + wrapLines(l, m.size, cw), 0);
+    return m.padTop + Math.max(1, lines) * m.size * m.lh
+      + (block.directive.value ? m.citeGap + m.citeSize * 1.5 : 0)
+      + pad * 0.5;
+  }
+  if (variant === 'steps' && block.directive) {
+    const m = stepsMetrics(token);
+    const cw = token.canvas.width - pad * 2 - m.marker - 20;
+    const d = block.directive;
+    const title = d.value ? m.titleSize * 1.5 + m.titleGap : 0;
+    const items = d.items.reduce((s, it, idx) => {
+      const h = Math.max(m.marker, wrapLines(it, m.size, cw) * m.size * m.lh);
+      return s + h + (idx < d.items.length - 1 ? m.gap : 0);
+    }, 0);
+    return title + items + pad * 0.5;
   }
   switch (variant) {
     case 'cover':
@@ -93,11 +168,11 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
     const next = slots[i + 1];
-    // 标题不能跟它的图表/图片分家：图最丑的错法，就是翻页后只剩一张没有标题的图。
-    // 只在「本节标题 + 紧跟图表/图片」这一种组合上预留高度，保证默认纯文文档分页不变。
-    const reserve = next && slot.variant === 'section' && (next.variant === 'image' || next.variant.startsWith('chart-'))
-      ? next.estimated
-      : 0;
+    // 标题不能跟它的图表/图片/指令块分家：图最丑的错法，就是翻页后只剩一张没有标题的图。
+    // 只在「本节标题 + 紧跟图表/图片/指令」这一种组合上预留高度，保证默认纯文文档分页不变。
+    const atomic = next && (next.variant === 'image' || next.variant.startsWith('chart-')
+      || next.variant === 'code-block' || !!next.block.directive);
+    const reserve = next && slot.variant === 'section' && atomic ? next.estimated : 0;
     // 封面写死 420，实际渲染只有 kicker + 标题 + 装饰（约 330）。这 90px 的保守误差，
     // 会让「标题 + 封面图」这种最常见的组合白白换页、留下一整页空白。
     // 只在这一种组合上按实际高度计，纯文文档的分页与字节一律不受影响。

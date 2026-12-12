@@ -9,7 +9,8 @@ export type BlockType =
   | 'code'
   | 'divider'
   | 'chart'
-  | 'image';
+  | 'image'
+  | 'directive';
 
 export type Intent = 'define' | 'compare' | 'sequence' | 'evidence' | 'narrate';
 
@@ -37,7 +38,22 @@ export interface Block {
   src?: SourceRange;       // 回溯源码位置（双向绑定用）
   chart?: ChartSpec;       // 图表块的结构化数据（type==='chart' 时存在）
   image?: ImageAsset;      // 图片块（type==='image' 时存在）
+  directive?: Directive;   // 指令块（type==='directive' 时存在）
 }
+
+// 指令块：Markdown 里的 :::stat / :::quote / :::steps —— 语义化版式，不是普通段落
+export type DirectiveKind = 'stat' | 'quote' | 'steps';
+
+export interface Directive {
+  kind: DirectiveKind;
+  value: string;           // stat：数值字面量（"87%"）；quote：署名；steps：''
+  label: string;           // stat：说明句（短，一句话）
+  note: string;            // stat：补充行（来源/口径），可空
+  items: string[];         // steps：步骤条目
+}
+
+// 数值拆成「数字 + 单位」，让 87% 的 % 比 87 小一号（少这一号就是廉价模板感）
+export interface StatParts { num: string; unit: string }
 
 // 图片资产：编译期就把文件读成 data URI + 尺寸，渲染层保持纯函数
 export interface ImageAsset {

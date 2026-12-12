@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const { RATIO_PRESETS, PAPER_PRESETS, formatPaper, paperPreset, ratioPreset } = require('../dist/design/catalog');
@@ -13,6 +14,8 @@ const { normalizeState, stateToOptions, stateToCli, summarize, emptyState } = re
 const { pdfPageSize, buildHTML } = require('../dist/renderer');
 const { buildZip, crc32 } = require('../dist/zip');
 const { loadTheme, compileToPlan } = require('../dist/compiler');
+const { MD_SNIPPETS } = require('../dist/studio-options');
+const { parseMarkdown } = require('../dist/parser');
 
 const ROOT = path.resolve(process.cwd());
 const DEMO = fs.readFileSync(path.join(ROOT, 'examples', 'demo.md'), 'utf-8');
@@ -252,4 +255,32 @@ test('Markdown 上传：等价命令的输入跟随上传文件，否则回落�
   assert.match(stateToCli(st, 'posts/a.md'), /^typoforge render posts\/a\.md /);
   // 没有上传时保持旧行为（示例文件），老脚本/文档不受影响
   assert.match(stateToCli(normalizeState({})), /^typoforge render examples\/demo\.md /);
+});
+
+test('指令块模板：每个模板自身都是合法 Markdown，插进编辑器不会立刻报错', () => {
+  for (const snip of MD_SNIPPETS) {
+    const ir = parseMarkdown(snip.text, 'snippet.md');
+    assert.equal(ir.blocks.length, 1, `${snip.id} 模板应解析出正好一个块`);
+    assert.equal(ir.blocks[0].type, 'directive', `${snip.id} 模板不是指令块`);
+    assert.equal(ir.blocks[0].directive.kind, snip.id, `${snip.id} 模板种类不符`);
+    assert.ok(snip.label && snip.hint, `${snip.id} 缺文案`);
+  }
+});
+
+test('页面脚本：对 HTTP 响应里的 <script> 做语法校验（白屏事故的回归哨兵）', async () => {
+  const { createStudioServer } = require('../dist/studio');
+  const { listen, server } = createStudioServer();
+  try {
+    const port = await listen(0);
+    const html = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+    // 注意：校验对象必须是 HTTP 响应里的源码，不是 dist/*.js ——
+    // 页面脚本住在模板字符串里，反斜杠会在运行时折叠，tsc 看不出来（施工图 §12.3）
+    const m = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(m, '页面里应有内联脚本');
+    assert.doesNotThrow(() => new vm.Script(m[1]), '页面脚本语法必须合法');
+    assert.match(html, /插入指令块/, '面板要有指令块插入入口');
+    assert.match(m[1], /const SNIPS = \{/, '模板要从 MD_SNIPPETS 注入');
+  } finally {
+    server.close();
+  }
 });

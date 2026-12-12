@@ -146,3 +146,26 @@ export function summarize(s: StudioState): string[] {
   if (s.density) bits.push(`密度 ${s.density}`);
   return bits;
 }
+
+/**
+ * 指令块模板：`:::stat` 这种语法没人猜得出来，所以面板里放一个「插入」下拉。
+ * 模板放在这里（而不是页面脚本的字符串里）有两个原因：
+ * ① 可被 tests 直接 parseMarkdown 验证 —— 模板自身必须合法，否则点一下就报错；
+ * ② 避开模板字符串里反斜杠二次转义的坑（见施工图 §12.3）。
+ */
+export interface MdSnippet { id: string; label: string; hint: string; text: string }
+
+export const MD_SNIPPETS: MdSnippet[] = [
+  {
+    id: 'stat', label: '大数字', hint: '一个数字 + 一句它说明什么',
+    text: ':::stat 87%\n一句话说明这个数字\n来源：口径与样本\n:::\n\n',
+  },
+  {
+    id: 'quote', label: '金句', hint: '一句值得被放大、署上名的话',
+    text: ':::quote 署名\n一句值得被放大的话\n:::\n\n',
+  },
+  {
+    id: 'steps', label: '步骤', hint: '序号由版式生成，插入新步骤不用重排',
+    text: ':::steps 三步走\n1. 第一步\n2. 第二步\n3. 第三步\n:::\n\n',
+  },
+];

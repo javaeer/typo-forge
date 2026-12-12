@@ -19,6 +19,14 @@ function blockToMarkdown(block: Block, text: string): string[] {
     }
     case 'divider':
       return ['---'];
+    case 'directive': {
+      const d = block.directive!;
+      const fence = `:::${d.kind}${d.value ? ' ' + d.value : ''}`;
+      if (d.kind === 'steps') return [fence, ...text.split('\n').filter(Boolean), ':::'];
+      // stat 的补充行原样带回，改说明句不会顺手删掉来源
+      if (d.kind === 'stat') return [fence, ...text.split('\n').filter(Boolean), ...(d.note ? [d.note] : []), ':::'];
+      return [fence, ...text.split('\n'), ':::'];
+    }
     default:
       return text.split('\n');
   }
@@ -27,6 +35,8 @@ function blockToMarkdown(block: Block, text: string): string[] {
 // 把块的显示文本（IR 里的 text/items）还原成可编辑的纯文本
 export function blockToEditable(block: Block): string {
   if (block.type === 'list') return (block.items || []).map((it) => it.replace(/<[^>]+>/g, '')).join('\n');
+  if (block.type === 'directive' && block.directive?.items.length)
+    return block.directive.items.map((it) => it.replace(/<[^>]+>/g, '')).join('\n');
   return block.text.replace(/<strong>/g, '').replace(/<\/strong>/g, '').replace(/<[^>]+>/g, '');
 }
 
@@ -49,7 +59,8 @@ export function editableBlocks(blocks: Block[]): { id: string; type: string; tex
     .filter((b) => b.src)
     .map((b) => ({
       id: b.id,
-      type: b.type,
+      // 大纲标签：指令块显示具体种类（stat/quote/steps），比一个笼统的 directive 有用
+      type: b.directive ? b.directive.kind : b.type,
       text: blockToEditable(b),
       start: b.src!.start,
       end: b.src!.end,

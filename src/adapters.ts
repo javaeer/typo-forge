@@ -3,6 +3,7 @@ import * as path from 'path';
 import { VERSION } from './version';
 import { ContentIR, DesignToken, LayoutPlan, RenderManifest, AdaptResult } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
+import { splitStat } from './layout';
 
 // 平台 id：核心 4 个 + 注册表扩展的 16 个（类型层面用 string 兼容动态注册）
 export type Platform = 'xhs' | 'wechat' | 'x' | 'pdf' | string;
@@ -33,12 +34,13 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
   };
 
   const parts: string[] = [];
+  const dec = (t: string): string => t
+    .replace(/&lt;strong&gt;(.+?)&lt;\/strong&gt;/g, `<strong style="${style.strong}">$1</strong>`)
+    .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, `<code style="${style.code}">$1</code>`)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   for (const slot of plan.pages.flat()) {
     const { variant, block } = slot;
-    const safe = block.text
-      .replace(/&lt;strong&gt;(.+?)&lt;\/strong&gt;/g, `<strong style="${style.strong}">$1</strong>`)
-      .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, `<code style="${style.code}">$1</code>`)
-      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const safe = dec(block.text);
     switch (variant) {
       case 'cover':
         parts.push(`<section><h1 style="${style.h1}">${safe}</h1><hr style="border:none;border-top:6px solid ${token.color.accent};width:120px;margin:0 0 40px;"></section>`);
@@ -74,14 +76,50 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
       case 'callout':
         parts.push(`<blockquote style="background:${token.color.surface};border:1px solid ${token.color.border};border-top:6px solid ${token.color.accent};padding:32px;border-radius:${token.radius}px;font-size:${b}px;line-height:${token.type.lineHeight};margin:0 0 28px;">${safe}</blockquote>`);
         break;
+      // 指令块：公众号不认 CSS 计数器与 ::before，所以序号/单位全部写成真元素
+      case 'stat': {
+        const d = block.directive!;
+        const { num, unit } = splitStat(d.value);
+        const unitHtml = unit ? `<span style="font-size:${Math.round(token.type.scale[5] * 0.55)}px;color:${token.color.accent};margin-left:6px;">${esc(unit)}</span>` : '';
+        const note = d.note ? `<p style="font-size:${s}px;color:${token.color.muted};margin:10px 0 0;">${dec(d.note)}</p>` : '';
+        parts.push(`<section style="padding-top:20px;margin:0 0 32px;">`
+          + `<p style="font-size:${Math.round(token.type.scale[5] * 1.35)}px;font-weight:700;line-height:1.05;color:${token.color.fg};margin:0;">${esc(num)}${unitHtml}</p>`
+          + `<p style="font-size:${b}px;font-weight:700;line-height:1.55;color:${token.color.fg};margin:20px 0 0;">${dec(d.label)}</p>${note}</section>`);
+        break;
+      }
+      case 'quote-hero': {
+        const d = block.directive!;
+        const cite = d.value ? `<p style="font-size:${b}px;line-height:1.5;color:${token.color.muted};margin:28px 0 0;">—— ${dec(d.value)}</p>` : '';
+        parts.push(`<section style="margin:0 0 32px;"><p style="font-size:${Math.round(b * 1.55)}px;line-height:1.5;font-weight:700;color:${token.color.fg};margin:0;">${safe}</p>${cite}</section>`);
+        break;
+      }
+      case 'steps': {
+        const d = block.directive!;
+        const title = d.value ? `<p style="font-size:${Math.round(b * 0.8)}px;color:${token.color.accent};font-weight:700;letter-spacing:2px;margin:0 0 20px;">${dec(d.value)}</p>` : '';
+        const lis = d.items.map((it, i) => `<li style="position:relative;list-style:none;padding-left:56px;margin:0 0 26px;">`
+          + `<span style="position:absolute;left:0;top:2px;width:36px;height:36px;border-radius:50%;background:${token.color.accent};color:${token.color.bg};font-size:${s}px;line-height:36px;text-align:center;font-weight:700;">${String(i + 1).padStart(2, '0')}</span>`
+          + `<span style="font-size:${b}px;line-height:${token.type.lineHeight};">${dec(it)}</span></li>`).join('');
+        parts.push(`<section style="margin:0 0 32px;">${title}<ol style="list-style:none;padding:0;margin:0;">${lis}</ol></section>`);
+        break;
+      }
       default:
         parts.push(`<p style="${style.p}">${safe}</p>`);
     }
   }
 
   const html = parts.join('\n');
+  const plain = (t: string) => t.replace(/<[^>]+>/g, '');
   const text = ir.blocks
-    .map((bk) => (bk.items ? bk.items.map((x, i) => `${i + 1}. ${x.replace(/<[^>]+>/g, '')}`).join('\n') : bk.text.replace(/<[^>]+>/g, '')))
+    .map((bk) => {
+      // 指令块：纯文本也要保留「数值 / 署名」这些结构，否则复制出去就只剩半句话
+      if (bk.type === 'directive' && bk.directive) {
+        const d = bk.directive;
+        if (d.kind === 'stat') return [d.value + ' ' + plain(d.label), d.note].filter(Boolean).join('\n');
+        if (d.kind === 'quote') return ['「' + plain(bk.text) + '」', d.value ? '—— ' + d.value : ''].filter(Boolean).join('\n');
+        return [d.value, ...d.items.map((x, i) => `${i + 1}. ${plain(x)}`)].filter(Boolean).join('\n');
+      }
+      return bk.items ? bk.items.map((x, i) => `${i + 1}. ${x.replace(/<[^>]+>/g, '')}`).join('\n') : plain(bk.text);
+    })
     .filter(Boolean)
     .join('\n\n');
   return { html, text };
@@ -115,6 +153,18 @@ export function adaptX(ir: ContentIR, maxWeight = 280): Tweet[] {
         `${cat}: ${spec.series.map((s, j) => `${s.name} ${spec.values[j][i]}`).join('，')}`
       );
       units.push([head, ...rows].join('\n'));
+      continue;
+    }
+    // 指令块：数值与署名不能丢，否则推文里只剩一句没有主语的话
+    if (b.type === 'directive' && b.directive) {
+      const d = b.directive;
+      const plain = (t: string) => t.replace(/<[^>]+>/g, '');
+      if (d.kind === 'stat') units.push(`${d.value} ${plain(d.label)}${d.note ? `（${d.note}）` : ''}`);
+      else if (d.kind === 'quote') units.push(`「${plain(b.text)}」${d.value ? ` —— ${d.value}` : ''}`);
+      else {
+        if (d.value) units.push(d.value);
+        d.items.forEach((it, i) => units.push(`${i + 1}. ${plain(it)}`));
+      }
       continue;
     }
     const plain = b.text.replace(/<[^>]+>/g, '');
