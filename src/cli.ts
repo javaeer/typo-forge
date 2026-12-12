@@ -27,11 +27,23 @@ async function main() {
   typoforge selftest
   typoforge themes
   typoforge studio  [--port 4321]
+  typoforge mcp                # MCP Server (stdio)
+  typoforge theme <list|export|import|validate> ...
+  typoforge brand <list|init>
+  typoforge plugins
 
 选项:
   --theme      主题 id 或 JSON 路径（editorial / swiss）
   --platform   输出平台（${supportedPlatforms().join(' / ')}）
+  --brand      品牌资产 id（覆盖页眉页脚与强调色）
+  --plugins    启用插件（默认关闭以保证确定性）
   -o           输出目录（默认 output）`);
+    return;
+  }
+
+  if (cmd === 'mcp') {
+    const { startMCP } = require('./mcp');
+    startMCP();
     return;
   }
 
@@ -49,6 +61,47 @@ async function main() {
       const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8'));
       console.log(`  · ${t.id.padEnd(12)} ${t.name}`);
     });
+    return;
+  }
+
+  if (cmd === 'theme') {
+    const eco = require('./ecosystem');
+    const sub = args[1];
+    if (sub === 'export') {
+      const out = eco.exportTheme(arg('--theme', args[2]), arg('-o', 'themes-export.json'));
+      console.log(`✓ 主题包已导出：${out}`);
+    } else if (sub === 'import') {
+      const t = eco.importTheme(args[2]);
+      console.log(`✓ 主题已导入：${t.id} (${t.name})`);
+    } else if (sub === 'validate') {
+      const raw = JSON.parse(fs.readFileSync(args[2], 'utf-8'));
+      const isPkg = raw.format === 'typoforge-theme';
+      const t = isPkg ? raw.token : raw;
+      const errs = eco.validateTheme(t);
+      if (isPkg && eco.checksum && eco.checksum(t) !== raw.checksum) errs.push('校验和不匹配：主题包已损坏或被篡改');
+      console.log(errs.length ? `✗ 校验失败：\n  ${errs.join('\n  ')}` : `✓ 主题契约校验通过：${t.id}${isPkg ? '（含校验和验证）' : ''}`);
+    } else {
+      console.log('用法：theme export <id> [-o 文件] | theme import <包文件> | theme validate <文件>');
+    }
+    return;
+  }
+
+  if (cmd === 'brand') {
+    const eco = require('./ecosystem');
+    const sub = args[1];
+    if (sub === 'list') {
+      const list = eco.listBrands();
+      console.log(list.length ? list.map((b: any) => `  · ${b.id.padEnd(12)} ${b.name}`).join('\n') : '  (暂无品牌资产，在 brands/ 下创建 .json)');
+    } else {
+      console.log('用法：brand list  —— 品牌资产放在 brands/*.json');
+    }
+    return;
+  }
+
+  if (cmd === 'plugins') {
+    const { loadPlugins } = require('./plugin');
+    const list = loadPlugins();
+    console.log(list.length ? list.map((p: any) => `  · ${p.name}`).join('\n') : '  (暂无插件，在 plugins/ 下创建 .js)');
     return;
   }
 
@@ -95,7 +148,14 @@ async function main() {
   if (cmd === 'render') {
     const outDir = has('-o') ? arg('-o', 'output') : arg('--out', 'output');
     console.log('开始渲染…');
-    const manifest = await compileAndRender(md, { theme, platform, outDir, source: path.basename(file) });
+    const manifest = await compileAndRender(md, {
+      theme,
+      platform,
+      outDir,
+      source: path.basename(file),
+      brand: has('--brand') ? arg('--brand', '') : undefined,
+      plugins: has('--plugins'),
+    });
     console.log(`\n完成：${manifest.outputs.length} 个文件 → ${outDir}/`);
     console.log(`平台 ${manifest.platform} · 确定性 ${manifest.deterministic ? '是' : '否'} · 引擎 v${manifest.version}`);
     return;

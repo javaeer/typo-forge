@@ -1,26 +1,23 @@
 // ③+④ 设计层 + 排版引擎：版式决策、高度估算、分页
 import { Block, DesignToken, LayoutPlan, LayoutSlot } from './types';
+import { Plugin, applyVariantPlugins } from './plugin';
 
-export function decideVariant(block: Block): string {
+export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   const a = block.annotate;
-  if (!a) return 'prose';
-  switch (block.type) {
-    case 'heading':
-      return block.level === 1 ? 'cover' : 'section';
-    case 'list':
-      return a.intent === 'sequence' ? 'numbered-list' : 'bullet-list';
-    case 'quote':
-      return 'pull-quote';
-    case 'code':
-      return 'code-block';
-    case 'divider':
-      return 'divider';
-    case 'paragraph':
-      if (a.intent === 'evidence') return 'callout';
-      return 'prose';
-    default:
-      return 'prose';
+  let variant: string;
+  if (!a) variant = 'prose';
+  else {
+    switch (block.type) {
+      case 'heading': variant = block.level === 1 ? 'cover' : 'section'; break;
+      case 'list': variant = a.intent === 'sequence' ? 'numbered-list' : 'bullet-list'; break;
+      case 'quote': variant = 'pull-quote'; break;
+      case 'code': variant = 'code-block'; break;
+      case 'divider': variant = 'divider'; break;
+      case 'paragraph': variant = a.intent === 'evidence' ? 'callout' : 'prose'; break;
+      default: variant = 'prose';
+    }
   }
+  return applyVariantPlugins(block, variant, plugins);
 }
 
 // 确定性高度估算：基于字符数与字阶，无随机、无测量波动
@@ -54,9 +51,9 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
   }
 }
 
-export function buildPlan(blocks: Block[], token: DesignToken): LayoutPlan {
+export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[] = []): LayoutPlan {
   const slots: LayoutSlot[] = blocks.map((block) => {
-    const variant = decideVariant(block);
+    const variant = decideVariant(block, plugins);
     const base = { block, variant };
     return { ...base, estimated: estimateHeight(base, token) };
   });

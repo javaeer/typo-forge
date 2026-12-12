@@ -1,0 +1,8 @@
+{
+  "id": "acme",
+  "name": "ACME 科技 · 品牌版式",
+  "accent": "#0055FF",
+  "brandLine": "ACME / 品牌内容中心",
+  "footerLine": "ACME CONFIDENTIAL · 内部内容",
+  "extends": "editorial"
+}

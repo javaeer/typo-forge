@@ -13,12 +13,31 @@
   "type": {
     "family": "Noto Serif CJK SC",
     "monoFamily": "Noto Sans Mono CJK SC",
-    "scale": [24, 28, 34, 44, 56, 72],
-    "weight": [400, 700],
+    "scale": [
+      24,
+      28,
+      34,
+      44,
+      56,
+      72
+    ],
+    "weight": [
+      400,
+      700
+    ],
     "lineHeight": 1.9
   },
-  "space": { "unit": 8, "cardPadding": 90 },
+  "space": {
+    "unit": 8,
+    "cardPadding": 90
+  },
   "radius": 4,
-  "canvas": { "width": 1080, "height": 1440 },
-  "chrome": { "brand": "TYPOFORGE / 印造", "footer": "确定性排版 · 纯规则生成" }
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "chrome": {
+    "brand": "TYPOFORGE / 印造",
+    "footer": "确定性排版 · 纯规则生成"
+  }
 }

@@ -1,5 +1,6 @@
 // ② 理解层：规则标注语义（零 AI、零模型）
 import { Block, Annotation, Intent } from './types';
+import { Plugin, applyAnnotatePlugins } from './plugin';
 
 const CJK = /[\u4e00-\u9fff]/g;
 
@@ -13,7 +14,7 @@ function hasNumber(text: string): boolean {
   return /\d/.test(text.replace(/<[^>]+>/g, ''));
 }
 
-export function annotate(block: Block): Annotation {
+export function annotate(block: Block, plugins: Plugin[] = []): Annotation {
   const features: string[] = [];
   const text = block.text || (block.items || []).join(' ');
   if (cjkRatio(text) > 0.5) features.push('cjk-heavy');
@@ -30,9 +31,9 @@ export function annotate(block: Block): Annotation {
 
   const len = text.length + (block.items || []).join('').length;
   const density = Math.min(1, len / 260);
-  return { intent, density, depth: block.level || 0, features };
+  return applyAnnotatePlugins(block, { intent, density, depth: block.level || 0, features }, plugins);
 }
 
-export function annotateAll(blocks: Block[]): Block[] {
-  return blocks.map((b) => ({ ...b, annotate: annotate(b) }));
+export function annotateAll(blocks: Block[], plugins: Plugin[] = []): Block[] {
+  return blocks.map((b) => ({ ...b, annotate: annotate(b, plugins) }));
 }

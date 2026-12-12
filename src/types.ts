@@ -17,6 +17,11 @@ export interface Annotation {
   features: string[];
 }
 
+export interface SourceRange {
+  start: number;   // 起始行（0-based）
+  end: number;     // 结束行（含）
+}
+
 export interface Block {
   id: string;
   type: BlockType;
@@ -26,6 +31,7 @@ export interface Block {
   ordered?: boolean;       // 是否有序列表
   lang?: string;           // code 语言
   annotate?: Annotation;
+  src?: SourceRange;       // 回溯源码位置（双向绑定用）
 }
 
 export interface ContentIR {

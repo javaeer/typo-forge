@@ -6,31 +6,43 @@ import { parseMarkdown } from './parser';
 import { annotateAll } from './annotator';
 import { buildPlan } from './layout';
 import { dispatch, buildManifest, Platform } from './adapters';
+import { loadPlugins } from './plugin';
+import { loadBrand, applyBrand } from './ecosystem';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
-export function loadTheme(idOrPath: string): DesignToken {
+export function loadTheme(idOrPath: string, brand?: string): DesignToken {
   const direct = path.resolve(idOrPath);
   const file = fs.existsSync(direct) && fs.statSync(direct).isFile()
     ? direct
     : path.resolve(process.cwd(), 'themes', `${idOrPath}.json`);
   if (!fs.existsSync(file)) throw new Error(`找不到主题：${idOrPath}`);
-  return JSON.parse(fs.readFileSync(file, 'utf-8')) as DesignToken;
+  const token = JSON.parse(fs.readFileSync(file, 'utf-8')) as DesignToken;
+  return brand ? applyBrand(token, loadBrand(brand)) : token;
 }
 
-export function compileToPlan(md: string, token: DesignToken, source?: string): { ir: ContentIR; plan: LayoutPlan } {
+export function compileToPlan(
+  md: string,
+  token: DesignToken,
+  source?: string,
+  opts?: { plugins?: boolean }
+): { ir: ContentIR; plan: LayoutPlan } {
+  // 插件（默认关闭，显式开启才加载，保证默认路径的确定性）
+  const plugins = opts?.plugins ? loadPlugins() : [];
+  if (plugins.length) console.log(`  插件：已加载 ${plugins.length} 个 [${plugins.map((p) => p.name).join(', ')}]`);
+
   const ir = parseMarkdown(md, source);
-  const blocks = annotateAll(ir.blocks);
-  const plan = buildPlan(blocks, token);
+  const blocks = annotateAll(ir.blocks, plugins);
+  const plan = buildPlan(blocks, token, plugins);
   return { ir: { ...ir, blocks }, plan };
 }
 
 export async function compileAndRender(
   md: string,
-  opts: { theme: string; platform: string; outDir: string; source?: string }
+  opts: { theme: string; platform: string; outDir: string; source?: string; brand?: string; plugins?: boolean }
 ): Promise<RenderManifest> {
-  const token = loadTheme(opts.theme);
-  const { ir, plan } = compileToPlan(md, token, opts.source);
+  const token = loadTheme(opts.theme, opts.brand);
+  const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins });
   console.log(`  解析：${ir.blocks.length} 个块 / 主题 ${token.name} / 平台 ${opts.platform}`);
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);
 

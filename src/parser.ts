@@ -24,46 +24,49 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
 
     // 代码块
     if (/^```/.test(line)) {
+      const start = i;
       const lang = line.slice(3).trim();
       const buf: string[] = [];
       i++;
       while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
-      i++; // 跳过收尾 ```
-      blocks.push({ id: id(), type: 'code', text: buf.join('\n'), lang });
+      if (i < lines.length) i++; // 跳过收尾 ```
+      blocks.push({ id: id(), type: 'code', text: buf.join('\n'), lang, src: { start, end: i - 1 } });
       continue;
     }
     // 标题
     const h = line.match(/^(#{1,6})\s+(.+)$/);
     if (h) {
-      blocks.push({ id: id(), type: 'heading', level: h[1].length, text: inline(h[2]) });
+      blocks.push({ id: id(), type: 'heading', level: h[1].length, text: inline(h[2]), src: { start: i, end: i } });
       i++;
       continue;
     }
     // 分隔线
     if (/^(-{3,}|\*{3,})$/.test(line.trim())) {
-      blocks.push({ id: id(), type: 'divider', text: '' });
+      blocks.push({ id: id(), type: 'divider', text: '', src: { start: i, end: i } });
       i++;
       continue;
     }
     // 引用
     if (/^>\s?/.test(line)) {
+      const start = i;
       const buf: string[] = [];
       while (i < lines.length && /^>\s?/.test(lines[i])) {
         buf.push(lines[i].replace(/^>\s?/, ''));
         i++;
       }
-      blocks.push({ id: id(), type: 'quote', text: inline(buf.join(' ')) });
+      blocks.push({ id: id(), type: 'quote', text: inline(buf.join(' ')), src: { start, end: i - 1 } });
       continue;
     }
     // 列表
     if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
+      const start = i;
       const ordered = /^\s*\d+\./.test(line);
       const items: string[] = [];
       while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) {
         items.push(inline(lines[i].replace(/^\s*([-*]|\d+\.)\s+/, '')));
         i++;
       }
-      blocks.push({ id: id(), type: 'list', text: '', items, ordered });
+      blocks.push({ id: id(), type: 'list', text: '', items, ordered, src: { start, end: i - 1 } });
       continue;
     }
     // 空行
@@ -72,6 +75,7 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
       continue;
     }
     // 段落：合并到空行或下一个块标记为止
+    const start = i;
     const buf: string[] = [line];
     i++;
     while (i < lines.length) {
@@ -81,7 +85,7 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
       buf.push(next);
       i++;
     }
-    blocks.push({ id: id(), type: 'paragraph', text: inline(buf.join('')) });
+    blocks.push({ id: id(), type: 'paragraph', text: inline(buf.join('')), src: { start, end: i - 1 } });
   }
 
   const firstHeading = blocks.find((b) => b.type === 'heading' && b.level === 1);

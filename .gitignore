@@ -5,6 +5,10 @@ output-*/
 out-*/
 verify-*/
 final-*/
+reg-*/
+out-eco-*/
+themes-export*.json
+*.tfpkg
 *.png
 *.pdf
 *.log

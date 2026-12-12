@@ -186,7 +186,7 @@ export function buildManifest(
 ): RenderManifest {
   return {
     engine: 'TypoForge',
-    version: '0.2.0',
+    version: '0.3.0',
     theme: opts.theme,
     platform: opts.platform,
     input: opts.source || 'stdin',

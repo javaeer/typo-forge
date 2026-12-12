@@ -28,9 +28,29 @@ typoforge render <file.md> --theme editorial --platform xhs -o output
 typoforge check  <file.md>                    # 排版前体检
 typoforge themes                              # 列出主题
 typoforge selftest                            # 自检
+typoforge mcp                                 # MCP Server (stdio)
+typoforge theme export editorial -o theme.tfpkg
+typoforge theme import theme.tfpkg
+typoforge theme validate theme.tfpkg
+typoforge brand list && typoforge plugins
 ```
 
 `--platform` 支持：`xhs`（小红书 3:4 卡片）、`wechat`（公众号内联 HTML）、`x`（X 推文串，按 CJK=2 计数自动拆分）、`pdf`（A4 矢量 PDF）。
+`--brand <id>` 应用团队品牌覆盖层；`--plugins` 启用第三方规则插件（默认关闭以保证确定性）。
+
+## MCP Server
+
+零依赖 stdio MCP 服务，暴露 `typoforge_render` / `typoforge_preview` / `typoforge_themes` 三个工具，供 Agent 直接调用。
+
+```bash
+node dist/cli.js mcp
+```
+
+## S4 生态
+
+- **主题包**：`theme export/import/validate`，带 SHA-256 校验和，防篡改
+- **品牌资产**：`brands/*.json`，覆盖强调色与页眉页脚，团队级复用
+- **插件机制**：`plugins/*.js`，导出 `onAnnotate` / `onVariant` 即可扩展版式规则
 
 ## 设计出发点
 
