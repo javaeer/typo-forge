@@ -97,6 +97,33 @@ const { createStudioServer } = require("./dist/studio");
 '
 ok "Studio 参数台接口全通"
 
+# Markdown 上传：真发一次文件，确认落盘路径与等价命令同步（面板「打开 .md」走的同一条链路）
+node -e '
+const fs = require("fs");
+const { createStudioServer } = require("./dist/studio");
+(async () => {
+  const { listen, server } = createStudioServer();
+  const port = await listen(0);
+  const base = "http://127.0.0.1:" + port;
+  const body = "# 上传测试\n\n正文一段。\n";
+  const up = await (await fetch(base + "/api/upload?name=" + encodeURIComponent("上传测试.md"), {
+    method: "POST", body,
+  })).json();
+  const pv = await (await fetch(base + "/api/preview", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ markdown: body, state: { file: up.path } }),
+  })).json();
+  const okAll = /\.studio\/uploads\/上传测试\.md$/.test(up.path)
+    && pv.cli.includes(up.path) && pv.meta.pages === 1;
+  // 清理上传的临时文件，别把工作区搞脏
+  try { fs.unlinkSync(up.path); } catch {}
+  server.close();
+  if (!okAll) { console.error("  ✗ Markdown 上传链路异常"); process.exit(1); }
+  console.log("    上传落盘 " + up.path + " · 等价命令输入同步 · 预览 " + pv.meta.pages + " 页");
+})();
+'
+ok "Markdown 上传（文件 → 落盘 → 预览 → 等价命令）"
+
 info "字体检查（影响字形度量与跨机哈希，不影响能否运行）"
 # 注意：此处不可用 grep -q —— 命中即退会让上游 fc-list 收到 SIGPIPE，
 # 在 set -o pipefail 下导致整条管道误判为失败。读完整个流再重定向。

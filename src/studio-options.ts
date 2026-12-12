@@ -29,6 +29,7 @@ export interface StudioState {
   fontFiles?: string[];
   archetype?: string;
   density?: string;
+  file?: string;           // 载入的 Markdown 文件（.studio/uploads/xxx.md），用于导出与等价命令
 }
 
 export function emptyState(theme = 'editorial', platform = 'xhs'): StudioState {
@@ -42,6 +43,13 @@ const num = (v: unknown): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 const htmlColor = (v: string): string => (/^#[0-9a-fA-F]{6}$/.test(v) ? v : '');
+
+/** 只接受「相对路径 + markdown 扩展名」，杜绝 ../ 穿越与任意路径回显 */
+function mdPath(v: string): string | undefined {
+  if (!v || v.length > 200) return undefined;
+  if (v.includes('..') || /^[/\\]/.test(v) || /^[a-zA-Z]:/.test(v)) return undefined;
+  return /\.(md|markdown|mdx|txt)$/i.test(v) ? v : undefined;
+}
 
 /** 把前端传来的任意 JSON 归一化成合法状态；非法值一律丢弃（宁缺勿错，不抛错打断预览） */
 export function normalizeState(raw: any): StudioState {
@@ -74,6 +82,7 @@ export function normalizeState(raw: any): StudioState {
   s.fontFiles = Array.isArray(raw?.fontFiles) ? raw.fontFiles.map(str).filter(Boolean) : undefined;
   s.archetype = str(raw?.archetype) || '';
   s.density = str(raw?.density) || '';
+  s.file = mdPath(str(raw?.file));
   return s;
 }
 
@@ -103,9 +112,10 @@ function q(v: string): string {
 }
 
 /** 状态 → 等价 CLI 命令（Studio 顶部「复制命令」按钮的内容） */
-export function stateToCli(s: StudioState, input = 'examples/demo.md', outDir = 'output'): string {
+export function stateToCli(s: StudioState, input?: string, outDir = 'output'): string {
   const o = stateToOptions(s);
-  const parts = ['typoforge render', input, `--theme ${q(s.theme)}`, `--platform ${q(s.platform)}`];
+  const src = input || s.file || 'examples/demo.md';
+  const parts = ['typoforge render', q(src), `--theme ${q(s.theme)}`, `--platform ${q(s.platform)}`];
   if (s.brand) parts.push(`--brand ${q(s.brand)}`);
   if (o.size) parts.push(`--size ${q(o.size)}`);
   else if (o.ratio) parts.push(`--ratio ${q(o.ratio)}`);

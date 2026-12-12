@@ -172,11 +172,20 @@ function pageHTML(cfg: StudioConfig): string {
   button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
   button.mini{padding:2px 6px;font-size:11px;line-height:1.4}
   button:disabled{opacity:.5;cursor:not-allowed}
+  button.on{background:#2b2b2b;border-color:#666;color:#fff}
+  #btnPanel{min-width:74px}
+  .filetag{font-size:10px;color:#8ab;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:monospace}
+  .pane-title .tools{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0}
+  .dropmask{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+    background:rgba(12,12,12,.82);border:2px dashed var(--accent);color:#fff;font-size:15px;letter-spacing:1px}
+  body.dragging .dropmask{display:flex}
+  textarea#md.dragover{outline:2px dashed var(--accent);outline-offset:-6px}
   .status{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
   .err{color:#ff6b6b}
   main{flex:1;display:grid;grid-template-columns:minmax(300px,26%) 210px 1fr 316px;min-height:0}
-  body.no-panel main{grid-template-columns:minmax(300px,26%) 210px 1fr}
   body.no-panel .panel{display:none}
+  /* 收回参数台后的列模板按断点分别定义 —— 见文件末尾媒体查询：
+     若这里写死 3 列，1320px 以下块大纲已被隐藏，col2 会把预览挤成 210px 窄条 */
   .pane{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
   .pane-title{padding:9px 12px;font-size:11px;color:var(--dim);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;letter-spacing:1px;text-transform:uppercase;flex:none}
   textarea#md{flex:1;resize:none;background:var(--bg2);border:0;padding:16px;font-family:"Noto Sans Mono CJK SC",monospace;font-size:13px;line-height:1.75;outline:none;color:#ddd;border-radius:0}
@@ -231,8 +240,11 @@ function pageHTML(cfg: StudioConfig): string {
   .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#2a2a2a;border:1px solid #444;color:#fff;padding:9px 18px;border-radius:6px;font-size:12px;opacity:0;pointer-events:none;transition:all .2s}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   .hide{display:none!important}
-  @media(max-width:1320px){main{grid-template-columns:minmax(260px,30%) 1fr 300px}.outline-pane{display:none}}
-  @media(max-width:1040px){main{grid-template-columns:1fr}.source-pane{display:none}.panel{position:fixed;right:0;top:56px;bottom:0;width:316px;z-index:20;box-shadow:-8px 0 30px rgba(0,0,0,.6)}}
+  @media(min-width:1321px){body.no-panel main{grid-template-columns:minmax(300px,26%) 210px 1fr}}
+  @media(max-width:1320px){main{grid-template-columns:minmax(260px,30%) 1fr 300px}.outline-pane{display:none}
+    body.no-panel main{grid-template-columns:minmax(260px,34%) 1fr}}
+  @media(max-width:1040px){main{grid-template-columns:1fr}.source-pane{display:none}.panel{position:fixed;right:0;top:56px;bottom:0;width:316px;z-index:20;box-shadow:-8px 0 30px rgba(0,0,0,.6)}
+    body.no-panel main{grid-template-columns:1fr}}
 </style></head><body>
 <header>
   <div class="logo">TYPO<span>FORGE</span> STUDIO</div>
@@ -247,8 +259,12 @@ function pageHTML(cfg: StudioConfig): string {
 </header>
 <main>
   <section class="pane source-pane">
-    <div class="pane-title"><span>MARKDOWN 源码</span><span id="meta">—</span></div>
-    <textarea id="md" spellcheck="false" placeholder="在这里写内容…"></textarea>
+    <div class="pane-title"><span>MARKDOWN 源码</span>
+      <span class="tools"><span class="filetag" id="fileTag"></span><span id="meta">—</span>
+      <button class="mini" id="btnOpenMd" title="打开本地 .md 文件（也可直接拖进来，或用 Ctrl/⌘+O）">打开 .md</button></span>
+    </div>
+    <textarea id="md" spellcheck="false" placeholder="在这里写内容，或把 .md 文件拖进来…"></textarea>
+    <input type="file" id="mFile" accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain" class="hide">
   </section>
   <section class="pane outline-pane">
     <div class="pane-title"><span>块大纲</span><span id="outline-count">—</span></div>
@@ -348,6 +364,7 @@ function pageHTML(cfg: StudioConfig): string {
     </div>
   </aside>
 </main>
+<div class="dropmask" id="dropmask">松开即可导入 Markdown（.md / .markdown / .mdx / .txt）</div>
 <div class="toast" id="toast"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -357,7 +374,8 @@ let timer = null, currentBlock = null, outlineData = [], lastCli = '', baseColor
 let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，避免卡片与状态栏错位
 
 const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '', paper: 'solid',
-            paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '' };
+            paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '',
+            file: '', panel: true };
 
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
@@ -391,6 +409,8 @@ async function loadThemes(keep) {
 }
 // ---- 控件 ↔ 状态 ----
 function syncControls() {
+  $('fileTag').textContent = S.file ? S.file.split('/').pop() : '';
+  $('fileTag').title = S.file || '';
   $('theme').value = S.theme;
   $('platform').value = S.platform;
   $('brand').value = S.brand || '';
@@ -607,7 +627,17 @@ $('btnReset').onclick = () => {
   S.font = ''; S.mono = ''; S.fontFiles = []; S.archetype = ''; S.density = ''; S.brand = '';
   syncControls(); touched(); toast('已回到主题默认');
 };
-$('btnPanel').onclick = () => document.body.classList.toggle('no-panel');
+// ---- 参数台展开/收起（状态进 URL，刷新后保持；断点列模板见 CSS 媒体查询）----
+function syncPanel() {
+  const open = S.panel !== false;
+  document.body.classList.toggle('no-panel', !open);
+  const b = $('btnPanel');
+  b.classList.toggle('on', open);
+  b.textContent = open ? '参数台 ◂' : '参数台 ▸';
+  b.title = open ? '收起参数台（Ctrl/⌘ + .）' : '展开参数台（Ctrl/⌘ + .）';
+}
+function togglePanel() { S.panel = S.panel === false; syncPanel(); saveHash(); }
+$('btnPanel').onclick = togglePanel;
 $('btnLink').onclick = async () => {
   saveHash();
   try { await navigator.clipboard.writeText(location.href); toast('链接已复制（含当前全部参数）'); }
@@ -617,6 +647,49 @@ $('btnCopyCli').onclick = async () => {
   try { await navigator.clipboard.writeText(lastCli); toast('CLI 命令已复制'); }
   catch (e) { toast('复制失败，请手动选中'); }
 };
+
+// ---- 打开 Markdown：按钮 / 拖放 / Ctrl+O 三条入口，全部收敛到 openMd() ----
+const MD_EXT = /\\.(md|markdown|mdx|txt)$/i;
+function openMd(file) {
+  if (!file) return;
+  if (!MD_EXT.test(file.name) && !/^text\\//.test(file.type)) { toast('只支持 .md / .markdown / .mdx / .txt'); return; }
+  if (file.size > 8 * 1024 * 1024) { toast('文件过大（上限 8MB）'); return; }
+  setStatus('读取中…');
+  const fr = new FileReader();
+  fr.onerror = () => setStatus('读取失败', true);
+  fr.onload = async () => {
+    md.value = String(fr.result || '').replace(/^\\uFEFF/, '');      // 去掉 Windows 记事本的 BOM
+    $('fileTag').textContent = file.name;
+    currentBlock = null; editPanel.classList.remove('show'); renderOutline();
+    saveHash();
+    await preview();
+    toast('已载入 ' + file.name + '（' + md.value.length + ' 字）');
+    // 顺手存进 .studio/uploads：等价命令里的输入路径才真能跑
+    try {
+      const r2 = await fetch('/api/upload?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
+      const d2 = await r2.json();
+      if (r2.ok && d2.path) { S.file = d2.path; $('fileTag').title = d2.path; saveHash(); preview(); }
+    } catch (e) { /* 预览已成功，上传失败不打断 */ }
+  };
+  fr.readAsText(file, 'utf-8');
+}
+$('btnOpenMd').onclick = () => $('mFile').click();
+$('mFile').onchange = (e) => { openMd(e.target.files[0]); e.target.value = ''; };
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); $('mFile').click(); }
+});
+// 拖放：整页接管，免得浏览器直接打开文件把编辑器冲掉
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => {
+  if ([...(e.dataTransfer?.types || [])].includes('Files')) { dragDepth++; document.body.classList.add('dragging'); }
+});
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('dragging'); });
+window.addEventListener('drop', (e) => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging');
+  const f = e.dataTransfer?.files?.[0];
+  if (f) openMd(f);
+});
 
 // ---- 上传：图片 / 字体文件都落到 .studio/uploads ----
 async function upload(file, onDone) {
@@ -670,12 +743,16 @@ $('btnExport').onclick = async () => {
 md.addEventListener('input', () => { saveHash(); schedule(); });
 md.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); preview(); } });
 window.addEventListener('resize', () => { if (outlineData.length) preview(); });
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === '.') { e.preventDefault(); togglePanel(); }
+});
 
 (async () => {
   const restored = loadHash();
   await loadThemes(S.theme);
   try { const r = await fetch('/api/demo'); md.value = await r.text(); } catch (e) { md.value = '# 标题\\n\\n正文'; }
   syncControls();
+  syncPanel();
   if (!restored) saveHash();
   await preview();
 })();
@@ -715,7 +792,7 @@ export function createStudioServer(): StudioServer {
         const body = JSON.parse(await readBody(req));
         const st = normalizeState(body.state);
         const { token, notes, baseColors } = buildToken(st);
-        const { ir, plan } = compileToPlan(body.markdown || '', token, 'studio.md');
+        const { ir, plan } = compileToPlan(body.markdown || '', token, st.file ? path.basename(st.file) : 'studio.md');
         const total = plan.pages.length;
         const pages = plan.pages.map((slots, i) => buildHTML(slots, token, i + 1, total, 1));
         return json(res, 200, {
@@ -744,7 +821,7 @@ export function createStudioServer(): StudioServer {
         const body = JSON.parse(await readBody(req));
         const st = normalizeState(body.state);
         const { token } = buildToken(st);
-        const { ir } = compileToPlan(body.markdown || '', token, 'studio.md');
+        const { ir } = compileToPlan(body.markdown || '', token, st.file ? path.basename(st.file) : 'studio.md');
         const block = ir.blocks.find((b) => b.id === body.id);
         if (!block) return json(res, 404, { error: `块不存在：${body.id}` });
         return json(res, 200, { markdown: patchBlock(body.markdown || '', block, String(body.text ?? '')) });
@@ -761,7 +838,7 @@ export function createStudioServer(): StudioServer {
           platform: st.platform,
           brand: st.brand || undefined,
           outDir,
-          source: 'studio.md',
+          source: st.file ? path.basename(st.file) : 'studio.md',
           ...stateToOptions(st),
         });
         const outputs = manifest.outputs.map((o) => ({

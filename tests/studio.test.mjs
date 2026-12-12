@@ -232,3 +232,24 @@ test('Studio HTTP：config / preview / patch 全链路可用', async () => {
     server.close();
   }
 });
+
+test('Markdown 上传：只接受相对路径 + markdown 扩展名，穿越与异类文件一律丢弃', () => {
+  const ok = normalizeState({ file: '.studio/uploads/我的推文.md' });
+  assert.equal(ok.file, '.studio/uploads/我的推文.md');
+
+  for (const bad of ['../../etc/passwd.md', '/etc/x.md', 'C:\\x.md', 'logo.png', '.studio/x.exe', 'a'.repeat(201)]) {
+    const st = normalizeState({ file: bad });
+    assert.equal(st.file, undefined, `应丢弃：${bad}`);
+  }
+  // 不传就是没有，绝不给默认值（默认文件的语义只属于 /api/demo）
+  assert.equal(normalizeState({}).file, undefined);
+});
+
+test('Markdown 上传：等价命令的输入跟随上传文件，否则回落到示例', () => {
+  const st = normalizeState({ theme: 'editorial', platform: 'xhs', file: '.studio/uploads/我的推文.md' });
+  assert.match(stateToCli(st), /^typoforge render \.studio\/uploads\/我的推文\.md /);
+  // 显式传入的输入路径优先于状态
+  assert.match(stateToCli(st, 'posts/a.md'), /^typoforge render posts\/a\.md /);
+  // 没有上传时保持旧行为（示例文件），老脚本/文档不受影响
+  assert.match(stateToCli(normalizeState({})), /^typoforge render examples\/demo\.md /);
+});
