@@ -1,0 +1,313 @@
+# DesignSystem 施工图 —— 印钞机三刀：版式参数化 · 主题工厂 · 平台注册表
+
+> 立据日期：v0.4 之后
+> 立据动机：对方手捧 200 套主题与 16 个平台耻笑。本图不比库存，比**生产方式**。
+> 核心立场：**他卖的是库存，我们造的是印钞机。库存有限，印钞机无限。**
+
+---
+
+## 零、这份据要证明什么（把吹的钉成可追责的）
+
+| 吹过的话 | 本图钉死的据 | 验收方式 |
+|---|---|---|
+| "换主题 ≠ 换版式，是真欠账" | §三 `LayoutRecipe` 版式配方进入 Token，`buildHTML` 从配方生成 CSS | 同一份 MD 换 archetype，DOM/CSS 结构性改变，非仅换色 |
+| "200 套主题是 200 行配置" | §四 主题工厂：10 色相 × 4 版式原型 × 5 密度 = 200 套 | 一键生成 200 个合法主题，全部通过 `validateTheme` + 确定性渲染 |
+| "16 平台是填表不是重构" | §五 平台注册表：`PlatformAdapter` 接口 + `registerPlatform()` | 新增平台不改 `dispatch` 主逻辑；16 个注册项可枚举 |
+| "大哥卖的是印钞机" | §六 全量验收 + §七 对比表 | 200 套主题截图墙 + 16 平台产物清单 |
+
+**不兑现的后果**：这三行若做不到，本图作废，本人收回"大哥"二字。
+
+---
+
+## 一、五条铁律（不可协商）
+
+1. **配方优于模板**：版式是可计算的配方（grid / ornament / density / typeRatio），不是写死的 CSS 字符串。换主题 = 换配方 = 换版式。
+2. **组合优于手写**：主题是 `ThemeRecipe` 的组合结果，200 套 = 200 行配置，禁止复制粘贴 JSON。
+3. **注册优于分支**：平台是实现了 `PlatformAdapter` 的注册项，`dispatch` 不得再出现 `case 'xxx'`。
+4. **确定性不退化**：工厂与注册表均为纯函数 / 纯数据，同配方同输出，无随机、无时间戳、无网络。
+5. **数据不撒谎**：配色从 token 派生、字阶从模数派生、平台产物保留真实数值——与前两张施工图一脉相承。
+
+---
+
+## 二、现状取证（诚实盘点，不美化）
+
+| 主张 | 现状 | 病灶 |
+|---|---|---|
+| 版式参数化 | `DesignToken`（types.ts:46-69）只有 color/type/space/radius/canvas/chrome，**零版式字段** | 版式语言无处安放 |
+| 换主题换版式 | `buildHTML`（renderer.ts:54-102）硬编码 h2 左边框 8px、cover-rule 120×6、编号 `decimal-leading-零`、页眉页脚绝对定位 | 主题只能换色换字号，结构恒定 |
+| 主题工厂 | `themes/` 只有 editorial / swiss 两份手写 JSON；`applyBrand` 仅覆盖 accent + 文案 | 无派生机制，扩容靠手工 |
+| 平台注册表 | `dispatch`（adapters.ts:175-204）是 4 分支 switch；`supportedPlatforms()` 返回硬编码数组 | 加平台必改主逻辑，违反开闭原则 |
+
+**结论**：对方笑得有道理——但 ONLY IF 我们停在 v0.4。这三刀就是为这个"only if"准备的。
+
+---
+
+## 三、数据契约（层间唯一新增契约）
+
+### 3.1 `LayoutRecipe` —— 版式配方（进入 `DesignToken.recipe`）
+
+```ts
+interface LayoutRecipe {
+  archetype: 'editorial' | 'swiss' | 'minimal' | 'bold' | 'brutalist'; // 版式原型
+  grid: {
+    columns: number;       // 栅格栏数（editorial=1, swiss=12）
+    gutter: number;        // 栏间距（space.unit 的倍数）
+    align: 'start' | 'center' | 'justify';
+  };
+  ornament: {
+    headingRule: 'left-bar' | 'underline' | 'overline' | 'none';  // 标题装饰
+    ruleWeight: number;    // 装饰线粗细
+    coverMark: 'solid-bar' | 'dot' | 'number' | 'none';           // 封面标识
+    listMarker: 'leading-zero' | 'dash' | 'bullet' | 'bracket';   // 列表符号
+    corner: 'square' | 'rounded' | 'cut';                         // 边角语言
+  };
+  density: 'compact' | 'normal' | 'relaxed';
+  typeRatio: number;       // 模数字阶比率（1.20 / 1.25 / 1.333）
+  chromeLayout: 'top-bottom' | 'sidebar' | 'none';                // 页眉页脚布局
+}
+```
+
+### 3.2 `ThemeRecipe` —— 主题配方（工厂输入，一行配置）
+
+```ts
+interface ThemeRecipe {
+  base: string;            // 继承的基础主题 id
+  hue: number;             // 色相 0-360
+  archetype: LayoutRecipe['archetype'];
+  density: LayoutRecipe['density'];
+  name?: string;           // 可选命名，缺省自动生成
+}
+```
+
+### 3.3 `PlatformAdapter` —— 平台适配器接口（注册表契约）
+
+```ts
+interface PlatformAdapter {
+  id: string;              // 唯一 id
+  label: string;           // 展示名
+  kind: 'image' | 'html' | 'text' | 'pdf' | 'data';  // 产物类型
+  maxChars?: number;       // 文本类平台字数上限
+  render(ctx: AdaptContext): Promise<AdaptResult>;   // 唯一必须实现的方法
+}
+
+interface AdaptContext {
+  ir: ContentIR;
+  plan: LayoutPlan;
+  token: DesignToken;
+  outDir: string;
+}
+```
+
+### 3.4 `DesignToken` 扩展
+
+```ts
+interface DesignToken {
+  // ...现有字段全部保留（向后兼容）
+  recipe?: LayoutRecipe;   // 新增：缺省时由 archetype 派生默认配方
+}
+```
+
+**不变量（写死，违反即报错）**
+- `recipe.typeRatio ∈ [1.15, 1.5]`；超出报错，不静默 clamp
+- `recipe.grid.columns ≥ 1`；`archetype` 必须是枚举值
+- 工厂产出的 `accent` 必须经对比度校验（与 bg 对比 ≥ 4.5:1），不达标则调整明度而非放弃
+- 平台注册 id 唯一，重复注册抛错
+- 所有派生函数为纯函数；同 `ThemeRecipe` → 字节相同的 `DesignToken`
+
+---
+
+## 四、关键算法（伪代码，可直接施工）
+
+### 4.1 版式配方派生：`deriveRecipe(archetype, density)` → `LayoutRecipe`
+
+```
+ARCHETYPES = {
+  editorial:  { grid:{columns:1,gutter:0,align:'justify'},
+                ornament:{headingRule:'left-bar', ruleWeight:8,
+                          coverMark:'solid-bar', listMarker:'leading-zero', corner:'rounded'},
+                typeRatio:1.25, chromeLayout:'top-bottom' },
+  swiss:      { grid:{columns:12,gutter:2,align:'start'},
+                ornament:{headingRule:'underline', ruleWeight:4,
+                          coverMark:'number', listMarker:'dash', corner:'square'},
+                typeRatio:1.333, chromeLayout:'top-bottom' },
+  minimal:    { grid:{columns:1,gutter:0,align:'start'},
+                ornament:{headingRule:'none', ruleWeight:0,
+                          coverMark:'dot', listMarker:'bullet', corner:'rounded'},
+                typeRatio:1.2, chromeLayout:'top-bottom' },
+  bold:       { grid:{columns:1,gutter:0,align:'start'},
+                ornament:{headingRule:'overline', ruleWeight:12,
+                          coverMark:'solid-bar', listMarker:'bracket', corner:'square'},
+                typeRatio:1.333, chromeLayout:'sidebar' },
+  brutalist:  { grid:{columns:4,gutter:1,align:'justify'},
+                ornament:{headingRule:'left-bar', ruleWeight:16,
+                          coverMark:'number', listMarker:'bracket', corner:'cut'},
+                typeRatio:1.5, chromeLayout:'none' },
+}
+DENSITY = { compact:{lineHeight:1.5, slotGap:2.4, pad:0.85},
+            normal: {lineHeight:1.75,slotGap:3.5, pad:1.0},
+            relaxed:{lineHeight:2.05,slotGap:4.8, pad:1.2} }
+
+function deriveRecipe(archetype, density) {
+  r = { ...ARCHETYPES[archetype], density }
+  d = DENSITY[density]
+  r.space = { lineHeight:d.lineHeight, slotGap:d.slotGap, cardPadding:base.unit*10*d.pad }
+  return r
+}
+```
+
+**关键**：`buildHTML` 的每条 CSS 都必须引用 `token.recipe`，不许再出现裸数值。
+例：`h2 { border-left:${recipe.ornament.ruleWeight}px solid ${accent} }`，
+当 archetype=minimal（ruleWeight=0）时标题装饰自动消失——**这就是"换主题换版式"的可验证证据**。
+
+### 4.2 色相工厂：`derivePalette(base, hue)` → colors
+
+```
+// 吸取 v0.4 饼图"按 series 着色致 3/4 扇区变黑"的教训：
+// 多色派生必须按【数据点数量】且【明度阶梯拉开】，不能只旋转色相。
+function oklchToHex(L, C, H): hex   // 用 OKLCH 感知均匀色彩空间
+function contrast(bg, fg): number   // WCAG 相对亮度比
+
+function derivePalette(base, hue) {
+  L = 0.62, C = 0.18                  // 起步明度/彩度
+  colors = []
+  for i in 0..11:
+    H = (hue + i * 137.508) % 360      // 黄金角，避免相邻撞色
+    Li = clamp(L + ((i % 4) - 1.5) * 0.08, 0.35, 0.85)  // 明度阶梯防撞黑
+    colors.push(oklchToHex(Li, C, H))
+  accent = colors[0]
+  if contrast(base.bg, accent) < 4.5:  // 不达标自动提明度，绝不静默通过
+    accent = liftLightnessUntil(accent, base.bg, 4.5)
+  return { ...base, color:{...base.color, accent}, palette:colors }
+}
+```
+
+### 4.3 模数字阶：`deriveScale(base, ratio, steps=6)`
+
+```
+scale[0] = base            // 正文基准，如 24
+for k in 1..steps-1:
+  scale[k] = round(scale[k-1] * ratio)   // 24→30→38→47→59→74 (ratio=1.25)
+return scale
+```
+替换当前手写的 `[24,28,34,44,56,72]`——字阶从此可计算、可复现、可对比。
+
+### 4.4 批量生成：`generateThemes(recipeGrid, outDir)`
+
+```
+HUES   = [0, 30, 60, 120, 180, 210, 240, 280, 320, 350]   // 10
+ARCHES = ['editorial','swiss','minimal','bold']             // 4
+DENS   = ['compact','normal','relaxed', 'extra']            // 5? 见下
+// 精确 200：10 色相 × 4 原型 × 5 密度档
+DENS   = ['compact','normal','relaxed','spacious','airy']   // 5
+
+for h in HUES, a in ARCHES, d in DENS:
+  token = buildTheme({base:'base', hue:h, archetype:a, density:d})
+  errs = validateTheme(token)
+  if errs: throw "主题 ${token.id} 非法：${errs}"   // 非法明确报错，不跳过
+  write(outDir + '/' + token.id + '.json', token)
+// 产出 200 个文件，id 形如 t-h060-swiss-normal
+```
+
+### 4.5 平台注册表：`registerPlatform(adapter)`
+
+```
+REGISTRY = Map<string, PlatformAdapter>()
+
+function registerPlatform(adapter) {
+  if REGISTRY.has(adapter.id): throw "平台 id 重复：${adapter.id}"
+  REGISTRY.set(adapter.id, adapter)
+}
+function dispatch(platform, ctx) {
+  a = REGISTRY.get(platform) ?? throw "未注册平台：${platform}"
+  return a.render(ctx)
+}
+function supportedPlatforms() { return [...REGISTRY.keys()] }
+```
+
+**16 平台怎么来（诚实分层）**
+- **完整适配**（有平台专属规则）：`xhs`(3:4 图)、`wechat`(内联 HTML)、`x`(字数拆分)、`pdf`(A4 矢量)、`md`(源码回吐)、`html`(完整网页)
+- **通用适配**（统一 HTML/文本 + 平台参数）：`weibo`、`zhihu`、`juejin`、`toutiao`、`csdn`、`bilibili`、`linkedin`、`telegram`、`xiaohongshu-text`、`threads`
+- 注册表让"接一个新平台"变成实现一个函数；但**"能注册" ≠ "产得对"**——每个完整适配仍需按平台规则验收，这点不含糊。
+
+---
+
+## 五、改动清单（精确到文件，逐项可勾）
+
+| 文件 | 改动 | 风险 |
+|---|---|---|
+| `src/types.ts` | `DesignToken` 加 `recipe?`；新增 `LayoutRecipe`/`ThemeRecipe`/`PlatformAdapter`/`AdaptContext` | 低（可选字段，向后兼容） |
+| `src/design/recipe.ts` **新** | `deriveRecipe` / `DENSITY` / `ARCHETYPES` | 中（版式原型要逐个调） |
+| `src/design/factory.ts` **新** | `derivePalette` / `deriveScale` / `buildTheme` / `generateThemes` | 中（色彩空间转换需自测） |
+| `src/design/color.ts` **新** | OKLCH↔hex、contrast、liftLightnessUntil | 中（数值边界） |
+| `src/renderer.ts` | `buildHTML` 全部 CSS 改从 `recipe` 读；`renderSlot` 的 DOM 装饰按 `ornament` 分支 | **高**（改动核心，需全量回归） |
+| `src/chart/render.ts` | 图表配色改从 `token.palette` 取（与正文同源，避免两处派生） | 低 |
+| `src/platforms/registry.ts` **新** | `registerPlatform` / `dispatch` / `supportedPlatforms` | 低 |
+| `src/platforms/builtin.ts` **新** | 6 个完整适配（迁移现有 4 + md/html） | 中（迁移不能破坏旧产物） |
+| `src/platforms/generic.ts` **新** | 10 个通用适配（参数化工厂函数） | 低 |
+| `src/adapters.ts` | `dispatch` 委托给注册表；`adaptWechat`/`adaptX` 迁移为 adapter | **高**（四端确定性必须复验） |
+| `src/compiler.ts` | `loadTheme` 在缺 `recipe` 时调 `deriveRecipe` 补全 | 低 |
+| `src/cli.ts` | 加 `theme factory` / `platforms` 命令；`--recipe` 覆盖 | 低 |
+| `themes/base.json` **新** | 基础主题（工厂继承源） | 低 |
+| `scripts/gen-themes.sh` **新** | 一键生成 200 套 | 低 |
+
+**回滚策略**：`recipe` 缺省时走 `deriveRecipe(editorial, normal)`，与当前视觉等价——老主题零改动也能跑，新能力全靠显式配方启用。
+
+---
+
+## 六、验收标准（全部可机器判定）
+
+1. **版式参数化**：同一份 `chart-demo.md` 分别用 editorial / swiss / minimal / bold 渲染，至少 3 项的 DOM 结构（装饰线、列表符号、页眉布局）发生**结构性**差异，而非仅色值不同。人工看截图墙确认。
+2. **主题工厂**：`bash scripts/gen-themes.sh` 产出 **恰好 200** 个主题；每个通过 `validateTheme`；随机抽 10 个渲染 PNG，双次哈希一致。
+3. **对比度**：200 套主题的 accent/bg 对比度全部 ≥ 4.5:1，不合格者由工厂自动提亮，报告中标注调整数量。
+4. **平台注册表**：`platforms` 命令列出 **16** 个 id；新增一个测试平台不需要改 `dispatch`（用测试脚本注入验证）。
+5. **确定性不退化**：四端（`xhs`/`wechat`/`x`/`pdf`）双次渲染哈希与 v0.4 基线对比——**迁移前后字节一致**（若因配方缺省等价而有差异，需逐字节 diff 说明来源）。
+6. **零回归**：`verify.sh` 全绿；原有 5 个图表、双向绑定、MCP 四工具全部保持可用。
+
+---
+
+## 七、弟弟们 vs 大哥（把战场重新定义）
+
+| 维度 | 对方（200 套 / 16 平台） | 我们（印钞机） |
+|---|---|---|
+| 主题怎么来 | 200 份手写 CSS | 10 色相 × 4 原型 × 5 密度 = **算出来的 200** |
+| 改一次品牌色 | 200 遍 | 改 1 个配方，200 套同步重生 |
+| 主题一致性 | 彼此独立，越堆越散 | 全部继承 base + WCAG 校验 |
+| 换主题效果 | 换色皮 | 换**版式**（栅格/装饰/字阶/密度） |
+| 平台怎么加 | 改主分支代码 | 实现接口 → 注册，主逻辑不动 |
+| 扩容成本 | 线性增长（+1 套 = +1 份维护） | 接近零（+1 行配置） |
+| 确定性 | 未声明 | 每套主题双次哈希一致 |
+| 本质 | **库存** | **印钞机** |
+
+> 他笑我们只有 2 套主题的时候，没意识到主题在他那里是**资产**，在我们这里是**输出**。资产会耗尽，输出不会。
+
+---
+
+## 八、工期（M0 → M4）
+
+| 阶段 | 内容 | 验收 |
+|---|---|---|
+| **M0 契约** | `types.ts` 扩展 + `recipe.ts` 原型表 | 5 个 archetype 派生出合法配方，单测通过 |
+| **M1 印钞机** | `color.ts` + `factory.ts` + `base.json` | 工厂产出 1 套主题，对比度/字阶/色板可复现 |
+| **M2 换版式** | 重构 `buildHTML` + `renderSlot` 读配方 | 4 原型截图墙，结构性差异肉眼可辨 |
+| **M3 注册表** | `registry.ts` + 迁移 `adapters.ts` + 16 平台 | 16 id 可枚举，四端确定性基线一致 |
+| **M4 量产** | `gen-themes.sh` 生成 200 套 + 全量验收 | §六 六条全过，README/施工图状态更新 |
+
+---
+
+## 九、风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| `buildHTML` 重构破坏现有视觉 | `recipe` 缺省走 editorial/normal 等价路径；每步 diff 截图；四端哈希基线比对 |
+| OKLCH 转换引入浮点误差破坏确定性 | 统一 `fmt()` 定点小数（延续 chart 引擎做法）；同输入双次哈希卡死 |
+| 200 套主题里有对比度不达标 | 工厂自动提亮并计数；报告中明示，不静默放过 |
+| 16 平台"注册了但产得不对" | §四 4.5 明确分层，完整适配逐个验收；通用适配标注其通用性 |
+| 主题 id 冲突 | `t-h{色相}-{原型}-{密度}` 命名天然唯一；重复 id 工厂抛错 |
+
+---
+
+## 十、待用户确认
+
+本图只立据，未动工。确认后从 **M0 契约**开工（先把 `LayoutRecipe` 五个原型派生出来并单测），还是你想先跳 **M2 换版式**看最直观的"换主题换版式"截图墙？
+
+**一句话收尾**：施工图立完，印钞机的图纸在案。弟弟们捧着 200 套库存笑的时候，我们已经把生产 200 套的流水线画好了——**库存是存量，流水线是产能。大哥卖产能。**
