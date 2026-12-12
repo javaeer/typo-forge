@@ -1,0 +1,138 @@
+// Studio ⇄ CLI 的同一套参数语义（纯函数，零 IO，可单测）
+// 目的：Studio 面板上勾的每一项，都能还原成一条等价 CLI 命令 —— 所见即所得，也能带出去复现
+import { ApplyOptions } from './design/override';
+import { formatPaper, COLOR_SLOTS, ColorSlotKey } from './design/catalog';
+
+export interface StudioPaperOpts {
+  color?: string;
+  size?: number;
+  opacity?: number;
+  angle?: number;
+  from?: string;
+  to?: string;
+  image?: string;
+  fit?: string;
+  blend?: string;
+}
+
+export interface StudioState {
+  theme: string;
+  platform: string;
+  brand?: string;
+  ratio?: string;          // 比例 id（'' = 跟随主题）
+  size?: string;           // 精确画幅 1080x1440（优先于 ratio）
+  paper: string;           // solid | grid | ... 
+  paperOpts: StudioPaperOpts;
+  colors: Partial<Record<ColorSlotKey, string>>;   // 留空 = 跟随主题
+  font?: string;
+  mono?: string;
+  fontFiles?: string[];
+  archetype?: string;
+  density?: string;
+}
+
+export function emptyState(theme = 'editorial', platform = 'xhs'): StudioState {
+  return { theme, platform, paper: 'solid', paperOpts: {}, colors: {}, ratio: '', size: '', archetype: '', density: '' };
+}
+
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : v === undefined || v === null ? '' : String(v));
+const num = (v: unknown): number | undefined => {
+  if (v === '' || v === undefined || v === null) return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+};
+const htmlColor = (v: string): string => (/^#[0-9a-fA-F]{6}$/.test(v) ? v : '');
+
+/** 把前端传来的任意 JSON 归一化成合法状态；非法值一律丢弃（宁缺勿错，不抛错打断预览） */
+export function normalizeState(raw: any): StudioState {
+  const s = emptyState(str(raw?.theme) || 'editorial', str(raw?.platform) || 'xhs');
+  s.brand = str(raw?.brand) || undefined;
+  s.ratio = str(raw?.ratio);
+  s.size = str(raw?.size);
+  if (!/^\d+\s*[x×]\s*\d+$/i.test(s.size)) s.size = '';
+  if (s.size) s.ratio = '';                       // 精确尺寸优先，避免两个来源打架
+  s.paper = str(raw?.paper) || 'solid';
+  const po = raw?.paperOpts || {};
+  s.paperOpts = {
+    color: htmlColor(str(po.color)) || undefined,
+    size: num(po.size),
+    opacity: num(po.opacity),
+    angle: num(po.angle),
+    from: htmlColor(str(po.from)) || undefined,
+    to: htmlColor(str(po.to)) || undefined,
+    image: str(po.image) || undefined,
+    fit: str(po.fit) || undefined,
+    blend: str(po.blend) || undefined,
+  };
+  s.colors = {};
+  for (const { key } of COLOR_SLOTS) {
+    const v = htmlColor(str(raw?.colors?.[key]));
+    if (v) s.colors[key] = v;
+  }
+  s.font = str(raw?.font) || undefined;
+  s.mono = str(raw?.mono) || undefined;
+  s.fontFiles = Array.isArray(raw?.fontFiles) ? raw.fontFiles.map(str).filter(Boolean) : undefined;
+  s.archetype = str(raw?.archetype) || '';
+  s.density = str(raw?.density) || '';
+  return s;
+}
+
+/** 状态 → ApplyOptions（与 CLI 的 --ratio/--paper/--accent… 完全同构） */
+export function stateToOptions(s: StudioState): ApplyOptions {
+  const paper = formatPaper(s.paper, { ...s.paperOpts, image: s.paperOpts.image } as any);
+  return {
+    ratio: s.ratio || undefined,
+    size: s.size || undefined,
+    paper: paper || undefined,
+    accent: s.colors.accent,
+    bg: s.colors.bg,
+    fg: s.colors.fg,
+    muted: s.colors.muted,
+    surface: s.colors.surface,
+    border: s.colors.border,
+    font: s.font,
+    mono: s.mono,
+    fontFiles: s.fontFiles && s.fontFiles.length ? s.fontFiles : undefined,
+    archetype: s.archetype || undefined,
+    density: s.density || undefined,
+  };
+}
+
+function q(v: string): string {
+  return /[\s"'$,]/.test(v) ? `"${v.replace(/"/g, '\\"')}"` : v;
+}
+
+/** 状态 → 等价 CLI 命令（Studio 顶部「复制命令」按钮的内容） */
+export function stateToCli(s: StudioState, input = 'examples/demo.md', outDir = 'output'): string {
+  const o = stateToOptions(s);
+  const parts = ['typoforge render', input, `--theme ${q(s.theme)}`, `--platform ${q(s.platform)}`];
+  if (s.brand) parts.push(`--brand ${q(s.brand)}`);
+  if (o.size) parts.push(`--size ${q(o.size)}`);
+  else if (o.ratio) parts.push(`--ratio ${q(o.ratio)}`);
+  if (o.archetype) parts.push(`--archetype ${q(o.archetype)}`);
+  if (o.density) parts.push(`--density ${q(o.density)}`);
+  if (o.paper) parts.push(`--paper ${q(o.paper)}`);
+  for (const { key } of COLOR_SLOTS) {
+    const v = (o as any)[key];
+    if (v) parts.push(`--${key} ${v}`);
+  }
+  if (o.font) parts.push(`--font ${q(o.font)}`);
+  if (o.mono) parts.push(`--mono ${q(o.mono)}`);
+  for (const f of o.fontFiles || []) parts.push(`--font-file ${q(f)}`);
+  parts.push(`-o ${outDir}`);
+  return parts.join(' ');
+}
+
+/** 状态 → 人类可读摘要（预览结束点在状态栏显示，让「改了什么」一眼可见） */
+export function summarize(s: StudioState): string[] {
+  const bits: string[] = [];
+  if (s.size) bits.push(`画幅 ${s.size}`);
+  else if (s.ratio) bits.push(`画幅 ${s.ratio}`);
+  if (s.paper && s.paper !== 'solid') bits.push(`纸张 ${s.paper}`);
+  const colorCount = Object.keys(s.colors).length;
+  if (colorCount) bits.push(`配色 ${colorCount} 项`);
+  if (s.font) bits.push(`字体 ${s.font}`);
+  if (s.archetype) bits.push(`版式 ${s.archetype}`);
+  if (s.density) bits.push(`密度 ${s.density}`);
+  return bits;
+}

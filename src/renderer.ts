@@ -73,6 +73,14 @@ function ornamentOverride(recipe: LayoutRecipe, token: DesignToken): string {
   const title = token.type.scale[5];
   const parts: string[] = [];
 
+  // 密度档：行高与段距是 CSS 字面量（字阶/内边距已由 override 层缩放），只能用覆盖规则表达
+  const d = densityMultiplier(recipe.density);
+  if (Math.abs(d.lineHeightMul - 1) > 0.001 || Math.abs(d.slotGapMul - 1) > 0.001) {
+    const lh = (token.type.lineHeight * d.lineHeightMul).toFixed(2);
+    parts.push(`p,.num-list li,.bul-list li,blockquote,.callout{line-height:${lh}}`);
+    parts.push(`.slot{margin-bottom:${Math.round(token.space.unit * 3.5 * d.slotGapMul)}px}`);
+  }
+
   // 标题装饰线（覆盖基础 h2 的 left-bar）
   if (headingRule === 'underline')
     parts.push(`h2{border-left:0;border-bottom:${ruleWeight}px solid ${A};padding:0 0 12px;letter-spacing:2px;}`);
@@ -128,6 +136,10 @@ function isDefaultRecipe(recipe?: LayoutRecipe): boolean {
 export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
   const body = slots.map((s) => renderSlot(s, token, scale)).join('\n');
   const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
+  // 页眉/页脚跟着安全区走：默认 cardPadding=90 时恰好是 44 / 40（老基线逐字节不变），
+  // 换窄画幅时自动收进，避免页眉压在正文上。
+  const chromeTop = Math.round(token.space.cardPadding / 2) - 1;
+  const footerBottom = chromeTop - 4;
   // 配方覆盖：默认(editorial/normal)为空串，保证与 v0.4 字节一致
   const recipe = token.recipe || defaultRecipe();
   const override = isDefaultRecipe(token.recipe) ? '' : ornamentOverride(recipe, token);
@@ -146,7 +158,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       padding:${token.space.cardPadding}px;
       position:relative;
     }
-    .chrome { position:absolute; top:44px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
+    .chrome { position:absolute; top:${chromeTop}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       letter-spacing:2px; font-family:${sansStack}; }
     .content { min-height:${token.canvas.height - token.space.cardPadding * 2 - 90}px; }
@@ -178,7 +190,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       font-size:${b}px; line-height:${token.type.lineHeight}; border-radius:${token.radius}px; }
     .divider { border:none; border-top:2px solid ${token.color.border}; margin:24px 0; }
     .chart-slot svg { display:block; width:100%; height:auto; }
-    .footer { position:absolute; bottom:40px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
+    .footer { position:absolute; bottom:${footerBottom}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}
   </style></head><body>
@@ -254,6 +266,17 @@ export async function launchBrowser() {
   });
 }
 
+/**
+ * PDF 页面尺寸：默认 3:4（1080×1440）沿用 A4，保证老产物逐字节不变；
+ * 显式改过画幅时按画幅出页 —— 否则「选了 16:9 却打出一张 A4」等于参数没生效。
+ */
+export function pdfPageSize(token: DesignToken): { format: 'A4' } | { width: string; height: string } {
+  const isDefaultCanvas = token.canvas.width === 1080 && token.canvas.height === 1440;
+  return isDefaultCanvas
+    ? { format: 'A4' as const }
+    : { width: `${token.canvas.width}px`, height: `${token.canvas.height}px` };
+}
+
 // PDF 适配：把每一页排版渲染进一个 PDF 文件（矢量文字，可搜索可复制）
 export async function renderPDF(
   plan: { pages: LayoutSlot[][] },
@@ -270,7 +293,7 @@ export async function renderPDF(
       .join('<div style="page-break-after:always"></div>');
     await page.setContent(html, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
-    await page.pdf({ path: outFile, format: 'A4', printBackground: true, preferCSSPageSize: false });
+    await page.pdf({ path: outFile, ...pdfPageSize(token), printBackground: true, preferCSSPageSize: false });
     // 归一化 PDF 元数据日期：Chromium 会嵌入当前时间，破坏确定性。
     // 替换的字符串长度完全一致，不改变 xref 字节偏移。
     const buf = fs.readFileSync(outFile);

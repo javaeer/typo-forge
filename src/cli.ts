@@ -6,6 +6,8 @@ import { compileAndRender, compileToPlan, loadTheme, resolveToken } from './comp
 import { parseMarkdown } from './parser';
 import { supportedPlatforms } from './adapters';
 import { parseChart, chartToSVG, chartHeight } from './chart';
+import { RATIO_PRESETS, PAPER_PRESETS } from './design/catalog';
+import { ARCHETYPE_IDS, DENSITY_IDS } from './design/recipe';
 
 const args = process.argv.slice(2);
 const cmd = args[0];
@@ -48,6 +50,8 @@ function overrideArgs() {
     fontFamily: has('--font-family') ? arg('--font-family', '') : undefined,
     fontFiles: fontFiles.length ? fontFiles : undefined,
     mono: has('--mono') ? arg('--mono', '') : undefined,
+    archetype: has('--archetype') ? arg('--archetype', '') : undefined,
+    density: has('--density') ? arg('--density', '') : undefined,
   };
 }
 
@@ -80,12 +84,16 @@ async function main() {
   -o           输出目录（默认 output）
 
 画幅（横竖屏自由控）:
-  --ratio      3:4 | 4:3 | 1:1 | 9:16 | 16:9 | 2:3 | 4:5 | a4 | landscape | square
+  --ratio      ${RATIO_PRESETS.map((r) => r.id).join(' | ')}
   --size       精确画幅，如 1080x1440 / 2560x1440
   （输入文件写 - 表示从 stdin 读取）
 
+版式配方（换骨架，不用换主题）:
+  --archetype  ${ARCHETYPE_IDS.join(' | ')}
+  --density    ${DENSITY_IDS.join(' | ')}
+
 纸张与背景:
-  --paper      grid | dots | lines | linen | gradient | noise | image | solid
+  --paper      ${PAPER_PRESETS.map((p) => p.id).join(' | ')}
                可带参数：grid:size=32,color=#ddd  /  image:file=./bg.png,fit=cover
 
 配色直选:
@@ -133,18 +141,8 @@ async function main() {
   }
 
   if (cmd === 'paper') {
-    const rows = [
-      ['solid', '纯色（默认，走 color.bg）'],
-      ['grid', '方格纸：grid:size=32,color=#ddd'],
-      ['dots', '点阵纸：dots:size=28'],
-      ['lines', '横线/斜纹纸：lines:size=36,angle=0'],
-      ['linen', '布纹纸：linen:size=8'],
-      ['gradient', '渐变：gradient:angle=135,from=#fff,to=#eee'],
-      ['noise', '噪点纸（确定性点阵）：noise:size=48,opacity=0.5'],
-      ['image', '图片背景（base64 内嵌）：image:file=./bg.png,fit=cover'],
-    ];
     console.log('纸张类型（--paper 取值）：\n');
-    for (const [k, d] of rows) console.log(`  ${k.padEnd(10)} ${d}`);
+    for (const p of PAPER_PRESETS) console.log(`  ${p.id.padEnd(10)} ${p.hint}`);
     console.log('\n通用参数：color= · opacity= · size= · angle= · blend=');
     return;
   }

@@ -1,9 +1,11 @@
 // 命令行覆盖层：把「必须改主题 JSON」变成「命令行直接控」
 // 画幅 / 纸张 / 配色 / 字体 / 四个维度全部可运行时覆盖
-import { DesignToken, Paper } from '../types';
+import { DesignToken, Paper, Archetype, Density } from '../types';
 import { parsePaper, describePaper } from './paper';
 import { fontFaceFromFiles, findFontFiles, listHostFonts } from './fonts';
 import { hexToOklch, derivePalette, isHex } from './color';
+import { RATIO_PRESETS, ratioPreset } from './catalog';
+import { deriveRecipe, densityMultiplier, DENSITY } from './recipe';
 
 export interface ApplyOptions {
   ratio?: string;
@@ -19,17 +21,11 @@ export interface ApplyOptions {
   fontFamily?: string;
   fontFiles?: string[];
   mono?: string;
+  archetype?: string;   // 版式原型（运行时换骨架，不换主题）
+  density?: string;     // 密度档（运行时切呼吸感）
 }
 
-// 画幅比例表（宽:高）。a4 = 210:297
-const RATIOS: Record<string, [number, number]> = {
-  '3:4': [3, 4], '4:3': [4, 3], '1:1': [1, 1],
-  '9:16': [9, 16], '16:9': [16, 9], '2:3': [2, 3], '3:2': [3, 2],
-  '4:5': [4, 5], '5:4': [5, 4], '21:9': [21, 9],
-  a4: [210, 297], a4l: [297, 210],
-  portrait: [3, 4], landscape: [4, 3], square: [1, 1],
-};
-
+// 画幅比例表（宽:高）—— 真相在 catalog.ts，这里只做查表与像素换算
 export function resolveCanvas(ratio?: string, size?: string): { width: number; height: number; label: string } | undefined {
   if (size) {
     const m = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(size.trim());
@@ -37,12 +33,11 @@ export function resolveCanvas(ratio?: string, size?: string): { width: number; h
     return { width: Number(m[1]), height: Number(m[2]), label: `${m[1]}x${m[2]}` };
   }
   if (!ratio) return undefined;
-  const key = ratio.trim().toLowerCase();
-  const r = RATIOS[key];
-  if (!r) throw new Error(`未知比例：${ratio}（可选 ${Object.keys(RATIOS).join(' / ')}）`);
+  const r = ratioPreset(ratio);
+  if (!r) throw new Error(`未知比例：${ratio}（可选 ${RATIO_PRESETS.map((x) => x.id).join(' / ')}）`);
   const width = 1080;                                  // 基准宽固定 1080，符合平台习惯
-  const height = Math.round((width * r[1]) / r[0]);
-  return { width, height, label: `${r[0]}:${r[1]} → ${width}x${height}` };
+  const height = Math.round((width * r.h) / r.w);
+  return { width, height, label: `${r.id} → ${width}x${height}` };
 }
 
 /**
@@ -80,6 +75,25 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
     const p: Paper | undefined = parsePaper(o.paper, token);
     token.paper = p;
     notes.push(`纸张：${describePaper(p)}`);
+  }
+
+  // ②' 版式配方：原型换骨架（DOM 装饰结构），密度换呼吸感（行高/段距/字阶）
+  if (o.archetype || o.density) {
+    const cur = token.recipe;
+    const archetype = (o.archetype || cur?.archetype || 'editorial') as Archetype;
+    const density = (o.density || cur?.density || 'normal') as Density;
+    if (!(density in DENSITY)) throw new Error(`未知密度档：${density}`);
+    token.recipe = deriveRecipe(archetype, density);
+    notes.push(`版式：${archetype} / ${density}`);
+    // 密度倍率作用在字阶与内边距上；normal 全为 1，缺省路径零影响
+    const m = densityMultiplier(density);
+    if (Math.abs(m.scaleMul - 1) > 0.001) {
+      token.type.scale = token.type.scale.map((n) => Math.max(1, Math.round(n * m.scaleMul)));
+    }
+    if (Math.abs(m.cardPaddingMul - 1) > 0.001) {
+      token.space.cardPadding = Math.round(token.space.cardPadding * m.cardPaddingMul);
+    }
+    // 行高与段距是 CSS 字面量，交给渲染层按 recipe.density 追加覆盖
   }
 
   // ③ 配色

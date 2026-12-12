@@ -22,7 +22,7 @@ hash_dir() {
   done | _sha | cut -d' ' -f1
 }
 
-info "1/6 环境检查"
+info "1/7 环境检查"
 node -v
 node -e 'const v=+process.versions.node.split(".")[0];if(v<20){console.error("✗ 需要 Node >= 20");process.exit(1)}'
 if command -v pnpm >/dev/null 2>&1; then
@@ -36,14 +36,14 @@ else
 fi
 ok "环境就绪"
 
-info "2/6 安装依赖"
+info "2/7 安装依赖"
 pnpm install --frozen-lockfile 2>/dev/null || pnpm install
 
-info "3/6 编译"
+info "3/7 编译"
 pnpm build
 ok "编译通过"
 
-info "4/6 浏览器可用性"
+info "4/7 浏览器可用性"
 if node dist/cli.js render examples/demo.md --platform xhs -o .verify/probe >/dev/null 2>&1; then
   ok "Chromium 可用"
 else
@@ -53,11 +53,11 @@ else
   ok "Chromium 安装并验证通过"
 fi
 
-info "5/6 自检 + 图表引擎"
+info "5/7 自检 + 图表引擎"
 node dist/cli.js selftest
 node dist/cli.js chart check examples/chart-demo.md
 
-info "6/6 四平台双次渲染确定性（含图表的 chart-demo）"
+info "6/7 四平台双次渲染确定性（含图表的 chart-demo）"
 rm -rf .verify
 mkdir -p .verify
 for p in xhs wechat x pdf; do
@@ -66,6 +66,36 @@ for p in xhs wechat x pdf; do
   ha=$(hash_dir ".verify/$p-a"); hb=$(hash_dir ".verify/$p-b")
   if [ "$ha" = "$hb" ]; then ok "$p 双次渲染字节一致 ($ha)"; else echo "  ✗ $p 哈希不一致"; exit 1; fi
 done
+
+info "7/7 参数台（画幅/纸张/配色/版式）"
+# 同一套覆盖参数渲染两次：Studio 面板上的每一项都必须可复现
+PARAMS=(--ratio 16:9 --paper "grid:size=48" --accent "#1E6F9F" --archetype swiss --density compact)
+node dist/cli.js render examples/demo.md --platform xhs "${PARAMS[@]}" -o .verify/param-a >/dev/null 2>&1
+node dist/cli.js render examples/demo.md --platform xhs "${PARAMS[@]}" -o .verify/param-b >/dev/null 2>&1
+pa=$(hash_dir .verify/param-a); pb=$(hash_dir .verify/param-b)
+if [ "$pa" = "$pb" ]; then ok "参数覆盖双次渲染字节一致 ($pa)"; else echo "  ✗ 参数覆盖哈希不一致"; exit 1; fi
+
+# Studio HTTP 冒烟：config → preview → 关服务（不依赖浏览器，秒级）
+node -e '
+const { createStudioServer } = require("./dist/studio");
+(async () => {
+  const { listen, server } = createStudioServer();
+  const port = await listen(0);
+  const cfg = await (await fetch("http://127.0.0.1:" + port + "/api/config")).json();
+  const pv = await (await fetch("http://127.0.0.1:" + port + "/api/preview", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ markdown: "# 标题\n\n正文", state: { ratio: "16:9", paper: "grid", archetype: "swiss", density: "compact" } }),
+  })).json();
+  const okAll = cfg.papers.length === 8 && cfg.ratios.length >= 12 && cfg.archetypes.length === 5
+    && pv.meta.canvas.height === 608 && pv.meta.paper === "grid" && pv.meta.recipe === "swiss/compact";
+  server.close();
+  if (!okAll) { console.error("  ✗ Studio 接口返回不符合预期"); process.exit(1); }
+  console.log("    " + cfg.ratios.length + " 种画幅 · " + cfg.papers.length + " 类纸张 · "
+    + cfg.archetypes.length + " 原型 · " + cfg.densities.length + " 密度 · " + cfg.platforms.length + " 平台 · 预览 "
+    + pv.meta.canvas.width + "×" + pv.meta.canvas.height + " / " + pv.meta.pages + " 页");
+})();
+'
+ok "Studio 参数台接口全通"
 
 info "字体检查（影响字形度量与跨机哈希，不影响能否运行）"
 # 注意：此处不可用 grep -q —— 命中即退会让上游 fc-list 收到 SIGPIPE，

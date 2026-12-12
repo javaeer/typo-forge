@@ -324,3 +324,64 @@ function supportedPlatforms() { return [...REGISTRY.keys()] }
 - 版本号统一 v0.5.0。
 
 **一句话收尾**：图纸立完，印钞机开机量产。弟弟们捧着 200 套库存笑的时候，我们把生产 200 套的流水线跑通了——**库存是存量，流水线是产能。大哥卖产能，而且这产能当场就兑现了。**
+
+---
+
+## 十一、v0.7 收口：参数台（把 CLI 能力搬进下拉框）
+
+### 11.1 立据原因（诚实盘点：v0.6 留下的两个洞）
+
+1. **能力只在命令行**：纸张/画幅/配色/字体在 CLI 全部可用，但 Studio 只能切主题 —— 面板等于没长手。
+2. **密度下拉会「点了没反应」**：`isDefaultRecipe()` 只判 `archetype==='editorial' && density==='normal'`，而 `ornamentOverride()` 对 editorial 不产出任何规则。也就是 `editorial + compact` 会被渲染层静默忽略；`densityMultiplier` 被 import 了却没人用。**这是 bug，不是设计。**
+
+### 11.2 三个新契约（都不碰渲染主链路）
+
+| 新模块 | 职责 | 铁律 |
+|---|---|---|
+| `src/design/catalog.ts` | 画幅/纸张/原型/密度/色槽的**选项元数据**单一真相源（CLI 帮助、Studio 下拉、文档同源） | 只有元数据，无渲染逻辑 |
+| `src/studio-options.ts` | `StudioState → ApplyOptions → CLI 命令` 的**纯函数**（零 IO，可单测） | 面板所见 = 命令所跑 |
+| `src/zip.ts` | 零依赖 ZIP（store，固定 1980-01-01 时间戳） | 同内容同字节，包本身确定 |
+
+### 11.3 数据流（单一入口，杜绝语义分叉）
+
+```
+Studio 面板 → StudioState → normalizeState()（非法值丢弃）
+   → stateToOptions() → applyOverrides() → DesignToken   ← 与 CLI 完全同一条
+   → compileToPlan → buildHTML → 预览（base64 srcdoc）
+   → stateToCli()  → 等价命令（可带出批量跑）
+```
+
+`stateToOptions()` 产出的 `paper` 串（如 `grid:size=48`）与 `--paper` 字面同构，`stateToCli()` 只是把它拼回命令行 —— 因此**面板与命令不可能跑出两种结果**，除非有人改 `applyOverrides`，而那是唯一实现。
+
+### 11.4 密度修复（让下拉框真的有效）
+
+密度拆成两半，各归其位：
+
+- **数值部分**（字阶 `scaleMul`、内边距 `cardPaddingMul`）在 `applyOverrides` 里乘进 token —— 分页估算随之变化，页数会真的变。
+- **字面量部分**（`line-height`、`.slot` 段距）在 `renderer.ornamentOverride` 里追加覆盖规则 —— CSS 像素值只能这么给。
+
+`normal` 的两个倍率都是 1、且不追加任何规则 → 缺省路径零字节变化。
+
+### 11.5 顺手补的两个硬伤
+
+1. **PDF 无视画幅**：原来 `page.pdf({format:'A4'})` 写死，选 16:9 仍打 A4。改为 `pdfPageSize(token)`：默认 1080×1440 仍走 A4（老产物字节不变），显式改过画幅就按画幅出页（16:9 → 810×456pt）。
+2. **窄画幅页眉压正文**：页眉 `top:44px`、页脚 `bottom:40px` 是写死的，画幅一矮（16:9）安全区缩到 72px 就撞上。改为 `chromeTop = cardPadding/2 - 1`（默认 90 → 恰好 44）、`footerBottom = chromeTop - 4`（→ 40）。默认值一字不差。
+
+### 11.6 验收（可机器判定）
+
+| 项 | 判据 | 结果 |
+|---|---|---|
+| 默认路径字节不变 | `editorial` 三页 HTML 合并哈希 | `167cf3337a8578f8` 未变 |
+| 密度真的生效 | `editorial+compact` 的 HTML 含 `line-height:1.62` 与 `recipe override: editorial/compact` | 通过 |
+| 版式换骨架 | `bold` → `headingRule=underline`，只给原型时密度落回 `normal` | 通过 |
+| 命令同构 | CLI 串含 `--ratio/--paper/--accent/--font/--archetype/--density`，精确尺寸时不出现 `--ratio` | 通过 |
+| 非法输入不炸 | 颜色 `red`、`opacity: ''`、`size: 'abc'` 一律丢弃 | 通过 |
+| PDF 画幅 | 默认 `{format:'A4'}`；16:9 → `1080px × 608px` | 通过 |
+| ZIP | CRC32(`hello`)=`0x3610a686`，EOCD 条目数正确，两次打包字节一致 | 通过 |
+| HTTP 全链路 | `/api/config` `/api/preview` `/api/patch` + 路径穿越 400 | 通过 |
+| 端到端 | `scripts/verify.sh` 第 7 步：同参数双次渲染哈希一致 + Studio 接口冒烟 | 通过 |
+| 单测 | `npm test` | **44/44** |
+
+### 11.7 面板即产品
+
+参数台把「引擎能力」变成「看得见的手」：14 种画幅、8 类纸张（含图片上传）、六槽配色、宿主机字体、5×5 版式，全部即时预览；右下角永远摆着一条等价命令，右上角永远能复制深链。**能在面板上点出来的，就能在 CI 里跑出来。**

@@ -55,10 +55,7 @@ export async function compileAndRender(
   md: string,
   opts: {
     theme: string; platform: string; outDir: string; source?: string; brand?: string; plugins?: boolean;
-    ratio?: string; size?: string; paper?: string;
-    accent?: string; bg?: string; fg?: string; muted?: string; surface?: string; border?: string;
-    font?: string; fontFamily?: string; fontFiles?: string[]; mono?: string;
-  }
+  } & ApplyOptions
 ): Promise<RenderManifest> {
   const token = resolveToken(opts);
   const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins });
