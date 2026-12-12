@@ -1,18 +1,18 @@
 // ⑥ 分发层：平台适配（真实产出，非占位）
-import * as fs from 'fs';
 import * as path from 'path';
-import { ContentIR, DesignToken, LayoutPlan, RenderManifest } from './types';
-import { renderSlot, renderPages, renderPDF } from './renderer';
+import { ContentIR, DesignToken, LayoutPlan, RenderManifest, AdaptResult } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
 
-export type Platform = 'xhs' | 'wechat' | 'x' | 'pdf';
+// 平台 id：核心 4 个 + 注册表扩展的 16 个（类型层面用 string 兼容动态注册）
+export type Platform = 'xhs' | 'wechat' | 'x' | 'pdf' | string;
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+import { supportedPlatforms as registryPlatforms } from './platforms/registry';
 export function supportedPlatforms(): string[] {
-  return ['xhs', 'wechat', 'x', 'pdf'];
+  return registryPlatforms();
 }
 
 // ---------- 公众号：全内联样式 HTML，粘贴不丢格式 ----------
@@ -159,10 +159,9 @@ export function adaptX(ir: ContentIR, maxWeight = 280): Tweet[] {
 
 // ---------- 统一分发 ----------
 
-export interface AdaptResult {
-  outputs: { file: string; width?: number; height?: number }[];
-  detail?: Record<string, unknown>;
-}
+// 统一分发：委托平台注册表（施工图 §4.5）
+// 平台实现在 src/platforms/，此处只转发 —— dispatch 主逻辑不再有 case 分支
+import { dispatch as registryDispatch } from './platforms/registry';
 
 export async function dispatch(
   platform: Platform,
@@ -171,37 +170,7 @@ export async function dispatch(
   token: DesignToken,
   outDir: string
 ): Promise<AdaptResult> {
-  fs.mkdirSync(outDir, { recursive: true });
-  switch (platform) {
-    case 'xhs': {
-      const files = await renderPages(plan, token, outDir, 'xhs');
-      return { outputs: files.map((f) => ({ file: f.file, width: f.width, height: f.height })) };
-    }
-    case 'wechat': {
-      const { html, text } = adaptWechat(ir, plan, token);
-      const htmlFile = path.join(outDir, 'wechat.html');
-      const textFile = path.join(outDir, 'wechat.txt');
-      fs.writeFileSync(htmlFile, `<div style="max-width:677px;margin:auto;background:${token.color.bg};padding:24px;font-family:${token.type.family},serif;">\n${html}\n</div>`);
-      fs.writeFileSync(textFile, text);
-      console.log(`  ✓ ${path.basename(htmlFile)} (公众号内联 HTML)`);
-      console.log(`  ✓ ${path.basename(textFile)} (纯文本备份)`);
-      return { outputs: [{ file: htmlFile }, { file: textFile }], detail: { htmlBytes: html.length } };
-    }
-    case 'x': {
-      const tweets = adaptX(ir);
-      const jsonFile = path.join(outDir, 'x-thread.json');
-      const txtFile = path.join(outDir, 'x-thread.txt');
-      fs.writeFileSync(jsonFile, JSON.stringify(tweets, null, 2));
-      fs.writeFileSync(txtFile, tweets.map((t) => `【${t.index}/${tweets.length}】(${t.weight}/280)\n${t.text}`).join('\n\n———\n\n'));
-      console.log(`  ✓ ${path.basename(txtFile)} (${tweets.length} 条推文)`);
-      return { outputs: [{ file: jsonFile }, { file: txtFile }], detail: { tweets: tweets.length } };
-    }
-    case 'pdf': {
-      const file = path.join(outDir, 'article.pdf');
-      const r = await renderPDF(plan, token, file);
-      return { outputs: [{ file: r.file }], detail: { pages: plan.pages.length } };
-    }
-  }
+  return registryDispatch(platform, { ir, plan, token, outDir });
 }
 
 export function buildManifest(
@@ -211,7 +180,7 @@ export function buildManifest(
 ): RenderManifest {
   return {
     engine: 'TypoForge',
-    version: '0.4.0',
+    version: '0.5.0',
     theme: opts.theme,
     platform: opts.platform,
     input: opts.source || 'stdin',

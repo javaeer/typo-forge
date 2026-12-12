@@ -1,0 +1,74 @@
+{
+  "id": "t-h320-bold-compact",
+  "name": "bold · 320° · compact",
+  "color": {
+    "bg": "#FFFFFF",
+    "fg": "#1A1A1A",
+    "muted": "#6B6B6B",
+    "accent": "#651675",
+    "surface": "#F7F7F5",
+    "border": "#E5E5E0",
+    "palette": [
+      "#651675",
+      "#645608",
+      "#0179a8",
+      "#cc6674",
+      "#63bc79",
+      "#432990",
+      "#7c4800",
+      "#0d7f86",
+      "#bd68a3",
+      "#9fb049",
+      "#004183",
+      "#903322"
+    ]
+  },
+  "type": {
+    "family": "Noto Sans CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [
+      22,
+      29,
+      38,
+      49,
+      64,
+      83
+    ],
+    "weight": [
+      400,
+      700
+    ],
+    "lineHeight": 1.49
+  },
+  "space": {
+    "unit": 8,
+    "cardPadding": 75
+  },
+  "radius": 0,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "chrome": {
+    "brand": "TYPOFORGE / 印造",
+    "footer": "确定性排版 · 纯规则生成"
+  },
+  "recipe": {
+    "archetype": "bold",
+    "grid": {
+      "columns": 1,
+      "gutter": 0,
+      "align": "justify"
+    },
+    "ornament": {
+      "headingRule": "underline",
+      "ruleWeight": 12,
+      "coverMark": "solid-bar",
+      "listMarker": "bracket",
+      "corner": "square"
+    },
+    "typeRatio": 1.3,
+    "chromeLayout": "top-bottom",
+    "density": "compact"
+  }
+}

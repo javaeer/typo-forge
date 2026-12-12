@@ -1,6 +1,6 @@
 {
   "name": "typoforge",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "确定性、纯规则的图文排版引擎 —— 一次创作，多端出版",
   "license": "MIT",
   "bin": {

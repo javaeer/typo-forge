@@ -1,0 +1,74 @@
+{
+  "id": "t-h180-swiss-relaxed",
+  "name": "swiss · 180° · relaxed",
+  "color": {
+    "bg": "#FFFFFF",
+    "fg": "#1A1A1A",
+    "muted": "#6B6B6B",
+    "accent": "#034e44",
+    "surface": "#F7F7F5",
+    "border": "#E5E5E0",
+    "palette": [
+      "#034e44",
+      "#733a85",
+      "#846e04",
+      "#0096cb",
+      "#ea8193",
+      "#01511b",
+      "#51489a",
+      "#a05d0d",
+      "#0c9da3",
+      "#d984c2",
+      "#414704",
+      "#0e579b"
+    ]
+  },
+  "type": {
+    "family": "Noto Sans CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [
+      25,
+      30,
+      36,
+      43,
+      52,
+      62
+    ],
+    "weight": [
+      400,
+      700
+    ],
+    "lineHeight": 2.01
+  },
+  "space": {
+    "unit": 8,
+    "cardPadding": 97
+  },
+  "radius": 0,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "chrome": {
+    "brand": "TYPOFORGE / 印造",
+    "footer": "确定性排版 · 纯规则生成"
+  },
+  "recipe": {
+    "archetype": "swiss",
+    "grid": {
+      "columns": 12,
+      "gutter": 2,
+      "align": "start"
+    },
+    "ornament": {
+      "headingRule": "overline",
+      "ruleWeight": 4,
+      "coverMark": "number",
+      "listMarker": "dash",
+      "corner": "square"
+    },
+    "typeRatio": 1.2,
+    "chromeLayout": "top-bottom",
+    "density": "relaxed"
+  }
+}

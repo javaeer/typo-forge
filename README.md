@@ -42,12 +42,13 @@ typoforge theme export editorial -o theme.tfpkg
 typoforge theme import theme.tfpkg
 typoforge theme validate theme.tfpkg
 typoforge brand list && typoforge plugins
+typoforge platforms                              # 列出 16 个注册平台
+typoforge theme factory --hue 210 --archetype swiss --density relaxed
 typoforge chart check examples/chart-demo.md     # 只校验图表块
 typoforge chart preview examples/chart-demo.md   # 输出图表 SVG
 ```
 
-`--platform` 支持：`xhs`（小红书 3:4 卡片）、`wechat`（公众号内联 HTML）、`x`（X 推文串，按 CJK=2 计数自动拆分）、`pdf`（A4 矢量 PDF）。
-`--brand <id>` 应用团队品牌覆盖层；`--plugins` 启用第三方规则插件（默认关闭以保证确定性）。
+`--platform` 支持 16 个注册平台：`xhs`/`wechat`/`x`/`pdf`/`md`/`html` 六个完整适配，以及 `weibo`/`zhihu`/`juejin`/`toutiao`/`csdn`/`bilibili`/`linkedin`/`telegram`/`xhs-text`/`threads` 十个通用适配。`--brand <id>` 应用团队品牌覆盖层；`--plugins` 启用第三方规则插件（默认关闭以保证确定性）。
 
 ## 图表引擎（确定性 · 纯规则）
 
@@ -70,6 +71,25 @@ Q2,158,51
 - **四端通吃**：小红书/PDF 矢量随页、公众号内联 SVG、X 转成真实数据文字摘要
 
 详见 [图表引擎施工图](./ChartEngine-施工图.md)。
+
+## 印钞机：200 套主题 + 16 平台（确定性量产）
+
+不比库存，比产能。主题和平台都是**算出来的 / 注册进来的**，不是手写堆出来的。
+
+```bash
+bash scripts/gen-themes.sh          # 一次生成 200 套主题（10 色相 × 4 原型 × 5 密度）
+node dist/cli.js platforms          # 列出 16 个注册平台
+node dist/cli.js theme factory --hue 210 --archetype swiss --density relaxed   # 一行配方出一套主题
+typoforge render a.md --platform weibo -o out     # 任意注册平台直接可用
+```
+
+- **换主题 = 换版式**：`LayoutRecipe` 把栅格、装饰线、封面标识、列表符号、圆角、页眉页脚布局全部参数化。5 个原型（书刊/瑞士/极简/浓烈/粗野）产生**结构性差异**，不是换个颜色。
+- **OKLCH 色彩引擎**：零依赖自实现，认知均匀色彩空间；黄金角配色从母版派生，明度阶梯防撞黑，WCAG 对比度不达标自动提亮（实测 1.08:1 → 4.78:1）。
+- **模数字阶**：`scale[k] = round(scale[k-1] × ratio)`，取代手写数组；密度档控制行高/字阶/留白。
+- **平台注册表**：`PlatformAdapter` 接口 + `registerPlatform()`，`dispatch` 主逻辑**零 case 分支**；运行时注入新平台无需改主代码。6 个完整适配（`xhs`/`wechat`/`x`/`pdf`/`md`/`html`）+ 10 个通用适配。
+- **确定性不退化**：默认配方走 editorial/normal 等价路径，v0.4 四端哈希逐字节不变；200 套抽样 10/10 双次渲染一致。
+
+详见 [DesignSystem 施工图](./DesignSystem-施工图.md)。
 
 ## MCP Server
 
@@ -114,7 +134,7 @@ TypoForge 升维：不做模板工具，做**排版引擎 + 设计系统**。
 
 ## 主题
 
-JSON 格式，可继承。内置 `editorial`（书刊宋体）与 `swiss`（国际主义无衬线）两套。
+JSON 格式，可继承。内置 `editorial`（书刊宋体）与 `swiss`（国际主义无衬线）两套；另有 `themes/generated/` 下 **200 套工厂量产主题**（运行 `scripts/gen-themes.sh` 重新生成）。也可写配方一行派生：`theme factory --hue 210 --archetype swiss --density relaxed`。
 
 ## Roadmap
 
@@ -124,10 +144,11 @@ JSON 格式，可继承。内置 `editorial`（书刊宋体）与 `swiss`（国�
 - [x] S3 体验：可视化 Studio + 源码双向绑定
 - [x] S4 生态：主题包 + 团队品牌资产 + 插件机制
 - [x] C 图表引擎：五种确定性 SVG 图表，六层集成 + 四端适配
+- [x] M 印钞机：版式参数化 + OKLCH 主题工厂（200 套）+ 平台注册表（16 个）
 
 ## 版本
 
-当前 **v0.4.0** —— 从空仓库到确定性图文排版引擎，S0–S4 + 图表引擎全线收官。零 AI、零 API、离线可跑。
+当前 **v0.5.0** —— 从空仓库到确定性图文排版引擎，S0–S4 + 图表引擎 + 印钞机全线收官。零 AI、零 API、离线可跑。
 
 ## 许可证
 

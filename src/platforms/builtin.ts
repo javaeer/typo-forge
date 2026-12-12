@@ -1,0 +1,93 @@
+// 6 个完整平台适配器（施工图 §4.5）：有平台专属规则，逐个验收
+// 迁移自原 adapters.ts 的 dispatch，行为保持一致（四端确定性基线不变）
+import * as fs from 'fs';
+import * as path from 'path';
+import { PlatformAdapter, AdaptContext, AdaptResult } from '../types';
+import { renderPages, renderPDF } from '../renderer';
+import { adaptWechat, adaptX } from '../adapters';
+
+// 小红书：3:4 卡片 PNG
+const xhs: PlatformAdapter = {
+  id: 'xhs', label: '小红书 · 3:4 卡片', kind: 'image',
+  async render({ plan, token, outDir }): Promise<AdaptResult> {
+    const files = await renderPages(plan, token, outDir, 'xhs');
+    return { outputs: files.map((f) => ({ file: f.file, width: f.width, height: f.height })) };
+  },
+};
+
+// 公众号：全内联样式 HTML + 纯文本备份
+const wechat: PlatformAdapter = {
+  id: 'wechat', label: '微信公众号 · 内联 HTML', kind: 'html',
+  async render({ ir, plan, token, outDir }): Promise<AdaptResult> {
+    const { html, text } = adaptWechat(ir, plan, token);
+    const htmlFile = path.join(outDir, 'wechat.html');
+    const textFile = path.join(outDir, 'wechat.txt');
+    fs.writeFileSync(htmlFile, `<div style="max-width:677px;margin:auto;background:${token.color.bg};padding:24px;font-family:${token.type.family},serif;">\n${html}\n</div>`);
+    fs.writeFileSync(textFile, text);
+    console.log(`  ✓ ${path.basename(htmlFile)} (公众号内联 HTML)`);
+    console.log(`  ✓ ${path.basename(textFile)} (纯文本备份)`);
+    return { outputs: [{ file: htmlFile }, { file: textFile }], detail: { htmlBytes: html.length } };
+  },
+};
+
+// X/Twitter：按 CJK=2 计数拆推文串
+const x: PlatformAdapter = {
+  id: 'x', label: 'X / Twitter · 推文串', kind: 'text', maxChars: 280,
+  async render({ ir, outDir }): Promise<AdaptResult> {
+    const tweets = adaptX(ir);
+    const jsonFile = path.join(outDir, 'x-thread.json');
+    const txtFile = path.join(outDir, 'x-thread.txt');
+    fs.writeFileSync(jsonFile, JSON.stringify(tweets, null, 2));
+    fs.writeFileSync(txtFile, tweets.map((t) => `【${t.index}/${tweets.length}】(${t.weight}/280)\n${t.text}`).join('\n\n———\n\n'));
+    console.log(`  ✓ ${path.basename(txtFile)} (${tweets.length} 条推文)`);
+    return { outputs: [{ file: jsonFile }, { file: txtFile }], detail: { tweets: tweets.length } };
+  },
+};
+
+// PDF：A4 矢量
+const pdf: PlatformAdapter = {
+  id: 'pdf', label: 'PDF · A4 矢量', kind: 'pdf',
+  async render({ plan, token, outDir }): Promise<AdaptResult> {
+    const file = path.join(outDir, 'article.pdf');
+    const r = await renderPDF(plan, token, file);
+    return { outputs: [{ file: r.file }], detail: { pages: plan.pages.length } };
+  },
+};
+
+// Markdown：源码回吐（确定性、便于 diff）
+const md: PlatformAdapter = {
+  id: 'md', label: 'Markdown · 源码回吐', kind: 'data',
+  async render({ ir, outDir }): Promise<AdaptResult> {
+    const file = path.join(outDir, 'source.md');
+    const lines: string[] = [];
+    for (const b of ir.blocks) {
+      if (b.type === 'heading') lines.push(`${'#'.repeat(b.level || 1)} ${b.text}`);
+      else if (b.type === 'chart') {
+        // block.text 是 parser 保留的图表原文（CSV/JSON），直接回吐保证无损
+        lines.push('```chart ' + (b.chart?.type || 'bar'), b.text || '', '```');
+      } else if (b.items) lines.push(...b.items.map((it) => `- ${it}`));
+      else if (b.type === 'quote') lines.push(`> ${b.text}`);
+      else if (b.type === 'divider') lines.push('---');
+      else lines.push(b.text);
+      lines.push('');
+    }
+    fs.writeFileSync(file, lines.join('\n'));
+    console.log(`  ✓ ${path.basename(file)} (源码回吐)`);
+    return { outputs: [{ file }] };
+  },
+};
+
+// HTML：完整独立网页（内嵌 CSS，可直接在浏览器打开）
+const html: PlatformAdapter = {
+  id: 'html', label: 'HTML · 完整网页', kind: 'html',
+  async render({ ir, plan, token, outDir }): Promise<AdaptResult> {
+    const { buildHTML } = require('../renderer') as typeof import('../renderer');
+    const file = path.join(outDir, 'article.html');
+    const pages = plan.pages.map((pg, i) => buildHTML(pg, token, i + 1, plan.pages.length, 1));
+    fs.writeFileSync(file, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${ir.meta.title || 'TypoForge'}</title></head><body style="margin:0;background:#eee;display:flex;flex-direction:column;align-items:center;gap:24px;padding:24px">${pages.map((p) => p.replace(/width:\d+px/g, 'width:100%')).join('')}</body></html>`);
+    console.log(`  ✓ ${path.basename(file)} (完整网页)`);
+    return { outputs: [{ file }], detail: { pages: pages.length } };
+  },
+};
+
+export const BUILTIN_ADAPTERS: PlatformAdapter[] = [xhs, wechat, x, pdf, md, html];

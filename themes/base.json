@@ -1,0 +1,23 @@
+{
+  "id": "base",
+  "name": "Base · 印钞机母版",
+  "color": {
+    "bg": "#FFFFFF",
+    "fg": "#1A1A1A",
+    "muted": "#6B6B6B",
+    "accent": "#C0392B",
+    "surface": "#F7F7F5",
+    "border": "#E5E5E0"
+  },
+  "type": {
+    "family": "Noto Sans CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [24, 28, 34, 44, 56, 72],
+    "weight": [400, 700],
+    "lineHeight": 1.75
+  },
+  "space": { "unit": 8, "cardPadding": 88 },
+  "radius": 4,
+  "canvas": { "width": 1080, "height": 1440 },
+  "chrome": { "brand": "TYPOFORGE / 印造", "footer": "确定性排版 · 纯规则生成" }
+}

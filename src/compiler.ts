@@ -8,8 +8,12 @@ import { buildPlan } from './layout';
 import { dispatch, buildManifest, Platform } from './adapters';
 import { loadPlugins } from './plugin';
 import { loadBrand, applyBrand } from './ecosystem';
+import { registerAllPlatforms } from './platforms';
 
-export const VERSION = '0.4.0';
+// 平台注册表在模块加载时初始化一次（16 个适配器）
+registerAllPlatforms();
+
+export const VERSION = '0.5.0';
 
 export function loadTheme(idOrPath: string, brand?: string): DesignToken {
   const direct = path.resolve(idOrPath);

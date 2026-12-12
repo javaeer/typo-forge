@@ -43,6 +43,64 @@ export interface ContentIR {
   blocks: Block[];
 }
 
+// ===== 印钞机三刀：版式配方 / 主题配方 / 平台注册表（施工图 §三）=====
+
+// 版式原型：决定 DOM 结构与装饰语言，不只是换色
+export type Archetype = 'editorial' | 'swiss' | 'minimal' | 'bold' | 'brutalist';
+export type Density = 'compact' | 'normal' | 'relaxed' | 'spacious' | 'airy';
+
+// ① 版式配方 —— 进入 DesignToken.recipe，渲染层据此生成 CSS/DOM
+export interface LayoutRecipe {
+  archetype: Archetype;
+  grid: {
+    columns: number;                 // 栅格栏数（editorial=1, swiss=12）
+    gutter: number;                  // 栏间距（space.unit 倍数）
+    align: 'start' | 'center' | 'justify';
+  };
+  ornament: {
+    headingRule: 'left-bar' | 'underline' | 'overline' | 'none';
+    ruleWeight: number;              // 装饰线粗细 px
+    coverMark: 'solid-bar' | 'dot' | 'number' | 'none';
+    listMarker: 'leading-zero' | 'dash' | 'bullet' | 'bracket';
+    corner: 'square' | 'rounded' | 'cut';
+  };
+  density: Density;
+  typeRatio: number;                 // 模数字阶比率 [1.15, 1.5]
+  chromeLayout: 'top-bottom' | 'sidebar' | 'none';
+}
+
+// ② 主题配方 —— 工厂输入，一行配置派生一套主题
+export interface ThemeRecipe {
+  base: string;
+  hue: number;                       // 0-360
+  archetype: Archetype;
+  density: Density;
+  name?: string;
+}
+
+// ③ 平台适配器 —— 注册表契约
+export type OutputKind = 'image' | 'html' | 'text' | 'pdf' | 'data';
+
+export interface AdaptContext {
+  ir: ContentIR;
+  plan: LayoutPlan;
+  token: DesignToken;
+  outDir: string;
+}
+
+export interface PlatformAdapter {
+  id: string;
+  label: string;
+  kind: OutputKind;
+  maxChars?: number;
+  render(ctx: AdaptContext): Promise<AdaptResult>;
+}
+
+export interface AdaptResult {
+  outputs: { file: string; width?: number; height?: number }[];
+  detail?: Record<string, unknown>;
+}
+
 export interface DesignToken {
   id: string;
   extends?: string;
@@ -54,6 +112,7 @@ export interface DesignToken {
     accent: string;
     surface: string;
     border: string;
+    palette?: string[];              // 工厂派生的同源多色板（与正文同源）
   };
   type: {
     family: string;
@@ -66,7 +125,10 @@ export interface DesignToken {
   radius: number;
   canvas: { width: number; height: number };
   chrome: { brand: string; footer: string };
+  recipe?: LayoutRecipe;             // 缺省时渲染层按 editorial/normal 等价派生
 }
+
+// 保留旧的 AdaptResult 引用出处（原定义在 adapters.ts，此处统一到契约层）
 
 export interface LayoutSlot {
   block: Block;

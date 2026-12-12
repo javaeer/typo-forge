@@ -29,15 +29,16 @@ async function main() {
   typoforge themes
   typoforge studio  [--port 4321]
   typoforge mcp                # MCP Server (stdio)
-  typoforge theme <list|export|import|validate> ...
+  typoforge theme <list|export|import|validate|factory> ...
   typoforge brand <list|init>
   typoforge plugins
+  typoforge platforms                   # 列出 16 个注册平台
   typoforge chart check  <file.md>       # 只校验图表块契约
   typoforge chart preview <file.md>      # 输出图表 SVG 到 stdout
 
 选项:
   --theme      主题 id 或 JSON 路径（editorial / swiss）
-  --platform   输出平台（${supportedPlatforms().join(' / ')}）
+  --platform   输出平台（typoforge platforms 查看全部 ${supportedPlatforms().length} 个）
   --brand      品牌资产 id（覆盖页眉页脚与强调色）
   --plugins    启用插件（默认关闭以保证确定性）
   -o           输出目录（默认 output）`);
@@ -53,6 +54,15 @@ async function main() {
   if (cmd === 'studio') {
     const { startStudio } = require('./studio');
     startStudio(parseInt(arg('--port', '4321'), 10));
+    return;
+  }
+
+  if (cmd === 'platforms') {
+    const { platformInfo } = require('./platforms/registry') as typeof import('./platforms/registry');
+    const info = platformInfo();
+    console.log(`已注册平台：${info.length} 个\n`);
+    const kindName: Record<string, string> = { image: '图片', html: '网页', text: '文本', pdf: 'PDF', data: '数据' };
+    info.forEach((p) => console.log(`  · ${p.id.padEnd(12)} ${p.label.padEnd(22)} [${kindName[p.kind] || p.kind}]`));
     return;
   }
 
@@ -83,8 +93,25 @@ async function main() {
       const errs = eco.validateTheme(t);
       if (isPkg && eco.checksum && eco.checksum(t) !== raw.checksum) errs.push('校验和不匹配：主题包已损坏或被篡改');
       console.log(errs.length ? `✗ 校验失败：\n  ${errs.join('\n  ')}` : `✓ 主题契约校验通过：${t.id}${isPkg ? '（含校验和验证）' : ''}`);
+    } else if (sub === 'factory') {
+      // 主题工厂：一行配方生成一套主题
+      const { buildTheme, loadBase } = require('./design/factory') as typeof import('./design/factory');
+      const hue = parseInt(arg('--hue', '210'), 10);
+      const archetype = arg('--archetype', 'editorial') as any;
+      const density = arg('--density', 'normal') as any;
+      const out = arg('-o', '');
+      const token = buildTheme({ base: 'base', hue, archetype, density }, loadBase());
+      if (out) {
+        fs.writeFileSync(out, JSON.stringify(token, null, 2));
+        console.log(`✓ 主题已生成：${out}`);
+      } else {
+        console.log(`✓ ${token.id} (${token.name})`);
+        console.log(`  强调色 ${token.color.accent} · 字阶 [${token.type.scale.join(',')}] · 配方 ${token.recipe?.archetype}/${token.recipe?.density}`);
+        console.log(`  色板 ${token.color.palette?.slice(0, 6).join(' ')}`);
+      }
     } else {
       console.log('用法：theme export <id> [-o 文件] | theme import <包文件> | theme validate <文件>');
+      console.log('      theme factory [--hue 210] [--archetype swiss] [--density normal] [-o 文件]');
     }
     return;
   }

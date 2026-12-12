@@ -3,8 +3,9 @@
 import { chromium, Page } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
-import { LayoutSlot, DesignToken } from './types';
+import { LayoutSlot, DesignToken, LayoutRecipe } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
+import { defaultRecipe, densityMultiplier } from './design/recipe';
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -17,6 +18,16 @@ export function safeHtml(s: string): string {
     .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, '<code class="inline">$1</code>');
 }
 
+// 封面标识 HTML：从配方 coverMark 派生（editorial 默认 solid-bar = 原样）
+function coverMark(mark: LayoutRecipe['ornament']['coverMark']): string {
+  switch (mark) {
+    case 'solid-bar': return '<div class="cover-rule"></div>';
+    case 'dot': return '<div class="cover-dot"></div>';
+    case 'number': return '<div class="cover-num">01</div>';
+    case 'none': return '';
+  }
+}
+
 export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): string {
   const { variant, block } = slot;
   // 图表块：确定性 SVG 直出，宽度=内容区宽，高度与估算同源
@@ -26,9 +37,10 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     const svg = chartToSVG(block.chart, token, w, h);
     return `<div class="slot chart-slot">${svg}</div>`;
   }
+  const mark = token ? (token.recipe || defaultRecipe()).ornament.coverMark : 'solid-bar';
   switch (variant) {
     case 'cover':
-      return `<div class="slot cover"><div class="kicker">FEATURE / 专题</div><h1>${safeHtml(block.text)}</h1><div class="cover-rule"></div></div>`;
+      return `<div class="slot cover"><div class="kicker">FEATURE / 专题</div><h1>${safeHtml(block.text)}</h1>${coverMark(mark)}</div>`;
     case 'section':
       return `<div class="slot section"><span class="sec-num"></span><h2>${safeHtml(block.text)}</h2></div>`;
     case 'numbered-list':
@@ -48,9 +60,75 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
   }
 }
 
+// 从配方生成"结构装饰"override CSS（施工图 §三/§4.1）
+// 策略：基础 CSS 保持 editorial 等价（默认路径字节一致），非默认配方追加覆盖规则，
+// 覆盖规则改变 DOM 装饰结构（标题线/列表符号/圆角/栅格/页眉页脚），真正换版式而非换色。
+function ornamentOverride(recipe: LayoutRecipe, token: DesignToken): string {
+  const { headingRule, ruleWeight, coverMark, listMarker, corner } = recipe.ornament;
+  const A = token.color.accent;
+  const s = token.type.scale[0];
+  const b = token.type.scale[2];
+  const title = token.type.scale[5];
+  const parts: string[] = [];
+
+  // 标题装饰线（覆盖基础 h2 的 left-bar）
+  if (headingRule === 'underline')
+    parts.push(`h2{border-left:0;border-bottom:${ruleWeight}px solid ${A};padding:0 0 12px;letter-spacing:2px;}`);
+  else if (headingRule === 'overline')
+    parts.push(`h2{border-left:0;border-top:${ruleWeight}px solid ${A};padding:12px 0 0;letter-spacing:3px;}`);
+  else if (headingRule === 'none')
+    parts.push(`h2{border-left:0;padding-left:0;color:${A};letter-spacing:4px;}`);
+  // left-bar 沿用基础 CSS，无需覆盖
+
+  // 封面标识（基础是 .cover-rule，非 solid-bar 时隐藏并启用新元素）
+  if (coverMark === 'dot')
+    parts.push(`.cover-rule{display:none}.cover-dot{width:24px;height:24px;border-radius:50%;background:${A};margin-top:48px;}`);
+  else if (coverMark === 'number')
+    parts.push(`.cover-rule{display:none}.cover-num{font-size:${title}px;color:${A};font-weight:700;margin-top:32px;letter-spacing:6px;}`);
+  else if (coverMark === 'none')
+    parts.push(`.cover-rule{display:none}`);
+
+  // 列表符号
+  if (listMarker === 'dash')
+    parts.push(`.num-list li::before{content:"—";font-size:${b}px;font-family:inherit;}`);
+  else if (listMarker === 'bullet')
+    parts.push(`.num-list li::before{content:"●";font-size:${s}px;font-family:inherit;}`);
+  else if (listMarker === 'bracket')
+    parts.push(`.num-list li::before{content:"[" counter(n) "]";font-family:monospace;}`);
+
+  // 圆角语言
+  if (corner === 'square')
+    parts.push(`pre,.callout,code.inline{border-radius:0}`);
+  else if (corner === 'cut')
+    parts.push(`pre,.callout{border-radius:0;clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px));}`);
+
+  // 栅格：columns>1 时给内容区加可见的栅格背景线（结构性差异）
+  if (recipe.grid.columns > 1) {
+    const cols = recipe.grid.columns;
+    parts.push(`.content{background-image:repeating-linear-gradient(to right,transparent,transparent calc(${100 / cols}% - 1px),${token.color.border} calc(${100 / cols}% - 1px),${token.color.border} ${100 / cols}%);}`);
+  }
+
+  // 页眉页脚布局
+  if (recipe.chromeLayout === 'none')
+    parts.push(`.chrome,.footer{display:none}`);
+  else if (recipe.chromeLayout === 'sidebar')
+    parts.push(`.chrome{top:50%;transform:rotate(-90deg);transform-origin:left top;left:20px}.footer{border-top:0;border-left:1px solid ${token.color.border};padding:0 0 0 12px}`);
+
+  return parts.length ? `\n    /* recipe override: ${recipe.archetype}/${recipe.density} */\n    ${parts.join('\n    ')}` : '';
+}
+
+// 判断配方是否等于默认（editorial/normal），决定是否需要覆盖
+function isDefaultRecipe(recipe?: LayoutRecipe): boolean {
+  if (!recipe) return true;
+  return recipe.archetype === 'editorial' && recipe.density === 'normal';
+}
+
 export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
   const body = slots.map((s) => renderSlot(s, token, scale)).join('\n');
   const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
+  // 配方覆盖：默认(editorial/normal)为空串，保证与 v0.4 字节一致
+  const recipe = token.recipe || defaultRecipe();
+  const override = isDefaultRecipe(token.recipe) ? '' : ornamentOverride(recipe, token);
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
     * { margin:0; padding:0; box-sizing:border-box; }
     html,body { width:${token.canvas.width}px; background:${token.color.bg}; }
@@ -94,7 +172,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
     .chart-slot svg { display:block; width:100%; height:auto; }
     .footer { position:absolute; bottom:40px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
-      border-top:1px solid ${token.color.border}; padding-top:16px; font-family:"Noto Sans CJK SC",sans-serif; }
+      border-top:1px solid ${token.color.border}; padding-top:16px; font-family:"Noto Sans CJK SC",sans-serif; }${override}
   </style></head><body>
     <div class="chrome"><span>${esc(token.chrome.brand)}</span><span>${pageNo} / ${total}</span></div>
     <div class="content">${body}</div>

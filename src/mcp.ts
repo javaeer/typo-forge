@@ -9,7 +9,7 @@ import { buildHTML } from './renderer';
 import { supportedPlatforms } from './adapters';
 import { parseChart, chartToSVG, chartHeight } from './chart';
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 
 // stdio 协议：所有日志走 stderr，绝不污染 stdout
 const log = (...args: unknown[]) => process.stderr.write(`[typoforge-mcp] ${args.join(' ')}\n`);

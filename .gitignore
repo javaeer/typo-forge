@@ -14,3 +14,8 @@ themes-export*.json
 *.log
 .DS_Store
 .verify/
+.baseline-*/
+.m2-*/
+.m3-*/
+.final-*/
+.gen-*/
