@@ -10,6 +10,7 @@ import { loadPlugins } from './plugin';
 import { loadBrand, applyBrand } from './ecosystem';
 import { registerAllPlatforms } from './platforms';
 import { applyOverrides, ApplyOptions } from './design/override';
+import { inlineImage, assertLocalImage } from './assets';
 
 // 平台注册表在模块加载时初始化一次（16 个适配器）
 registerAllPlatforms();
@@ -35,17 +36,52 @@ export function loadTheme(idOrPath: string, brand?: string): DesignToken {
   return brand ? applyBrand(token, loadBrand(brand)) : token;
 }
 
+/**
+ * 图片资产内联：把 IR 里 image 块的 src 读成 data URI + 真实像素尺寸。
+ * 只吃本地文件 —— 远端图会让同一份源在任何时刻产出不同字节。
+ * 查找基准：源文件所在目录 → 当前工作目录（先源、后 cwd，避免同名文件抢跑）
+ */
+export function resolveImages(blocks: ContentIR['blocks'], source?: string, baseDir?: string): void {
+  const bases: string[] = [];
+  if (baseDir) bases.push(path.resolve(baseDir));            // CLI 显式给的源文件目录（最优先）
+  if (source && source !== 'input.md') {
+    const abs = path.resolve(source);
+    if (fs.existsSync(abs)) bases.push(path.dirname(abs));
+  }
+  if (!bases.includes(process.cwd())) bases.push(process.cwd());   // 兜底：cwd
+
+  for (const b of blocks) {
+    if (b.type !== 'image' || !b.image) continue;
+    const { src } = b.image;
+    assertLocalImage(src);
+    const candidate = path.isAbsolute(src)
+      ? [src]
+      : bases.map((d) => path.resolve(d, src));
+    const hit = candidate.find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
+    if (!hit) {
+      throw new Error(
+        `找不到图片：${src}\n` +
+        `  查找过：${candidate.join(' / ')}\n` +
+        `  图片需与 Markdown 同目录，或写绝对路径`
+      );
+    }
+    const inl = inlineImage(hit);
+    b.image = { ...b.image, uri: inl.uri, width: inl.width, height: inl.height };
+  }
+}
+
 export function compileToPlan(
   md: string,
   token: DesignToken,
   source?: string,
-  opts?: { plugins?: boolean }
+  opts?: { plugins?: boolean; baseDir?: string }
 ): { ir: ContentIR; plan: LayoutPlan } {
   // 插件（默认关闭，显式开启才加载，保证默认路径的确定性）
   const plugins = opts?.plugins ? loadPlugins() : [];
   if (plugins.length) console.log(`  插件：已加载 ${plugins.length} 个 [${plugins.map((p) => p.name).join(', ')}]`);
 
   const ir = parseMarkdown(md, source);
+  resolveImages(ir.blocks, source, opts?.baseDir);
   const blocks = annotateAll(ir.blocks, plugins);
   const plan = buildPlan(blocks, token, plugins);
   return { ir: { ...ir, blocks }, plan };
@@ -55,10 +91,11 @@ export async function compileAndRender(
   md: string,
   opts: {
     theme: string; platform: string; outDir: string; source?: string; brand?: string; plugins?: boolean;
+    baseDir?: string;
   } & ApplyOptions
 ): Promise<RenderManifest> {
   const token = resolveToken(opts);
-  const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins });
+  const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins, baseDir: opts.baseDir });
   console.log(`  解析：${ir.blocks.length} 个块 / 主题 ${token.name} / 平台 ${opts.platform}`);
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);
 

@@ -22,7 +22,7 @@ hash_dir() {
   done | _sha | cut -d' ' -f1
 }
 
-info "1/7 环境检查"
+info "1/8 环境检查"
 node -v
 node -e 'const v=+process.versions.node.split(".")[0];if(v<20){console.error("✗ 需要 Node >= 20");process.exit(1)}'
 if command -v pnpm >/dev/null 2>&1; then
@@ -36,14 +36,14 @@ else
 fi
 ok "环境就绪"
 
-info "2/7 安装依赖"
+info "2/8 安装依赖"
 pnpm install --frozen-lockfile 2>/dev/null || pnpm install
 
-info "3/7 编译"
+info "3/8 编译"
 pnpm build
 ok "编译通过"
 
-info "4/7 浏览器可用性"
+info "4/8 浏览器可用性"
 if node dist/cli.js render examples/demo.md --platform xhs -o .verify/probe >/dev/null 2>&1; then
   ok "Chromium 可用"
 else
@@ -53,11 +53,11 @@ else
   ok "Chromium 安装并验证通过"
 fi
 
-info "5/7 自检 + 图表引擎"
+info "5/8 自检 + 图表引擎"
 node dist/cli.js selftest
 node dist/cli.js chart check examples/chart-demo.md
 
-info "6/7 四平台双次渲染确定性（含图表的 chart-demo）"
+info "6/8 四平台双次渲染确定性（含图表的 chart-demo）"
 rm -rf .verify
 mkdir -p .verify
 for p in xhs wechat x pdf; do
@@ -67,7 +67,7 @@ for p in xhs wechat x pdf; do
   if [ "$ha" = "$hb" ]; then ok "$p 双次渲染字节一致 ($ha)"; else echo "  ✗ $p 哈希不一致"; exit 1; fi
 done
 
-info "7/7 参数台（画幅/纸张/配色/版式）"
+info "7/8 参数台（画幅/纸张/配色/版式）"
 # 同一套覆盖参数渲染两次：Studio 面板上的每一项都必须可复现
 PARAMS=(--ratio 16:9 --paper "grid:size=48" --accent "#1E6F9F" --archetype swiss --density compact)
 node dist/cli.js render examples/demo.md --platform xhs "${PARAMS[@]}" -o .verify/param-a >/dev/null 2>&1
@@ -123,6 +123,34 @@ const { createStudioServer } = require("./dist/studio");
 })();
 '
 ok "Markdown 上传（文件 → 落盘 → 预览 → 等价命令）"
+
+info "8/8 图片块（编译期内嵌 / 双次哈希 / 边界报错）"
+node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-a >/dev/null 2>&1
+node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-b >/dev/null 2>&1
+ka=$(hash_dir .verify/img-a); kb=$(hash_dir .verify/img-b)
+if [ "$ka" = "$kb" ]; then ok "图文混排双次渲染字节一致 ($ka)"; else echo "  ✗ 图片渲染哈希不一致"; exit 1; fi
+
+# 内嵌校验：渲染出的 HTML 里必须是 data URI 而不是外链（否则换机器就掉图）
+if node -e '
+const fs = require("fs");
+const { compileToPlan, loadTheme } = require("./dist/compiler");
+const { buildHTML } = require("./dist/renderer");
+const md = fs.readFileSync("examples/image-demo.md", "utf-8");
+const t = loadTheme("editorial");
+const { plan } = compileToPlan(md, t, "image-demo.md", { baseDir: "examples" });
+const html = plan.pages.map((p, i) => buildHTML(p, t, i + 1, plan.pages.length, 1)).join("\n");
+const okAll = html.includes("data:image/svg+xml;base64,") && html.includes("<figcaption>")
+  && !/<img[^>]+src="\.\//.test(html);
+process.exit(okAll ? 0 : 1);
+' ; then ok "图片已内嵌为 data URI，题注渲染为 figcaption"; else echo "  ✗ 图片未内嵌"; exit 1; fi
+
+# 边界：缺图必须硬失败，绝不静默出一张没图的卡片
+printf '# T\n\n![x](./missing.png)\n' > .verify/missing.md
+if node dist/cli.js render .verify/missing.md -o .verify/missing-out >/dev/null 2>&1; then
+  echo "  ✗ 缺图未报错"; exit 1
+else
+  ok "缺图明确报错（不静默降级）"
+fi
 
 info "字体检查（影响字形度量与跨机哈希，不影响能否运行）"
 # 注意：此处不可用 grep -q —— 命中即退会让上游 fc-list 收到 SIGPIPE，

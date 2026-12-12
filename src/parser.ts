@@ -41,6 +41,18 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
       }
       continue;
     }
+    // 图片：独占一行的 ![alt](src "title") —— 编译期把本地文件内嵌成 data URI
+    const img = line.match(/^\s*!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"([^"]*)")?\s*\)\s*$/);
+    if (img) {
+      const alt = img[1] || '';
+      blocks.push({
+        id: id(), type: 'image', text: inline(alt),
+        image: { src: img[2], alt, width: 0, height: 0 },
+        src: { start: i, end: i },
+      });
+      i++;
+      continue;
+    }
     // 标题
     const h = line.match(/^(#{1,6})\s+(.+)$/);
     if (h) {

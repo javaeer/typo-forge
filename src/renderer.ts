@@ -6,6 +6,7 @@ import * as path from 'path';
 import { LayoutSlot, DesignToken, LayoutRecipe } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
 import { defaultRecipe, densityMultiplier } from './design/recipe';
+import { imageBox } from './layout';
 import { paperCSS } from './design/paper';
 import { fontStack } from './design/fonts';
 
@@ -38,6 +39,14 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     const h = Math.round(chartHeight(block.chart, token) * scale);
     const svg = chartToSVG(block.chart, token, w, h);
     return `<div class="slot chart-slot">${svg}</div>`;
+  }
+  // 图片块：盒子尺寸与 estimateHeight 同源（imageBox），宽度吃满内容区
+  if (variant === 'image' && block.image && block.image.uri && token) {
+    const img = block.image;
+    const box = imageBox(img, token);
+    const w = Math.round(box.width * scale), h = Math.round(box.height * scale);
+    const cap = block.text ? `<figcaption>${safeHtml(block.text)}</figcaption>` : '';
+    return `<div class="slot img-slot"><figure><img src="${img.uri}" width="${w}" height="${h}" alt="${esc(img.alt)}">${cap}</figure></div>`;
   }
   const mark = token ? (token.recipe || defaultRecipe()).ornament.coverMark : 'solid-bar';
   switch (variant) {
@@ -135,6 +144,7 @@ function isDefaultRecipe(recipe?: LayoutRecipe): boolean {
 
 export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
   const body = slots.map((s) => renderSlot(s, token, scale)).join('\n');
+  const hasImage = slots.some((x) => x.variant === 'image');
   const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
   // 页眉/页脚跟着安全区走：默认 cardPadding=90 时恰好是 44 / 40（老基线逐字节不变），
   // 换窄画幅时自动收进，避免页眉压在正文上。
@@ -189,7 +199,12 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       border-top:6px solid ${token.color.accent}; padding:${Math.round(32 * scale)}px;
       font-size:${b}px; line-height:${token.type.lineHeight}; border-radius:${token.radius}px; }
     .divider { border:none; border-top:2px solid ${token.color.border}; margin:24px 0; }
-    .chart-slot svg { display:block; width:100%; height:auto; }
+    .chart-slot svg { display:block; width:100%; height:auto; }${hasImage ? `
+    .img-slot figure { margin:0; }
+    .img-slot img { display:block; max-width:100%; height:auto; border-radius:${token.radius}px;
+      background:${token.color.surface}; object-fit:contain; }
+    .img-slot figcaption { margin-top:${Math.round(16 * scale)}px; font-size:${s}px; line-height:1.6;
+      color:${token.color.muted}; letter-spacing:.3px; border-left:3px solid ${token.color.accent}; padding-left:12px; }` : ''}
     .footer { position:absolute; bottom:${footerBottom}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}

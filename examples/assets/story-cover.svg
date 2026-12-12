@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12202E"/>
+      <stop offset="1" stop-color="#2A4457"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="780" fill="url(#g)"/>
+  <g stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1">
+    <path d="M0 130H1200M0 260H1200M0 390H1200M0 520H1200M0 650H1200"/>
+    <path d="M150 0V780M300 0V780M450 0V780M600 0V780M750 0V780M900 0V780M1050 0V780"/>
+  </g>
+  <rect x="80" y="80" width="1040" height="620" fill="none" stroke="#C8452F" stroke-width="8"/>
+  <g fill="#C8452F">
+    <rect x="120" y="150" width="70" height="70"/>
+    <rect x="205" y="182" width="70" height="38"/>
+    <rect x="290" y="130" width="70" height="90"/>
+  </g>
+  <text x="120" y="332" font-family="Noto Sans CJK SC, sans-serif" font-size="92" font-weight="700" fill="#FFFFFF">图片进来之后</text>
+  <text x="120" y="440" font-family="Noto Sans CJK SC, sans-serif" font-size="92" font-weight="700" fill="#F0C64B">图文才算完整</text>
+  <text x="120" y="530" font-family="Noto Sans CJK SC, sans-serif" font-size="30" fill="#9FB4C4">Image Block · 编译期内嵌 data URI · 跨机字节一致</text>
+  <g font-family="Noto Sans CJK SC, sans-serif" font-size="24" fill="#C8452F">
+    <text x="120" y="628">TYPOFORGE</text>
+    <text x="300" y="628" fill="#7E96A8">/ 图片资产 / 题注 / 分页保护</text>
+  </g>
+</svg>

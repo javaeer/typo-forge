@@ -8,7 +8,8 @@ export type BlockType =
   | 'quote'
   | 'code'
   | 'divider'
-  | 'chart';
+  | 'chart'
+  | 'image';
 
 export type Intent = 'define' | 'compare' | 'sequence' | 'evidence' | 'narrate';
 
@@ -35,6 +36,16 @@ export interface Block {
   annotate?: Annotation;
   src?: SourceRange;       // 回溯源码位置（双向绑定用）
   chart?: ChartSpec;       // 图表块的结构化数据（type==='chart' 时存在）
+  image?: ImageAsset;      // 图片块（type==='image' 时存在）
+}
+
+// 图片资产：编译期就把文件读成 data URI + 尺寸，渲染层保持纯函数
+export interface ImageAsset {
+  src: string;             // 源码里写的路径（错误信息与诊断用）
+  alt: string;             // 题注（同时是 alt）
+  width: number;           // 原始像素宽（编译期探测）
+  height: number;          // 原始像素高
+  uri?: string;            // data:image/...;base64,... —— 内嵌后跨机字节一致
 }
 
 export interface ContentIR {

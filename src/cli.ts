@@ -295,7 +295,7 @@ async function main() {
       console.log(`\n[${ok + 1}/${files.length}] ${f}`);
       try {
         await compileAndRender(fs.readFileSync(path.join(dir, f), 'utf-8'), {
-          theme, platform, outDir, source: f, ...ov,
+          theme, platform, outDir, source: f, baseDir: dir, ...ov,
         });
         ok++;
       } catch (e) {
@@ -341,6 +341,7 @@ async function main() {
       platform,
       outDir,
       source: file === '-' ? 'stdin' : path.basename(file),
+      baseDir: file === '-' ? process.cwd() : path.dirname(path.resolve(file)),
       brand: has('--brand') ? arg('--brand', '') : undefined,
       plugins: has('--plugins'),
       ...ov,

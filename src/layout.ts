@@ -6,7 +6,10 @@ import { chartHeight } from './chart/render';
 export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   const a = block.annotate;
   let variant: string;
-  if (!a) variant = 'prose';
+  // 图片 / 图表的版式由自身结构决定，不依赖语义标注（没标注也绝不能退化成正文）
+  if (block.type === 'image') variant = 'image';
+  else if (block.type === 'chart' && block.chart) variant = 'chart-' + block.chart.type;
+  else if (!a) variant = 'prose';
   else {
     switch (block.type) {
       case 'heading': variant = block.level === 1 ? 'cover' : 'section'; break;
@@ -22,6 +25,17 @@ export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   return applyVariantPlugins(block, variant, plugins);
 }
 
+/**
+ * 图片占位盒子：估算与渲染同源（改一处两处同时变，绝不出现「算 300 画 500」）。
+ * 宽吃满内容区，高按原图宽高比，上限画布高的 62%（否则一页只剩一张图）。
+ */
+export function imageBox(img: { width: number; height: number }, token: DesignToken): { width: number; height: number } {
+  const w = token.canvas.width - token.space.cardPadding * 2;
+  const ratio = img.width > 0 && img.height > 0 ? img.height / img.width : 0.62;
+  const maxH = Math.round(token.canvas.height * 0.62);
+  return { width: w, height: Math.min(Math.round(w * ratio), maxH) };
+}
+
 // 确定性高度估算：基于字符数与字阶，无随机、无测量波动
 export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: DesignToken): number {
   const { block, variant } = slot;
@@ -30,6 +44,12 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
   // 图表块：与渲染共用同一高度公式，保证估算=实绘
   if (variant.startsWith('chart-') && block.chart) {
     return chartHeight(block.chart, token) + pad * 0.5;
+  }
+  // 图片块：同样与渲染共用 imageBox()，估算偏差为 0
+  if (variant === 'image' && block.image) {
+    const box = imageBox(block.image, token);
+    const cap = block.text ? body * token.type.lineHeight + 10 : 0;
+    return box.height + cap + pad * 0.5;
   }
   switch (variant) {
     case 'cover':
@@ -70,14 +90,27 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
   let page: LayoutSlot[] = [];
   let used = 0;
 
-  for (const slot of slots) {
-    if (page.length && used + slot.estimated > usable) {
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    const next = slots[i + 1];
+    // 标题不能跟它的图表/图片分家：图最丑的错法，就是翻页后只剩一张没有标题的图。
+    // 只在「本节标题 + 紧跟图表/图片」这一种组合上预留高度，保证默认纯文文档分页不变。
+    const reserve = next && slot.variant === 'section' && (next.variant === 'image' || next.variant.startsWith('chart-'))
+      ? next.estimated
+      : 0;
+    // 封面写死 420，实际渲染只有 kicker + 标题 + 装饰（约 330）。这 90px 的保守误差，
+    // 会让「标题 + 封面图」这种最常见的组合白白换页、留下一整页空白。
+    // 只在这一种组合上按实际高度计，纯文文档的分页与字节一律不受影响。
+    const eff = slot.variant === 'cover' && next && next.variant === 'image'
+      ? Math.min(slot.estimated, 330)
+      : slot.estimated;
+    if (page.length && used + eff + reserve > usable) {
       pages.push(page);
       page = [];
       used = 0;
     }
     page.push(slot);
-    used += slot.estimated;
+    used += slot.variant === 'cover' ? eff : slot.estimated;
   }
   if (page.length) pages.push(page);
   // 保证至少一页

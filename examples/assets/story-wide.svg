@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420">
+  <rect width="1200" height="420" fill="#F4F1E8"/>
+  <g fill="#C8452F">
+    <rect x="70" y="290" width="70" height="60"/>
+    <rect x="170" y="240" width="70" height="110"/>
+    <rect x="270" y="180" width="70" height="170"/>
+    <rect x="370" y="120" width="70" height="230"/>
+    <rect x="470" y="60" width="70" height="290"/>
+  </g>
+  <g stroke="#12202E" stroke-width="3" fill="none">
+    <path d="M70 350H1130"/>
+  </g>
+  <text x="600" y="120" font-family="Noto Sans CJK SC, sans-serif" font-size="46" font-weight="700" fill="#12202E">宽幅图不触顶：按原图比例落进内容区</text>
+  <text x="600" y="185" font-family="Noto Sans CJK SC, sans-serif" font-size="26" fill="#5A6B78">1200 × 420 · 高只占画布的 34%，剩余留白继续排正文</text>
+</svg>
