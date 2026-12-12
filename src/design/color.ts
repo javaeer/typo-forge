@@ -18,6 +18,10 @@ function linearToSrgb(x: number): number {
 }
 
 // ---------- hex ↔ RGB ----------
+export function isHex(hex: string): boolean {
+  return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(hex.trim());
+}
+
 export function hexToRgb(hex: string): RGB {
   let h = hex.replace(/^#/, '');
   if (h.length === 3) h = h.split('').map((c) => c + c).join('');

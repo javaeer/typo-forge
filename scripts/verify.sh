@@ -15,8 +15,10 @@ else
 fi
 # 目录内容哈希：排除 manifest.json（含路径差异），对文件列表+内容做确定性摘要
 hash_dir() {
+  # 只取「文件名 + 内容哈希」参与汇总：排除目录前缀（跨目录比对才不会误报），
+  # 同时把文件名纳入，防止内容互换位置却判为一致
   find "$1" -type f ! -name manifest.json | sort | while IFS= read -r _f; do
-    _sha "$_f" | cut -d' ' -f1
+    printf '%s %s\n' "$(basename "$_f")" "$(_sha "$_f" | cut -d' ' -f1)"
   done | _sha | cut -d' ' -f1
 }
 

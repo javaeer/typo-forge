@@ -2,7 +2,7 @@
 // CLI：render / check / selftest / themes
 import * as fs from 'fs';
 import * as path from 'path';
-import { compileAndRender, compileToPlan, loadTheme } from './compiler';
+import { compileAndRender, compileToPlan, loadTheme, resolveToken } from './compiler';
 import { parseMarkdown } from './parser';
 import { supportedPlatforms } from './adapters';
 import { parseChart, chartToSVG, chartHeight } from './chart';
@@ -16,6 +16,39 @@ function arg(name: string, fallback: string): string {
 }
 function has(name: string): boolean {
   return args.includes(name);
+}
+// 同一个参数可重复出现（如多个 --font-file）
+function argAll(name: string): string[] {
+  const out: string[] = [];
+  args.forEach((a, i) => {
+    if (a === name && args[i + 1] && !args[i + 1].startsWith('--')) out.push(args[i + 1]);
+  });
+  return out;
+}
+// 输入源：'-' 读 stdin，否则读文件
+function readSource(file: string): string {
+  if (file === '-') return fs.readFileSync(0, 'utf-8');
+  if (!fs.existsSync(file)) throw new Error(`文件不存在：${file}`);
+  return fs.readFileSync(file, 'utf-8');
+}
+// 收集所有运行时覆盖参数（画幅/纸张/配色/字体），CLI 与 Studio 共用一套语义
+function overrideArgs() {
+  const fontFiles = argAll('--font-file');
+  return {
+    ratio: has('--ratio') ? arg('--ratio', '') : undefined,
+    size: has('--size') ? arg('--size', '') : undefined,
+    paper: has('--paper') ? arg('--paper', '') : undefined,
+    accent: has('--accent') ? arg('--accent', '') : undefined,
+    bg: has('--bg') ? arg('--bg', '') : undefined,
+    fg: has('--fg') ? arg('--fg', '') : undefined,
+    muted: has('--muted') ? arg('--muted', '') : undefined,
+    surface: has('--surface') ? arg('--surface', '') : undefined,
+    border: has('--border') ? arg('--border', '') : undefined,
+    font: has('--font') ? arg('--font', '') : undefined,
+    fontFamily: has('--font-family') ? arg('--font-family', '') : undefined,
+    fontFiles: fontFiles.length ? fontFiles : undefined,
+    mono: has('--mono') ? arg('--mono', '') : undefined,
+  };
 }
 
 async function main() {
@@ -35,13 +68,35 @@ async function main() {
   typoforge platforms                   # 列出 16 个注册平台
   typoforge chart check  <file.md>       # 只校验图表块契约
   typoforge chart preview <file.md>      # 输出图表 SVG 到 stdout
+  typoforge fonts [--cjk] [--json]      # 列出宿主机可用字体
+  typoforge build <dir>                 # 目录批量渲染
+  typoforge paper                       # 列出纸张类型
 
 选项:
   --theme      主题 id 或 JSON 路径（editorial / swiss）
   --platform   输出平台（typoforge platforms 查看全部 ${supportedPlatforms().length} 个）
   --brand      品牌资产 id（覆盖页眉页脚与强调色）
   --plugins    启用插件（默认关闭以保证确定性）
-  -o           输出目录（默认 output）`);
+  -o           输出目录（默认 output）
+
+画幅（横竖屏自由控）:
+  --ratio      3:4 | 4:3 | 1:1 | 9:16 | 16:9 | 2:3 | 4:5 | a4 | landscape | square
+  --size       精确画幅，如 1080x1440 / 2560x1440
+  （输入文件写 - 表示从 stdin 读取）
+
+纸张与背景:
+  --paper      grid | dots | lines | linen | gradient | noise | image | solid
+               可带参数：grid:size=32,color=#ddd  /  image:file=./bg.png,fit=cover
+
+配色直选:
+  --accent #RRGGBB   强调色（同时重算图表色板，保证同源）
+  --bg --fg --muted --surface --border  逐项覆盖
+
+字体:
+  --font "PingFang SC"        指定族名（自动尝试内嵌宿主机字体文件）
+  --font-file ./font.ttf      直接内嵌字体文件（可重复）
+  --font-family "自定义名"     配合 --font-file 命名
+  --mono "JetBrains Mono"     等宽字体`);
     return;
   }
 
@@ -54,6 +109,43 @@ async function main() {
   if (cmd === 'studio') {
     const { startStudio } = require('./studio');
     startStudio(parseInt(arg('--port', '4321'), 10));
+    return;
+  }
+
+  if (cmd === 'fonts') {
+    const { listHostFonts } = require('./design/fonts') as typeof import('./design/fonts');
+    const all = listHostFonts();
+    const onlyCjk = has('--cjk');
+    const list = onlyCjk ? all.filter((f) => f.cjk) : all;
+    if (has('--json')) {
+      console.log(JSON.stringify(list, null, 2));
+      return;
+    }
+    console.log(`宿主机字体：${all.length} 族${onlyCjk ? `（中文字体 ${list.length} 族）` : ''}\n`);
+    const fams = Array.from(new Set(list.map((f) => f.family))).sort();
+    for (const f of fams.slice(0, has('--all') ? fams.length : 40)) {
+      const item = list.find((x) => x.family === f);
+      console.log(`  ${item && item.cjk ? '中' : '  '} ${f}${item && item.file ? `  ← ${path.basename(item.file)}` : ''}`);
+    }
+    if (!has('--all') && fams.length > 40) console.log(`  … 共 ${fams.length} 族，加 --all 查看全部`);
+    console.log('\n用法：typoforge render a.md --font "族名"');
+    return;
+  }
+
+  if (cmd === 'paper') {
+    const rows = [
+      ['solid', '纯色（默认，走 color.bg）'],
+      ['grid', '方格纸：grid:size=32,color=#ddd'],
+      ['dots', '点阵纸：dots:size=28'],
+      ['lines', '横线/斜纹纸：lines:size=36,angle=0'],
+      ['linen', '布纹纸：linen:size=8'],
+      ['gradient', '渐变：gradient:angle=135,from=#fff,to=#eee'],
+      ['noise', '噪点纸（确定性点阵）：noise:size=48,opacity=0.5'],
+      ['image', '图片背景（base64 内嵌）：image:file=./bg.png,fit=cover'],
+    ];
+    console.log('纸张类型（--paper 取值）：\n');
+    for (const [k, d] of rows) console.log(`  ${k.padEnd(10)} ${d}`);
+    console.log('\n通用参数：color= · opacity= · size= · angle= · blend=');
     return;
   }
 
@@ -182,21 +274,59 @@ async function main() {
     return;
   }
 
+  // 目录批量：一次出整本
+  if (cmd === 'build') {
+    const dir = args[1];
+    if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+      console.error(`目录不存在：${dir || '(未指定)'}`);
+      process.exit(1);
+    }
+    const outRoot = arg('-o', 'output');
+    const files = fs.readdirSync(dir).filter((f) => /\.(md|markdown)$/i.test(f)).sort();
+    if (!files.length) {
+      console.error(`目录内没有 .md 文件：${dir}`);
+      process.exit(1);
+    }
+    const ov = overrideArgs();
+    const theme = arg('--theme', 'editorial');
+    const platform = arg('--platform', 'xhs');
+    console.log(`批量渲染 ${files.length} 个文件 → ${outRoot}/`);
+    let ok = 0;
+    for (const f of files) {
+      const outDir = path.join(outRoot, path.basename(f, path.extname(f)));
+      console.log(`\n[${ok + 1}/${files.length}] ${f}`);
+      try {
+        await compileAndRender(fs.readFileSync(path.join(dir, f), 'utf-8'), {
+          theme, platform, outDir, source: f, ...ov,
+        });
+        ok++;
+      } catch (e) {
+        console.error(`  跳过：${(e as Error).message}`);
+      }
+    }
+    console.log(`\n批量完成：${ok}/${files.length} 成功 → ${outRoot}/`);
+    return;
+  }
+
   const file = args[1];
-  if (!file || !fs.existsSync(file)) {
-    console.error(`文件不存在：${file || '(未指定)'}`);
+  if (!file) {
+    console.error('未指定输入文件（用 - 表示 stdin）');
     process.exit(1);
   }
-  const md = fs.readFileSync(file, 'utf-8');
+  const md = readSource(file);
   const theme = arg('--theme', 'editorial');
   const platform = arg('--platform', 'xhs') as any;
+  const ov = overrideArgs();
 
   if (cmd === 'check') {
-    const token = loadTheme(theme);
-    const { ir, plan } = compileToPlan(md, token, file);
-    console.log(`体检报告 · ${path.basename(file)}`);
+    const token = resolveToken({ theme, brand: has('--brand') ? arg('--brand', '') : undefined, ...ov });
+    const { ir, plan } = compileToPlan(md, token, file === '-' ? 'stdin' : file);
+    console.log(`体检报告 · ${file === '-' ? 'stdin' : path.basename(file)}`);
     console.log(`  标题：${ir.meta.title || '(无)'}`);
     console.log(`  块数：${ir.blocks.length}`);
+    console.log(`  画幅：${token.canvas.width}×${token.canvas.height}（${(token.canvas.width / token.canvas.height).toFixed(3)}）`);
+    console.log(`  纸张：${token.paper ? token.paper.kind : 'solid'}`);
+    console.log(`  字体：${token.type.family}${token.fontFace ? '（已内嵌）' : ''}`);
     console.log(`  预计页数：${plan.pages.length}`);
     plan.pages.forEach((p, i) => {
       const h = p.reduce((s, x) => s + x.estimated, 0);
@@ -212,9 +342,10 @@ async function main() {
       theme,
       platform,
       outDir,
-      source: path.basename(file),
+      source: file === '-' ? 'stdin' : path.basename(file),
       brand: has('--brand') ? arg('--brand', '') : undefined,
       plugins: has('--plugins'),
+      ...ov,
     });
     console.log(`\n完成：${manifest.outputs.length} 个文件 → ${outDir}/`);
     console.log(`平台 ${manifest.platform} · 确定性 ${manifest.deterministic ? '是' : '否'} · 引擎 v${manifest.version}`);

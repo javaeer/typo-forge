@@ -1,19 +1,23 @@
 {
   "name": "typoforge",
-  "version": "0.5.0",
-  "description": "确定性、纯规则的图文排版引擎 —— 一次创作，多端出版",
+  "version": "0.6.0",
+  "description": "确定性图文排版引擎 —— 零 AI、纯规则、可复现，一次创作输出多平台图文卡片",
   "license": "MIT",
   "bin": {
-    "typoforge": "./dist/cli.js"
+    "typoforge": "dist/cli.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch",
     "demo": "node dist/cli.js render examples/demo.md --platform xhs --theme editorial -o output",
     "check": "node dist/cli.js check examples/demo.md",
-    "test": "node dist/cli.js selftest",
+    "test": "node --test tests/*.test.mjs",
     "studio": "node dist/cli.js studio",
-    "chart": "node dist/cli.js render examples/chart-demo.md --platform xhs -o out-chart"
+    "chart": "node dist/cli.js render examples/chart-demo.md --platform xhs -o out-chart",
+    "test:all": "node --test tests/*.test.mjs && node dist/cli.js selftest",
+    "verify": "bash scripts/verify.sh",
+    "paper": "node dist/cli.js paper",
+    "fonts": "node dist/cli.js fonts --cjk"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -22,5 +26,35 @@
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "keywords": [
+    "typography",
+    "layout-engine",
+    "deterministic",
+    "markdown",
+    "cjk",
+    "social-card",
+    "xhs",
+    "wechat",
+    "svg",
+    "design-tokens",
+    "no-ai"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/javaeer/typo-forge.git"
+  },
+  "homepage": "https://github.com/javaeer/typo-forge",
+  "bugs": {
+    "url": "https://github.com/javaeer/typo-forge/issues"
+  },
+  "files": [
+    "dist",
+    "themes",
+    "brands",
+    "plugins",
+    "examples",
+    "README.md",
+    "LICENSE"
+  ]
 }

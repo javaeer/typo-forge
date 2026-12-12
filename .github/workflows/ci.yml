@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: 构建 · 测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 编译
+        run: pnpm build
+
+      - name: 单元测试
+        run: node --test tests/*.test.mjs
+
+      - name: CLI 自检
+        run: node dist/cli.js selftest
+
+  determinism:
+    name: 确定性验证
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 安装 Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: 安装中文字体（保证字形度量稳定）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+
+      - name: 编译
+        run: pnpm build
+
+      - name: 双次渲染哈希比对（四平台）
+        run: |
+          set -euo pipefail
+          fail=0
+          for p in xhs wechat x pdf; do
+            node dist/cli.js render examples/chart-demo.md --platform "$p" -o "run1-$p" >/dev/null
+            h1=$(find "run1-$p" -type f ! -name manifest.json | sort | xargs sha256sum | sha256sum | cut -d' ' -f1)
+            node dist/cli.js render examples/chart-demo.md --platform "$p" -o "run2-$p" >/dev/null
+            h2=$(find "run2-$p" -type f ! -name manifest.json | sort | xargs sha256sum | sha256sum | cut -d' ' -f1)
+            if [ "$h1" = "$h2" ]; then
+              echo "✓ $p 确定性一致"
+            else
+              echo "✗ $p 两次产物不一致"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: SVG 确定性（跨进程）
+        run: |
+          set -euo pipefail
+          a=$(node dist/cli.js chart preview examples/chart-demo.md | sha256sum | cut -d' ' -f1)
+          b=$(node dist/cli.js chart preview examples/chart-demo.md | sha256sum | cut -d' ' -f1)
+          [ "$a" = "$b" ] && echo "✓ SVG 字节一致" || (echo "✗ SVG 不一致" && exit 1)

@@ -6,6 +6,8 @@ import * as path from 'path';
 import { LayoutSlot, DesignToken, LayoutRecipe } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
 import { defaultRecipe, densityMultiplier } from './design/recipe';
+import { paperCSS } from './design/paper';
+import { fontStack } from './design/fonts';
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -129,22 +131,28 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   // 配方覆盖：默认(editorial/normal)为空串，保证与 v0.4 字节一致
   const recipe = token.recipe || defaultRecipe();
   const override = isDefaultRecipe(token.recipe) ? '' : ornamentOverride(recipe, token);
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+  // 纸张/字体：缺省均为空串，默认输出保持字节一致
+  const paperBlock = paperCSS(token.paper, token);
+  const fontFace = token.fontFace ? `\n    ${token.fontFace}` : '';
+  const sansStack = token.type.sansFamily ? fontStack(token.type.sansFamily, 'sans') : '"Noto Sans CJK SC",sans-serif';
+  const serifStack = token.type.family === 'Noto Serif CJK SC' ? '"Noto Serif CJK SC","Noto Serif CJK SC",serif' : fontStack(token.type.family, 'serif');
+  const monoStack = `"${token.type.monoFamily}",monospace`;
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${fontFace}
     * { margin:0; padding:0; box-sizing:border-box; }
     html,body { width:${token.canvas.width}px; background:${token.color.bg}; }
     body {
-      font-family:"${token.type.family}","Noto Serif CJK SC",serif;
+      font-family:${serifStack};
       color:${token.color.fg};
       padding:${token.space.cardPadding}px;
       position:relative;
     }
     .chrome { position:absolute; top:44px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
-      letter-spacing:2px; font-family:"Noto Sans CJK SC",sans-serif; }
+      letter-spacing:2px; font-family:${sansStack}; }
     .content { min-height:${token.canvas.height - token.space.cardPadding * 2 - 90}px; }
     .slot { margin-bottom:${Math.round(token.space.unit * 3.5 * scale)}px; }
     h1 { font-size:${title}px; font-weight:700; line-height:1.35; letter-spacing:1px; }
-    .kicker { font-family:"Noto Sans CJK SC",sans-serif; font-size:${b}px; color:${token.color.accent};
+    .kicker { font-family:${sansStack}; font-size:${b}px; color:${token.color.accent};
       font-weight:700; margin-bottom:28px; letter-spacing:3px; }
     .cover-rule { width:120px; height:6px; background:${token.color.accent}; margin-top:48px; }
     h2 { font-size:${h}px; font-weight:700; line-height:1.4; padding-left:24px;
@@ -158,7 +166,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       margin-bottom:${Math.round(18 * scale)}px; padding-left:64px; position:relative; }
     .num-list li { counter-increment:n; }
     .num-list li::before { content:counter(n,decimal-leading-zero); position:absolute; left:0; top:2px;
-      color:${token.color.accent}; font-weight:700; font-family:"Noto Sans CJK SC",sans-serif; font-size:${b}px; }
+      color:${token.color.accent}; font-weight:700; font-family:${sansStack}; font-size:${b}px; }
     .bul-list li::before { content:"—"; position:absolute; left:4px; color:${token.color.accent}; font-weight:700; }
     blockquote { font-size:${b + 2}px; line-height:${token.type.lineHeight}; color:${token.color.fg};
       border-left:8px solid ${token.color.accent}; padding:16px 0 16px 36px; font-style:italic; }
@@ -172,7 +180,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
     .chart-slot svg { display:block; width:100%; height:auto; }
     .footer { position:absolute; bottom:40px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
-      border-top:1px solid ${token.color.border}; padding-top:16px; font-family:"Noto Sans CJK SC",sans-serif; }${override}
+      border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}
   </style></head><body>
     <div class="chrome"><span>${esc(token.chrome.brand)}</span><span>${pageNo} / ${total}</span></div>
     <div class="content">${body}</div>

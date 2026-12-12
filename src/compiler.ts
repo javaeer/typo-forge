@@ -9,11 +9,21 @@ import { dispatch, buildManifest, Platform } from './adapters';
 import { loadPlugins } from './plugin';
 import { loadBrand, applyBrand } from './ecosystem';
 import { registerAllPlatforms } from './platforms';
+import { applyOverrides, ApplyOptions } from './design/override';
 
 // 平台注册表在模块加载时初始化一次（16 个适配器）
 registerAllPlatforms();
 
-export const VERSION = '0.5.0';
+import { VERSION } from './version';
+export { VERSION };
+
+// 解析主题 + 叠加命令行覆盖（画幅/纸张/配色/字体），并打印覆盖说明
+export function resolveToken(opts: ApplyOptions & { theme: string; brand?: string }): DesignToken {
+  const base = loadTheme(opts.theme, opts.brand);
+  const { token, notes } = applyOverrides(base, opts);
+  for (const n of notes) console.log(`  覆盖：${n}`);
+  return token;
+}
 
 export function loadTheme(idOrPath: string, brand?: string): DesignToken {
   const direct = path.resolve(idOrPath);
@@ -43,9 +53,14 @@ export function compileToPlan(
 
 export async function compileAndRender(
   md: string,
-  opts: { theme: string; platform: string; outDir: string; source?: string; brand?: string; plugins?: boolean }
+  opts: {
+    theme: string; platform: string; outDir: string; source?: string; brand?: string; plugins?: boolean;
+    ratio?: string; size?: string; paper?: string;
+    accent?: string; bg?: string; fg?: string; muted?: string; surface?: string; border?: string;
+    font?: string; fontFamily?: string; fontFiles?: string[]; mono?: string;
+  }
 ): Promise<RenderManifest> {
-  const token = loadTheme(opts.theme, opts.brand);
+  const token = resolveToken(opts);
   const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins });
   console.log(`  解析：${ir.blocks.length} 个块 / 主题 ${token.name} / 平台 ${opts.platform}`);
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);

@@ -19,3 +19,10 @@ themes-export*.json
 .m3-*/
 .final-*/
 .gen-*/
+.v06-*/
+.det-*/
+.d1-*/
+.d2-*/
+run1-*/
+run2-*/
+.showcase/

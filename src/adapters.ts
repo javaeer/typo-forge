@@ -1,5 +1,6 @@
 // ⑥ 分发层：平台适配（真实产出，非占位）
 import * as path from 'path';
+import { VERSION } from './version';
 import { ContentIR, DesignToken, LayoutPlan, RenderManifest, AdaptResult } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
 
@@ -180,7 +181,7 @@ export function buildManifest(
 ): RenderManifest {
   return {
     engine: 'TypoForge',
-    version: '0.5.0',
+    version: VERSION,
     theme: opts.theme,
     platform: opts.platform,
     input: opts.source || 'stdin',

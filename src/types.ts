@@ -101,6 +101,22 @@ export interface AdaptResult {
   detail?: Record<string, unknown>;
 }
 
+// 纸张：背景纹理/图案/图像。全部确定性生成（无随机、无外部请求）
+export type PaperKind = 'solid' | 'grid' | 'dots' | 'lines' | 'linen' | 'gradient' | 'noise' | 'image';
+
+export interface Paper {
+  kind: PaperKind;
+  color?: string;        // 纹理色，缺省取 color.border
+  opacity?: number;      // 0–1，缺省 1
+  size?: number;         // 纹理单元 px，缺省按 kind 取
+  angle?: number;        // lines/gradient 角度，缺省 0
+  from?: string;         // gradient 起始色，缺省 color.bg
+  to?: string;           // gradient 结束色，缺省 color.surface
+  image?: string;        // image: 本地路径或 data URI（走 base64 内嵌）
+  fit?: 'cover' | 'contain' | 'repeat';  // image 铺法，缺省 cover
+  blend?: string;        // mix-blend-mode
+}
+
 export interface DesignToken {
   id: string;
   extends?: string;
@@ -117,6 +133,7 @@ export interface DesignToken {
   type: {
     family: string;
     monoFamily: string;
+    sansFamily?: string;             // 无衬线族（小标题/页眉），缺省用 Noto Sans CJK SC
     scale: number[];
     weight: number[];
     lineHeight: number;
@@ -125,6 +142,8 @@ export interface DesignToken {
   radius: number;
   canvas: { width: number; height: number };
   chrome: { brand: string; footer: string };
+  paper?: Paper;                     // 纸张/背景；缺省 solid(color.bg)
+  fontFace?: string;                 // 注入的 @font-face CSS（宿主机字体内嵌）
   recipe?: LayoutRecipe;             // 缺省时渲染层按 editorial/normal 等价派生
 }
 

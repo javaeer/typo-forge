@@ -46,9 +46,73 @@ typoforge platforms                              # 列出 16 个注册平台
 typoforge theme factory --hue 210 --archetype swiss --density relaxed
 typoforge chart check examples/chart-demo.md     # 只校验图表块
 typoforge chart preview examples/chart-demo.md   # 输出图表 SVG
+typoforge fonts [--cjk]                          # 列出宿主机可用字体
+typoforge paper                                  # 列出纸张类型
+typoforge build examples -o output               # 目录批量渲染
 ```
 
 `--platform` 支持 16 个注册平台：`xhs`/`wechat`/`x`/`pdf`/`md`/`html` 六个完整适配，以及 `weibo`/`zhihu`/`juejin`/`toutiao`/`csdn`/`bilibili`/`linkedin`/`telegram`/`xhs-text`/`threads` 十个通用适配。`--brand <id>` 应用团队品牌覆盖层；`--plugins` 启用第三方规则插件（默认关闭以保证确定性）。
+
+## 画幅 · 纸张 · 字体 · 配色（命令行直接控）
+
+不用改主题 JSON，四个维度全部运行时覆盖。
+
+### 横竖屏自由控
+
+```bash
+typoforge render post.md --ratio 4:3          # 横版 1080×810
+typoforge render post.md --ratio 9:16         # 竖版长图 1080×1920
+typoforge render post.md --ratio 1:1          # 方图 1080×1080
+typoforge render post.md --ratio a4           # 210:297 印刷比例
+typoforge render post.md --size 2560x1440     # 精确像素
+```
+
+支持 `3:4` `4:3` `1:1` `9:16` `16:9` `2:3` `3:2` `4:5` `5:4` `21:9` `a4` `a4l` `portrait` `landscape` `square`。画幅变化时字号与留白按画布面积温和缩放（3:4 默认画幅倍率为 1，零影响），分页随之重算。
+
+### 纸张与背景
+
+```bash
+typoforge paper                                                # 列出全部类型
+
+typoforge render post.md --paper grid:size=36,color=#e0dcd4    # 方格纸
+typoforge render post.md --paper dots:size=28                  # 点阵纸
+typoforge render post.md --paper lines:size=36,angle=0         # 横线纸
+typoforge render post.md --paper linen:size=8                  # 布纹纸
+typoforge render post.md --paper gradient:angle=135,from=#fff,to=#eee
+typoforge render post.md --paper noise:size=48,opacity=.4       # 噪点纸
+typoforge render post.md --paper image:file=./bg.png,fit=cover  # 图片背景
+```
+
+全部纹理由代码确定性生成（噪点用固定种子 LCG 点阵，不用浏览器 `feTurbulence`），图片走 base64 内嵌 → 离线可跑、无外部请求、同输入同字节。通用参数：`color=` `opacity=` `size=` `angle=` `blend=`。
+
+### 配色直选
+
+```bash
+typoforge render post.md --accent "#1E6F9F"
+typoforge render post.md --bg "#FAF7F0" --fg "#1A1A1A" --muted "#8A8578"
+typoforge render post.md --surface "#F0EDE6" --border "#D8D3C8"
+```
+
+改 `--accent` 会**同步重算图表色板**（保持图表与正文同源），不会出现"正文换了颜色、图表还是旧配色"的割裂。
+
+### 宿主机字体
+
+```bash
+typoforge fonts --cjk                                   # 枚举宿主机中文字体
+
+typoforge render post.md --font "PingFang SC"           # 按族名（自动找文件并内嵌）
+typoforge render post.md --font-file ./SourceHan.ttf --font-family "思源黑体"
+typoforge render post.md --mono "JetBrains Mono"
+```
+
+`--font` 会先在宿主机上查找同名族对应的字体文件，找到就 base64 内嵌 `@font-face`——**这是关键**：Playwright 的 `setContent` 解析不了 `file://`，不内嵌换个环境就掉字体、排版全变。找不到文件时降级为依赖系统已安装该族，并在日志中明确说明。
+
+### 批量与管道
+
+```bash
+typoforge build ./posts -o output            # 目录内所有 .md 一次出图
+cat post.md | typoforge render - --platform xhs   # stdin 直通，无需复制粘贴
+```
 
 ## 图表引擎（确定性 · 纯规则）
 
@@ -145,10 +209,23 @@ JSON 格式，可继承。内置 `editorial`（书刊宋体）与 `swiss`（国�
 - [x] S4 生态：主题包 + 团队品牌资产 + 插件机制
 - [x] C 图表引擎：五种确定性 SVG 图表，六层集成 + 四端适配
 - [x] M 印钞机：版式参数化 + OKLCH 主题工厂（200 套）+ 平台注册表（16 个）
+- [x] P 纸张系统：8 类确定性背景 + 图片内嵌
+- [x] F 画幅控制：15 种比例 + 任意像素尺寸
+- [x] T 宿主机字体：枚举 / 指定族名 / 字体文件内嵌
+- [x] E 工程规范：MIT LICENSE + GitHub Actions CI + 31 项单元测试 + npm 元数据
 
 ## 版本
 
-当前 **v0.5.0** —— 从空仓库到确定性图文排版引擎，S0–S4 + 图表引擎 + 印钞机全线收官。零 AI、零 API、离线可跑。
+当前 **v0.6.0** —— 从空仓库到确定性图文排版引擎，S0–S4 + 图表引擎 + 印钞机 + 纸张/画幅/字体/工程规范全线收官。零 AI、零 API、离线可跑。
+
+## 测试
+
+```bash
+pnpm build && pnpm test    # 31 项单元测试（node:test，无需额外框架）
+bash scripts/verify.sh      # 端到端：编译 / 自检 / 四平台双次哈希
+```
+
+CI 在 GitHub Actions 上跑两段：构建测试 + 确定性验证（四平台双次渲染哈希比对、跨进程 SVG 字节一致）。
 
 ## 许可证
 
