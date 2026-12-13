@@ -1,0 +1,8 @@
+{
+  "id": "ledger",
+  "name": "Ledger 财务简报",
+  "accent": "#0F766E",
+  "brandLine": "LEDGER / 财务简报",
+  "footerLine": "LEDGER · 仅供内部传阅",
+  "extends": "brief"
+}

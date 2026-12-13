@@ -1,0 +1,8 @@
+{
+  "id": "forge",
+  "name": "Forge 工程周报",
+  "accent": "#7C3AED",
+  "brandLine": "FORGE / 工程周报",
+  "footerLine": "FORGE · 内部技术周报",
+  "extends": "dark"
+}

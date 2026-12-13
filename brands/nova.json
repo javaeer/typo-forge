@@ -1,0 +1,8 @@
+{
+  "id": "nova",
+  "name": "NOVA 周刊 · 媒体",
+  "accent": "#E11D48",
+  "brandLine": "NOVA WEEKLY / 新星周刊",
+  "footerLine": "NOVA · 每周深度",
+  "extends": "magazine"
+}

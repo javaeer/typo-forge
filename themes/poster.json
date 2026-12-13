@@ -1,0 +1,43 @@
+{
+  "id": "poster",
+  "extends": "base",
+  "name": "Poster · 强视觉海报",
+  "color": {
+    "bg": "#111111",
+    "fg": "#FFFFFF",
+    "muted": "#A0A0A0",
+    "accent": "#FF3B30",
+    "surface": "#1C1C1C",
+    "border": "#333333"
+  },
+  "type": {
+    "family": "Noto Sans CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [
+      30,
+      36,
+      48,
+      68,
+      92,
+      120
+    ],
+    "weight": [
+      400,
+      900
+    ],
+    "lineHeight": 1.6
+  },
+  "space": {
+    "unit": 8,
+    "cardPadding": 78
+  },
+  "radius": 0,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "chrome": {
+    "brand": "POSTER / 海报",
+    "footer": "一张图说完一件事"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "id": "brief",
+  "extends": "base",
+  "name": "Brief · 数据简报",
+  "color": {
+    "bg": "#FFFFFF",
+    "fg": "#0F172A",
+    "muted": "#64748B",
+    "accent": "#2563EB",
+    "surface": "#F8FAFC",
+    "border": "#E2E8F0"
+  },
+  "type": {
+    "family": "Noto Sans CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [
+      22,
+      25,
+      30,
+      38,
+      48,
+      60
+    ],
+    "weight": [
+      400,
+      700
+    ],
+    "lineHeight": 1.7
+  },
+  "space": {
+    "unit": 8,
+    "cardPadding": 84
+  },
+  "radius": 6,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "chrome": {
+    "brand": "BRIEF / 数据简报",
+    "footer": "每周一份 · 只看结论"
+  }
+}

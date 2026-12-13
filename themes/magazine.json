@@ -1,0 +1,43 @@
+{
+  "id": "magazine",
+  "extends": "base",
+  "name": "Magazine · 杂志专题",
+  "color": {
+    "bg": "#FBF7F0",
+    "fg": "#14100C",
+    "muted": "#7A6E60",
+    "accent": "#B03A2E",
+    "surface": "#FFFFFF",
+    "border": "#E6DCCC"
+  },
+  "type": {
+    "family": "Noto Serif CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [
+      26,
+      30,
+      38,
+      50,
+      64,
+      84
+    ],
+    "weight": [
+      400,
+      700
+    ],
+    "lineHeight": 1.85
+  },
+  "space": {
+    "unit": 8,
+    "cardPadding": 90
+  },
+  "radius": 2,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "chrome": {
+    "brand": "MAGAZINE / 专题",
+    "footer": "深度报道 · 确定性排版"
+  }
+}

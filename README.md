@@ -87,6 +87,17 @@ typoforge build examples -o output               # 目录批量渲染
 
 `--platform` 支持 16 个注册平台：`xhs`/`wechat`/`x`/`pdf`/`md`/`html` 六个完整适配，以及 `weibo`/`zhihu`/`juejin`/`toutiao`/`csdn`/`bilibili`/`linkedin`/`telegram`/`xhs-text`/`threads` 十个通用适配。`--brand <id>` 应用团队品牌覆盖层；`--plugins` 启用第三方规则插件（默认关闭以保证确定性）。
 
+内置 6 个品牌示例（`brands/*.json`），只覆盖强调色与页眉页脚，`extends` 指定底主题：
+
+| 品牌 | 身份 | 底主题 |
+|---|---|---|
+| `acme` | ACME 科技 | `editorial` |
+| `nova` | NOVA 周刊（媒体） | `magazine` |
+| `lingua` | Lingua 语言实验室（教育） | `brief` |
+| `ledger` | Ledger 财务简报（金融） | `brief` |
+| `pulse` | Pulse 循证健康 | `warm` |
+| `forge` | Forge 工程周报（开发者） | `dark` |
+
 ## 画幅 · 纸张 · 字体 · 配色（命令行直接控）
 
 不用改主题 JSON，四个维度全部运行时覆盖。
@@ -273,9 +284,23 @@ Studio 里不用背语法：源码区「插入指令块…」下拉，光标处�
 - **标题不再落在页底**：孤零零一行标题、翻页才见内容，是最典型的排版事故。所有块都预留，上限 0.6 页。
 - **表头列数不齐会补齐**：少一个竖线不该让整张表退化成段落。
 
-## 印钞机：200 套主题 + 16 平台（确定性量产）
+## 印钞机：9 个设计模板 + 205 套量产主题 + 16 平台
 
 不比库存，比产能。主题和平台都是**算出来的 / 注册进来的**，不是手写堆出来的。
+
+现成模板 9 个（`themes/*.json`，Studio 主题下拉第一组，可直接 `--theme <id>`）：
+
+| 主题 | 骨骼 | 适合 |
+|---|---|---|
+| `editorial` | 衬线 · 书刊 | 长文、专栏 |
+| `swiss` | 无衬线 · 12 栏栅格 | 数据、理性叙述 |
+| `magazine` | 衬线巨标 · 暖米底 · 深红强调 | 专题、深度报道 |
+| `dark` | 深底亮字 · 青绿强调 | 技术报告、夜间阅读 |
+| `brief` | 密排 · 蓝强调 · 小圆角 | 周报、结论先行 |
+| `literary` | 细字阶 · 2.05 行高 | 随笔、散文 |
+| `poster` | 巨型字阶 · 黑底红字 | 金句、封面 |
+| `warm` | 暖橙 · 大圆角 | 社群周报、内部通报 |
+| `base` | 母版，其余主题都 `extends` 它 | 自定义起点 |
 
 ```bash
 bash scripts/gen-themes.sh          # 一次生成 200 套主题（10 色相 × 4 原型 × 5 密度）

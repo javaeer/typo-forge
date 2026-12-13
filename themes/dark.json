@@ -1,0 +1,43 @@
+{
+  "id": "dark",
+  "extends": "base",
+  "name": "Dark · 暗色报告",
+  "color": {
+    "bg": "#12141A",
+    "fg": "#E8EAF0",
+    "muted": "#8A90A0",
+    "accent": "#4EC9B0",
+    "surface": "#1A1D25",
+    "border": "#2A2F3A"
+  },
+  "type": {
+    "family": "Noto Sans CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [
+      24,
+      28,
+      34,
+      42,
+      52,
+      68
+    ],
+    "weight": [
+      400,
+      700
+    ],
+    "lineHeight": 1.8
+  },
+  "space": {
+    "unit": 8,
+    "cardPadding": 90
+  },
+  "radius": 8,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "chrome": {
+    "brand": "REPORT / 暗色报告",
+    "footer": "数据与判断 · 一页说清"
+  }
+}

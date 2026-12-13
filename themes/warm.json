@@ -1,0 +1,43 @@
+{
+  "id": "warm",
+  "extends": "base",
+  "name": "Warm · 温和周报",
+  "color": {
+    "bg": "#FDF9F3",
+    "fg": "#2E2A24",
+    "muted": "#8B8172",
+    "accent": "#E07A5F",
+    "surface": "#FFFFFF",
+    "border": "#F0E4D4"
+  },
+  "type": {
+    "family": "Noto Sans CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [
+      23,
+      26,
+      32,
+      40,
+      50,
+      62
+    ],
+    "weight": [
+      400,
+      700
+    ],
+    "lineHeight": 1.85
+  },
+  "space": {
+    "unit": 8,
+    "cardPadding": 90
+  },
+  "radius": 10,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "chrome": {
+    "brand": "WEEKLY / 周报",
+    "footer": "本周进展 · 下周一见"
+  }
+}

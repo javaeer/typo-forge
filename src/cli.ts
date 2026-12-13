@@ -171,12 +171,18 @@ async function main() {
 
   if (cmd === 'themes') {
     const dir = path.resolve(process.cwd(), 'themes');
-    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')) : [];
-    console.log('可用主题：');
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort() : [];
+    console.log('设计模板：');
     files.forEach((f) => {
       const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8'));
       console.log(`  · ${t.id.padEnd(12)} ${t.name}`);
     });
+    const gen = path.join(dir, 'generated');
+    const genFiles = fs.existsSync(gen) ? fs.readdirSync(gen).filter((f) => f.endsWith('.json')).sort() : [];
+    if (genFiles.length) {
+      console.log(`\n量产主题：${genFiles.length} 套（themes/generated/，gen-themes.sh 生成）`);
+      console.log(`  用 --theme generated/<文件名> 引用，例如：--theme generated/${path.basename(genFiles[0], '.json')}`);
+    }
     return;
   }
 

@@ -1,0 +1,43 @@
+{
+  "id": "literary",
+  "extends": "base",
+  "name": "Literary · 文艺随笔",
+  "color": {
+    "bg": "#F5F1EA",
+    "fg": "#2B2620",
+    "muted": "#857B6B",
+    "accent": "#8C6A3F",
+    "surface": "#FBF8F3",
+    "border": "#DED5C6"
+  },
+  "type": {
+    "family": "Noto Serif CJK SC",
+    "monoFamily": "Noto Sans Mono CJK SC",
+    "scale": [
+      22,
+      24,
+      28,
+      34,
+      42,
+      52
+    ],
+    "weight": [
+      400,
+      700
+    ],
+    "lineHeight": 2.05
+  },
+  "space": {
+    "unit": 8,
+    "cardPadding": 96
+  },
+  "radius": 0,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "chrome": {
+    "brand": "ESSAY / 随笔",
+    "footer": "慢一点读"
+  }
+}

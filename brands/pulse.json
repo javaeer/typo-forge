@@ -1,0 +1,8 @@
+{
+  "id": "pulse",
+  "name": "Pulse 循证健康",
+  "accent": "#F97316",
+  "brandLine": "PULSE / 循证健康",
+  "footerLine": "PULSE · 来源可查",
+  "extends": "warm"
+}

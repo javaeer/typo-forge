@@ -70,25 +70,41 @@ function hostFamilies(): { family: string; cjk: boolean }[] {
   return fontCache;
 }
 
-function themeFiles(): string[] {
+function themeFiles(): { key: string; group: 'template' | 'generated' }[] {
   const dir = path.join(ROOT, 'themes');
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+  const out: { key: string; group: 'template' | 'generated' }[] = [];
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) {
+    out.push({ key: path.basename(f, '.json'), group: 'template' });
+  }
+  // themes/generated 是 gen-themes.sh 的量产产物（5 原型 × 5 密度 × N 色相）。
+  // key 带 generated/ 前缀，loadTheme 拼 themes/<key>.json 正好命中。
+  const gen = path.join(dir, 'generated');
+  if (fs.existsSync(gen)) {
+    for (const f of fs.readdirSync(gen).filter((n) => n.endsWith('.json')).sort()) {
+      out.push({ key: `generated/${path.basename(f, '.json')}`, group: 'generated' });
+    }
+  }
+  return out;
 }
 
-function themeList(): { id: string; name: string }[] {
-  return themeFiles().map((f) => {
+function themeList(): { id: string; name: string; group: string }[] {
+  return themeFiles().map(({ key, group }) => {
+    if (group === 'generated') {
+      // 量产主题的 json 里 name 只是原型名（bold / swiss…），重名没法选，直接用文件名
+      return { id: key, name: key.replace('generated/', ''), group };
+    }
     try {
-      const t = JSON.parse(fs.readFileSync(path.join(ROOT, 'themes', f), 'utf-8'));
-      return { id: t.id, name: t.name || t.id };
+      const t = JSON.parse(fs.readFileSync(path.join(ROOT, 'themes', `${key}.json`), 'utf-8'));
+      return { id: key, name: t.name || t.id || key, group };
     } catch {
-      return { id: path.basename(f, '.json'), name: path.basename(f, '.json') };
+      return { id: key, name: key, group };
     }
   });
 }
 
 interface StudioConfig {
-  themes: { id: string; name: string }[];
+  themes: { id: string; name: string; group: string }[];
   platforms: { id: string; label: string; kind: string }[];
   brands: { id: string; name: string }[];
   ratios: typeof RATIO_PRESETS;
@@ -415,7 +431,16 @@ function loadHash() {
 }
 async function loadThemes(keep) {
   const r = await fetch('/api/themes'); const list = await r.json();
-  $('theme').innerHTML = list.map(t => '<option value="' + t.id + '">' + t.name + '</option>').join('');
+  // 分组显示：设计模板（人手调的）与量产主题（gen-themes 出的）分开，避免两百项糊在一起
+  const groups = [['template', '设计模板'], ['generated', '量产主题 · 5 原型 × 5 密度']];
+  let html = '';
+  for (const [g, label] of groups) {
+    const items = list.filter(t => (t.group || 'template') === g);
+    if (!items.length) continue;
+    html += '<optgroup label="' + label + '">' +
+      items.map(t => '<option value="' + t.id + '">' + t.name + '</option>').join('') + '</optgroup>';
+  }
+  $('theme').innerHTML = html || list.map(t => '<option value="' + t.id + '">' + t.name + '</option>').join('');
   if (keep && list.some(t => t.id === keep)) $('theme').value = keep;
   else if (list.length) $('theme').value = S.theme = list[0].id;
 }
