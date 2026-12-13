@@ -12,14 +12,14 @@
 
 | 平台 | 文件 | 最低系统要求 | 说明 |
 |---|---|---|---|
-| macOS | `.dmg` / `.zip`（arm64 + x64 各一份） | **macOS 14 Sonoma** | 首次打开需右键 →「打开」（未做代码签名） |
+| macOS | `.dmg` / `.zip`（arm64 + x64 各一份） | **macOS 14 Sonoma**（包内硬门槛 12.0） | 首次打开需右键 →「打开」（未做代码签名） |
 | Windows | `.exe`（NSIS 安装版 / portable 免安装） | **Windows 10 (1809)+** | 未签名，SmartScreen 会拦一次，选「仍要运行」 |
 | Linux | `.AppImage` / `.deb` | **glibc 2.31+**（Ubuntu 20.04+） | AppImage 记得 `chmod +x` |
 
-> **macOS 10.15 Catalina / 11 Big Sur 不支持。** 不是没测，是三层都拦：Electron 38 从 v33 起
-> 放弃 10.15、v38 起放弃 11（要求 12+）；渲染引擎 Playwright 1.66 官方要求 14+；
-> 且 Catalina 只存在于 Intel Mac，装不了 arm64 包。
-> 细节与出处见 `docs/施工图-v2.md` §30.4。
+> **macOS 10.15 Catalina / 11 Big Sur 不支持。** 产物自己的 `Info.plist` 写着
+> `LSMinimumSystemVersion = 12.0`，10.15 上双击会被系统直接拒绝（"需要 macOS 12.0 或更高"）。
+> 12 / 13 能启动，但渲染引擎（Playwright 1.66）官方只保证 14+，出图不保证；
+> 我们在 14 上验证过。Intel 机器请用 x64 包。细节与出处见 `docs/施工图-v2.md` §30.4。
 
 双击即用，不需要装 Node。首次出图需联网准备渲染引擎（约 150MB，只需一次），之后完全离线——引擎不联网、不调 API、不上传任何内容。
 
