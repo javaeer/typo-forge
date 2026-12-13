@@ -18,6 +18,7 @@ const fs = require('fs');
 
 // 打包后 dist/ 在 app.asar 里；asar 内不能写，但读没问题
 const { createStudioServer, setStudioRoot } = require('../dist/studio');
+const { setupAutoUpdater } = require('./updater');
 
 let win = null;
 let server = null;
@@ -36,6 +37,15 @@ async function start() {
   // 端口 0 = 让系统分配：桌面版和命令行版同时开着也不会抢端口
   const port = await server.listen(0);
   return `http://127.0.0.1:${port}/`;
+}
+
+/** 渠道标记由打包配置注入（legacy.cjs 的 extraMetadata）；源码/主包都没有，即 main */
+function updateChannel() {
+  try {
+    return require('../package.json').typoForgeChannel || 'main';
+  } catch {
+    return 'main';
+  }
 }
 
 function createWindow(url) {
@@ -181,6 +191,14 @@ if (!app.requestSingleInstanceLock()) {
     buildMenu(url);
     createWindow(url);
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(url); });
+
+    // 后台检查更新：不 await 主流程，失败静默；legacy 包与开发模式内部自判跳过。
+    // SMOKE 模式也跳过 —— CI 不该因为联网检查而变慢或产生弹窗。
+    if (!process.env.TYPEFORGE_SMOKE) {
+      setupAutoUpdater({ app, dialog, shell, channel: updateChannel(), logger: () => {} }).catch(() => {});
+    } else {
+      console.log('SMOKE_UPDATER skipped');
+    }
   });
 
   app.on('window-all-closed', () => {

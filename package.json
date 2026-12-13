@@ -136,9 +136,17 @@
       "icon": "build/icon.png",
       "maintainer": "TypoForge"
     },
-    "publish": null
+    "publish": {
+      "provider": "github",
+      "owner": "javaeer",
+      "repo": "typo-forge",
+      "releaseType": "release"
+    }
   },
   "author": {
     "name": "javaeer"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

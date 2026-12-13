@@ -73,7 +73,23 @@ jobs:
             release/*.exe
             release/*.AppImage
             release/*.deb
+            release/latest*.yml
+            release/latest*.json
           if-no-files-found: error
+
+      # 更新器全靠这份元数据判断有没有新版本。构建时没生成（publish 配错 / 文件名被改）
+      # 却照样发版，客户永远收不到更新提示 —— 这里当场拦住。
+      - name: 校验更新元数据
+        run: |
+          set -euo pipefail
+          case '${{ matrix.os }}' in
+            ubuntu-latest) F=release/latest-linux.yml ;;
+            macos-latest)  F=release/latest-mac.yml ;;
+            windows-latest) F=release/latest.yml ;;
+          esac
+          [ -f "$F" ] || { echo "::error::缺少更新元数据 $F —— 检查 build.publish 与 --publish never 的组合"; exit 1; }
+          echo "元数据就绪：$F"
+          head -5 "$F"
 
   # 老系统专用包：Electron 32（Chromium 128）是最后一个支持 macOS 10.15 的大版本，
   # 33 起要求 macOS 11。主包继续用当前的 Electron，这条通道只为 10.15–11.x 的机器存在。
@@ -125,6 +141,27 @@ jobs:
             echo "::error::legacy 包最低系统版本是 ${MIN}，不支持 macOS 10.15 —— 检查 electronVersion 是否被改回去了"
             exit 1
           fi
+
+      # legacy 绝不能带更新能力：升到主包 Electron 38 后 10.15 直接打不开。
+      # 渠道标记必须注入，且不许生成任何 latest 元数据。
+      - name: 验证 legacy 无自动更新
+        run: |
+          set -euo pipefail
+          node -e '
+            const cfg = require("./electron-builder.legacy.cjs");
+            if (cfg.extraMetadata && cfg.extraMetadata.typoForgeChannel === "legacy"
+                && cfg.publish === null) {
+              console.log("legacy 配置：渠道标记已注入，发布源已断开");
+            } else {
+              console.error("::error::legacy 配置缺渠道标记或发布源未断开，客户可能被自动升级到 Main 包");
+              process.exit(1);
+            }
+          '
+          if ls release-legacy/latest*.yml release-legacy/latest*.json >/dev/null 2>&1; then
+            echo "::error::legacy 不该生成更新元数据 —— 检查 electron-builder.legacy.cjs 的 publish"
+            exit 1
+          fi
+          echo "legacy 无更新元数据，确认隔离"
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4

@@ -17,5 +17,10 @@ module.exports = {
   directories: { ...pkg.build.directories, output: 'release-legacy' },
   // 与主包同名会在同一个 Release 里打架，也让用户分不清该装哪个
   artifactName: 'TypoForge-Legacy-${version}-${arch}.${ext}',
+  // 自动更新的总开关有两道：这里断掉更新源（连 latest.yml 都不生成），
+  // extraMetadata 打渠道标记让运行时 decideUpdatePolicy 也跳过。
+  // 两道都做是因为——10.15 客户一旦自动升到 Electron 38 主包就彻底打不开，
+  // 这种错不能只靠一层防护。
   publish: null,
+  extraMetadata: { ...(pkg.build.extraMetadata || {}), typoForgeChannel: 'legacy' },
 };
