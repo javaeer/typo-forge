@@ -15,6 +15,9 @@ export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   else if (block.type === 'directive' && block.directive) variant = DIRECTIVE_VARIANT[block.directive.kind];
   // 引用内含块级元素（表格/列表/代码/嵌套引用）：走容器版式，内部逐块渲染（§23）
   else if (block.type === 'quote' && block.children?.length) variant = 'quote-nest';
+  // 定义列表与文末注：结构决定版式（§24 批次 C）
+  else if (block.type === 'deflist' && block.defList?.length) variant = 'deflist';
+  else if (block.type === 'footnotes' && block.footnotes?.length) variant = 'footnotes';
   else if (!a) variant = 'prose';
   else {
     switch (block.type) {
@@ -67,6 +70,17 @@ export function stepsMetrics(token: DesignToken) {
   };
 }
 
+// 定义列表 / 文末注的度量：估算与实绘同源（§24 批次 C）
+export function defMetrics(token: DesignToken) {
+  const [small, , body, heading] = token.type.scale;
+  return {
+    termSize: body, defSize: Math.round(body * 0.94), noteSize: small,
+    lh: token.type.lineHeight, indent: 28,
+    gap: 8, itemGap: 18, noteGap: 8,
+    noteTitleH: Math.round(heading * 0.62) * 1.4,
+  };
+}
+
 // 表格度量：估算与实绘的唯一真源（renderer 按此写 CSS，这里按此累加高度）
 export function tableMetrics(token: DesignToken) {
   const [small, , body] = token.type.scale;
@@ -80,6 +94,70 @@ export function tableMetrics(token: DesignToken) {
 
 // 列表缩进：估算与实绘同源（渲染层每层缩进 40px，估算按同一数字折行）
 export const LIST_INDENT = 40;
+
+/**
+ * 表格列宽（v1.3 批次 B）：按各列最长内容分配，不再等分。
+ *
+ * 等分的问题在真实表格里很刺眼：`| 项目 | 说明 |` 两列各占一半，说明列被压成
+ * 四行竖排、项目列却空着一大片。按内容定宽之后，「窄列窄、宽列宽」才是人排的样子。
+ *
+ * 三条约束，缺一条就会出事故：
+ *   ① 每列至少 8% —— 否则一个 30 字的长句列会把别的列压成 0，直接看不见；
+ *   ② 单列最多 55% —— 否则短表里唯一的长列吃满，表格看起来只有一列；
+ *   ③ 结果按**像素**返回 —— 百分比在小数上取整会漂，估算和实绘就对不上了。
+ *
+ * 渲染层把这里的像素值写进 `<colgroup>`，估算层拿同一份算折行 —— 一个数，两处用。
+ */
+export const TABLE_MIN_COL_RATIO = 0.08;
+export const TABLE_MAX_COL_RATIO = 0.55;
+
+/**
+ * 列宽**比例**（0-1，和为 1）—— 估算与实绘的唯一真源。
+ * 渲染层拿它写 `<colgroup>` 的百分比，估算层乘内容宽得像素。
+ * 两层都必须从这个比例出发，才能保证「算 3 行、画 3 行」。
+ */
+export function tableColRatios(head: string[], rows: string[][], size: number): number[] {
+  const n = Math.max(1, head.length);
+  if (n === 1) return [1];
+  // 自然宽度：该列最长那条内容的像素宽（含表头），下限给 2 个汉字
+  const natural = head.map((h, k) =>
+    Math.max(size * 2, textWidth(h, size), ...rows.map((r) => textWidth(r[k] ?? '', size))),
+  );
+  const sum = natural.reduce((a, b) => a + b, 0) || 1;
+  // 边界要跟着列数走，否则可行域会空：
+  //   · 列特别多（>12）时下限 8% 加起来已超 100%，放宽到 1/n；
+  //   · 只有两列时上限 55% 会把"一长一短"压成 45/55，看起来还是等分 —— 两列放到 82%。
+  const minR = Math.min(TABLE_MIN_COL_RATIO, 1 / n);
+  const maxR = n === 2 ? 0.82 : Math.max(TABLE_MAX_COL_RATIO, 1 / n);
+  let r = natural.map((w) => w / sum);
+  // 夹逼 + 补偿的迭代：
+  // 光 clamp 再归一会把上限吃掉（[0.13, 0.87] clamp 成 [0.08, 0.55] 归一后又回到 [0.13, 0.87]），
+  // 所以每轮把「缺的份额」只分给还有余量的列，几轮就收敛。
+  const movable = (diff: number) => r.map((x) => (diff > 0 ? x < maxR - 1e-9 : x > minR + 1e-9));
+  for (let it = 0; it < 8; it++) {
+    r = r.map((x) => Math.min(maxR, Math.max(minR, x)));
+    const diff = 1 - r.reduce((a, b) => a + b, 0);
+    if (Math.abs(diff) < 1e-12) break;
+    const flags = movable(diff);
+    const mSum = r.reduce((a, x, k) => a + (flags[k] ? x : 0), 0);
+    if (mSum <= 1e-12) break;
+    r = r.map((x, k) => (flags[k] ? x + diff * (x / mSum) : x));
+  }
+  return r;
+}
+
+/** 列宽像素（估算用）：比例 × 内容宽，取整后把误差补给最宽的一列 */
+export function tableColWidths(head: string[], rows: string[][], contentW: number, size: number): number[] {
+  if (Math.max(1, head.length) === 1) return [contentW];
+  const px = tableColRatios(head, rows, size).map((r) => Math.round(contentW * r));
+  const diff = contentW - px.reduce((a, b) => a + b, 0);
+  if (diff) {
+    let widest = 0;
+    for (let k = 1; k < px.length; k++) if (px[k] > px[widest]) widest = k;
+    px[widest] += diff;
+  }
+  return px;
+}
 
 // 估算用：把带标签的 IR 文本折成行数
 //
@@ -175,6 +253,29 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
     }, 0);
     return head + items + gap;
   }
+  // 定义式列表：术语一行 + 每条定义各占若干行（缩进吃掉 28px 可用宽度）
+  if (variant === 'deflist' && block.defList) {
+    const m = defMetrics(token);
+    const defW = cw - m.indent;
+    let h = 0;
+    let lastTerm: string | null = null;
+    for (const it of block.defList) {
+      // 同一术语的多条定义只算一次术语行（渲染层也只出一个 <dt>）
+      if (it.term !== lastTerm) {
+        h += (lastTerm === null ? 0 : m.itemGap) + Math.max(1, lines(it.term, m.termSize)) * m.termSize * 1.5;
+        lastTerm = it.term;
+      }
+      h += m.gap + Math.max(1, wrapLines(it.def, m.defSize, defW)) * m.defSize * m.lh;
+    }
+    return h + gap;
+  }
+  // 文末注：小标题 + 每条一行或多行
+  if (variant === 'footnotes' && block.footnotes) {
+    const m = defMetrics(token);
+    const body = block.footnotes.reduce(
+      (s2, n) => s2 + Math.max(1, wrapLines(n.text, m.noteSize, cw - m.indent)) * m.noteSize * 1.6 + m.noteGap, 0);
+    return m.noteTitleH + m.gap + body + gap;
+  }
   switch (variant) {
     case 'cover': {
       // kicker（正文长 + 28 下边距）+ 标题 + 装饰块（上边距 48 + 6 高）
@@ -189,10 +290,11 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
       // 表格高度：表头 + 各行；每行按「该行最挤的格子折成几行」算
       if (!block.table) return 120;
       const m = tableMetrics(token);
-      const cols = Math.max(1, block.table.head.length);
-      const cellW = Math.max(40, cw / cols) - m.padX * 2;
+      // 列宽按内容权重分配（v1.3 批次 B），与渲染层的 <colgroup> 同一份像素值。
+      // 仍按等分算的话，宽列会被估少、窄列被估多，表格挨着页脚时溢出保护就失效了。
+      const widths = tableColWidths(block.table.head, block.table.rows, cw, m.size);
       const rowH = (cells: string[]) => {
-        const n = cells.reduce((mx, c) => Math.max(mx, wrapLines(c, m.size, cellW)), 1);
+        const n = cells.reduce((mx, c, k) => Math.max(mx, wrapLines(c, m.size, Math.max(24, widths[k] - m.padX * 2))), 1);
         return n * m.size * m.lh + m.padY * 2;
       };
       const head = rowH(block.table.head) + 2;                          // 表头下 2px 强调线
@@ -291,6 +393,41 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
     return null;
   }
 
+  // 定义列表：按术语边界拆（切在定义中间会让"谁的定义"失去归属）
+  if (block.type === 'deflist' && block.defList && block.defList.length >= 4) {
+    const m = defMetrics(token);
+    const defW = cw - m.indent;
+    const hOf = (it: { term: string; def: string }, first: boolean) =>
+      (first ? Math.max(1, wrapLines(it.term, m.termSize, cw)) * m.termSize * 1.5 + m.gap : m.gap)
+      + Math.max(1, wrapLines(it.def, m.defSize, defW)) * m.defSize * m.lh;
+    let acc = 0;
+    for (let cut = block.defList.length - 1; cut >= 2; cut--) {
+      acc = 0;
+      for (let k = 0; k < cut; k++) acc += hOf(block.defList[k], k === 0 || block.defList[k - 1].term !== block.defList[k].term);
+      if (acc + m.itemGap > maxH) continue;
+      return {
+        head: { ...block, id: `${block.id}a`, defList: block.defList.slice(0, cut) },
+        tail: { ...block, id: `${block.id}b`, defList: block.defList.slice(cut) },
+      };
+    }
+    return null;
+  }
+
+  // 文末注：按条拆，续页继续编号（编号就是标签本身，天然连续）
+  if (block.type === 'footnotes' && block.footnotes && block.footnotes.length >= 4) {
+    const m = defMetrics(token);
+    const hOf = (n: { text: string }) => Math.max(1, wrapLines(n.text, m.noteSize, cw - m.indent)) * m.noteSize * 1.6 + m.noteGap;
+    for (let cut = block.footnotes.length - 1; cut >= 2; cut--) {
+      const need = m.noteTitleH + m.gap + block.footnotes.slice(0, cut).reduce((a, n) => a + hOf(n), 0) + gap;
+      if (need > maxH) continue;
+      return {
+        head: { ...block, id: `${block.id}a`, footnotes: block.footnotes.slice(0, cut) },
+        tail: { ...block, id: `${block.id}b`, footnotes: block.footnotes.slice(cut) },
+      };
+    }
+    return null;
+  }
+
   // 引用容器：按子块边界拆（切点落在块之间，续页重复左边条但不重复内容）
   if (block.type === 'quote' && block.children && block.children.length >= 3) {
     const inner = quoteInnerToken(token);
@@ -330,6 +467,35 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
   return null;
 }
 
+/**
+ * 页眉/页脚占位：估算与渲染的唯一真源（v1.3 修正）。
+ *
+ * 以前这里是两个魔数：renderer 手算 chromeTop，layout 里写 `- 130`。
+ * 结果是一页能装 1130px 内容，而实际安全高度有 1242px —— 整整少装四行，
+ * 表现就是「第 2 页只有一句话」。估算偏保守不算错，但它必须**有出处**。
+ */
+export function footerMetrics(token: DesignToken) {
+  const s = token.type.scale[0];
+  return {
+    /** 页眉基线：安全区一半再上提 1px */
+    chromeTop: Math.round(token.space.cardPadding / 2) - 1,
+    /** 页脚底边距：比页眉再收 4px */
+    footerBottom: Math.round(token.space.cardPadding / 2) - 5,
+    /** 页脚自身高度：文字行高 + padding-top 16 + border 1 */
+    height: Math.round(s * 1.5) + 17,
+  };
+}
+
+/**
+ * 一页内容能用的高度：画布 − 上安全区 − 页脚占位 − 24px 呼吸。
+ * 渲染层的 .content min-height 也用这个数，保证"算多少就有多少可用"。
+ */
+export function contentUsableHeight(token: DesignToken): number {
+  const f = footerMetrics(token);
+  const footerTop = token.canvas.height - f.footerBottom - f.height;
+  return Math.max(200, Math.round(footerTop - token.space.cardPadding - 24));
+}
+
 export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[] = []): LayoutPlan {
   const slots: LayoutSlot[] = blocks.map((block) => {
     const variant = decideVariant(block, plugins);
@@ -337,9 +503,8 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
     return { ...base, estimated: estimateHeight(base, token) };
   });
 
-  // 分页可用高度 = 画布高 - 上下安全区 - 页脚区 - 40 余量。
-  // 对齐 .content 的 min-height（canvas - 2*padding - 90），再留一点不压到页脚。
-  const usable = token.canvas.height - token.space.cardPadding * 2 - 130;
+  // 分页可用高度：由页脚实际占位推出（见 contentUsableHeight），不再是一个拍出来的 130
+  const usable = contentUsableHeight(token);
   const pages: LayoutSlot[][] = [];
   let page: LayoutSlot[] = [];
   let used = 0;

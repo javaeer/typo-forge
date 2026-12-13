@@ -6,16 +6,25 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # ── 1. 单元测试：三平台都跑。任何平台上的 JS 行为差异都在这里暴露 ──────────
   test:
-    name: 构建 · 测试
-    runs-on: ubuntu-latest
+    name: 测试 · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 10
 
       - uses: actions/setup-node@v4
         with:
@@ -34,15 +43,20 @@ jobs:
       - name: CLI 自检
         run: node dist/cli.js selftest
 
+  # ── 2. 跨平台哈希：结构层必须逐字节一致（施工图 §30 的核心验收） ──────────
   determinism:
-    name: 确定性验证
-    runs-on: ubuntu-latest
+    name: 结构哈希 · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 10
 
       - uses: actions/setup-node@v4
         with:
@@ -53,37 +67,114 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: 安装 Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
 
-      - name: 安装中文字体（保证字形度量稳定）
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fonts-noto-cjk
+      - name: Linux 补齐 Chromium 系统依赖
+        if: runner.os == 'Linux'
+        run: pnpm exec playwright install-deps chromium
 
       - name: 编译
         run: pnpm build
 
-      - name: 双次渲染哈希比对（四平台）
-        run: |
-          set -euo pipefail
-          fail=0
-          for p in xhs wechat x pdf; do
-            node dist/cli.js render examples/chart-demo.md --platform "$p" -o "run1-$p" >/dev/null
-            h1=$(find "run1-$p" -type f ! -name manifest.json | sort | xargs sha256sum | sha256sum | cut -d' ' -f1)
-            node dist/cli.js render examples/chart-demo.md --platform "$p" -o "run2-$p" >/dev/null
-            h2=$(find "run2-$p" -type f ! -name manifest.json | sort | xargs sha256sum | sha256sum | cut -d' ' -f1)
-            if [ "$h1" = "$h2" ]; then
-              echo "✓ $p 确定性一致"
-            else
-              echo "✗ $p 两次产物不一致"
-              fail=1
-            fi
-          done
-          exit $fail
+      # 比对页数 + 结构哈希。像素哈希只在同平台有意义，这里刻意不比 ——
+      # Skia 在 macOS / Windows / Linux 上的抗锯齿后端不同，把像素差异当回归只会让 CI 常年变红。
+      # 结构一致 + 同平台像素一致（见下一步）才是引擎真正承诺的东西。
+      - name: 基线比对（页数 + 结构哈希）
+        shell: bash
+        run: bash scripts/baseline.sh --check
 
-      - name: SVG 确定性（跨进程）
+      - name: 同平台双次渲染像素一致
+        shell: bash
         run: |
           set -euo pipefail
-          a=$(node dist/cli.js chart preview examples/chart-demo.md | sha256sum | cut -d' ' -f1)
-          b=$(node dist/cli.js chart preview examples/chart-demo.md | sha256sum | cut -d' ' -f1)
-          [ "$a" = "$b" ] && echo "✓ SVG 字节一致" || (echo "✗ SVG 不一致" && exit 1)
+          node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o run-a >/dev/null
+          node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o run-b >/dev/null
+          a=$(node scripts/hashdir.mjs run-a | cut -d' ' -f1)
+          b=$(node scripts/hashdir.mjs run-b | cut -d' ' -f1)
+          [ "$a" = "$b" ] && echo "✓ 同平台双次渲染字节一致（$a）" || { echo "✗ 双次渲染不一致"; exit 1; }
+
+  # ── 3. 全量验证：只在 Linux 跑（含字体屏蔽、干净安装、块编辑保真） ────────
+  verify:
+    name: 全量验证 · ubuntu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装 Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: 全量验证
+        run: bash scripts/verify.sh
+
+  # ── 4. Electron 打包冒烟：三平台各打一次 dir，能在真机上起得来才算数 ──────
+  electron:
+    name: 打包冒烟 · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 编译
+        run: pnpm build
+
+      - name: 打包（dir，不出安装包，只验证能装得起来）
+        run: pnpm exec electron-builder --dir --publish never
+
+      - name: 冒烟启动（Linux / xvfb）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb
+          timeout 180 xvfb-run -a env TYPEFORGE_SMOKE="$PWD/smoke.png" \
+            ./release/linux-unpacked/typoforge --no-sandbox | tee smoke.log
+          grep -q "SMOKE_OK" smoke.log
+
+      - name: 冒烟启动（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          APP=$(find release -maxdepth 3 -name "TypoForge.app" | head -1)
+          echo "APP=$APP"
+          timeout 180 env TYPEFORGE_SMOKE="$PWD/smoke.png" "$APP/Contents/MacOS/TypoForge" | tee smoke.log
+          grep -q "SMOKE_OK" smoke.log
+
+      - name: 冒烟启动（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path release -Recurse -Filter "TypoForge.exe" | Select-Object -First 1
+          $env:TYPEFORGE_SMOKE = "$PWD\smoke.png"
+          $p = Start-Process -FilePath $exe.FullName -PassThru -NoNewWindow -RedirectStandardOutput smoke.log
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "启动超时" }
+          Get-Content smoke.log
+          if (-not (Select-String -Path smoke.log -Pattern "SMOKE_OK")) { throw "未见 SMOKE_OK" }
+
+      - name: 上传冒烟截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ matrix.os }}
+          path: smoke.png
+          if-no-files-found: ignore

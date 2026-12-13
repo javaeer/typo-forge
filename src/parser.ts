@@ -256,11 +256,55 @@ function parseQuote(
   return { text: paras.map((p) => renderInline(p)).join('\n'), end };
 }
 
+/**
+ * 收集脚注定义（v1.4b 批次 C）。
+ *
+ * `[^1]: 注文` 这种行不是正文，要从流里摘走；但它**必须原地留空行**——
+ * 直接删行会让后面所有块的 src 整体上移，回写就切错行了（坑 23-b 的同一类）。
+ * 返回的 at 记录"定义区在原文件里的行区间"，给合成出来的注块当 src。
+ */
+function collectFootnotes(lines: string[]): { lines: string[]; notes: { id: string; text: string }[]; at?: { start: number; end: number } } {
+  const notes: { id: string; text: string }[] = [];
+  const out = lines.slice();
+  let at: { start: number; end: number } | undefined;
+  for (let i = 0; i < out.length; i++) {
+    const m = out[i].match(/^\[\^([^\]\s]{1,40})\]:\s*(.*)$/);
+    if (!m) continue;
+    const start = i;
+    const body = [m[2]];
+    out[i] = '';
+    i++;
+    // 续行：缩进两格以上的后续行
+    while (i < out.length && /^\s{2,}\S/.test(out[i])) {
+      body.push(out[i].trim());
+      out[i] = '';
+      i++;
+    }
+    i--;
+    notes.push({ id: m[1], text: body.filter(Boolean).join(' ') });
+    at = at ? { start: at.start, end: i } : { start, end: i };
+  }
+  return { lines: out, notes, at };
+}
+
 export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
-  const lines = md.replace(/\r\n/g, '\n').split('\n');
+  const original = md.replace(/\r\n/g, '\n').split('\n');
+  const fn = collectFootnotes(original);
+  const lines = fn.lines;
   let n = 0;
   const id = () => `b${(++n).toString().padStart(3, '0')}`;
   const blocks = parseBlocks(lines, id, { lineOffset: 0, depth: 0, quoteDepth: 0 });
+
+  // 文末注：合成一块，src 指回定义区（回写时能定位，不会当成"没有源码位置"）
+  if (fn.notes.length) {
+    blocks.push({
+      id: id(),
+      type: 'footnotes',
+      text: '',
+      footnotes: fn.notes.map((n) => ({ id: n.id, text: renderInline(n.text) })),
+      src: fn.at || { start: 0, end: 0 },
+    });
+  }
 
   const titleBlock = blocks.find((b) => b.type === 'heading' && b.level === 1);
   return {
@@ -403,6 +447,34 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
       const level = lines[i + 1].trim()[0] === '=' ? 1 : 2;
       push({ type: 'heading', level, text: renderInline(line.trim()), src: { start: i, end: i + 1 } });
       i += 2;
+      continue;
+    }
+
+    // ⑤.5 定义式列表：`术语` 换行 `: 定义`（可以有多个 `: ` 行）
+    if (line.trim() !== '' && !/^\s*:/.test(line) && i + 1 < lines.length && /^\s*:\s+\S/.test(lines[i + 1])) {
+      const start = i;
+      const defList: { term: string; def: string }[] = [];
+      let term = line.trim();
+      i++;
+      while (i < lines.length) {
+        const m = lines[i].match(/^\s*:\s+(.*)$/);
+        if (m) { defList.push({ term: renderInline(term), def: renderInline(m[1].trim()) }); i++; continue; }
+        // 空行之后还是 `: ` 就继续（松散写法），否则结束
+        if (lines[i].trim() === '') {
+          let j = i + 1;
+          while (j < lines.length && lines[j].trim() === '') j++;
+          if (j < lines.length && /^\s*:\s+\S/.test(lines[j])) { i = j; continue; }
+          break;
+        }
+        // 下一个术语：紧跟着的普通行
+        if (!/^\s*[:>#`|]/.test(lines[i]) && lines[i].trim() !== '') {
+          term = lines[i].trim();
+          i++;
+          continue;
+        }
+        break;
+      }
+      push({ type: 'deflist', text: '', defList, src: { start, end: i - 1 } });
       continue;
     }
 

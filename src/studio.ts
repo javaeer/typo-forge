@@ -7,7 +7,8 @@ import { spawn } from 'child_process';
 import { compileAndRender, compileToPlan, loadTheme } from './compiler';
 import { buildHTML } from './renderer';
 import { platformInfo } from './platforms/registry';
-import { editableBlocks, patchBlock } from './binding';
+import { editableBlocks } from './binding';
+import { rewriteBlock } from './rewrite';
 import { applyOverrides } from './design/override';
 import { listHostFonts } from './design/fonts';
 import { RATIO_PRESETS, PAPER_PRESETS, COLOR_SLOTS, ARCHETYPE_LABELS, DENSITY_LABELS } from './design/catalog';
@@ -16,11 +17,27 @@ import { SUPPORT, supportSummary } from './support';
 import { FONT_URL_BASE, faceFileFromUrl } from './design/subsets';
 import { listBrands, validateTheme } from './ecosystem';
 import { normalizeState, stateToOptions, stateToCli, summarize, StudioState, MD_SNIPPETS } from './studio-options';
+import { TEMPLATES, readTemplate, defaultTemplate } from './templates';
+import { htmlToMdSource } from './html2md';
+import { insertAfter, appendSnippet, deleteBlock, retypeBlock, swapBlocks, MdBlockSnippet, MD_BLOCK_SNIPPETS } from './blocks-edit';
 import { zipDir } from './zip';
 import { assetDirs } from './paths';
 
-const ROOT = process.cwd();
-const OUT_ROOT = path.join(ROOT, 'output');
+// 工作根：CLI 下就是当前目录；桌面版（Electron）由主进程在启动前改到
+// 「文稿/TypoForge」—— 打包后 process.cwd() 可能是 / 或应用安装目录，写不进去。
+let ROOT = process.cwd();
+const outRoot = () => path.join(ROOT, 'output');
+
+/**
+ * 换工作根（v2.0 桌面版用）。会顺手建好 output/ 与 .studio/uploads/，
+ * 缺目录导致的"导出失败"是最冤的一类错误。
+ */
+export function setStudioRoot(dir: string): string {
+  ROOT = path.resolve(dir);
+  fs.mkdirSync(outRoot(), { recursive: true });
+  fs.mkdirSync(path.join(ROOT, '.studio', 'uploads'), { recursive: true });
+  return ROOT;
+}
 
 /** Markdown 来源：文件名 + 所在目录。目录用来解析相对图片路径，缺了它图片就只在 cwd 下找 */
 function sourceOf(file?: string): { source: string; baseDir?: string } {
@@ -113,6 +130,7 @@ function themeList(): { id: string; name: string; group: string }[] {
       const t = JSON.parse(fs.readFileSync(path.join(ROOT, 'themes', `${key}.json`), 'utf-8'));
       return { id: key, name: t.name || t.id || key, group };
     } catch {
+      // 静默：主题 JSON 读不出来就用文件名当显示名，下拉里少一个漂亮名字，但不该因此整个列表失败
       return { id: key, name: key, group };
     }
   });
@@ -294,6 +312,37 @@ function pageHTML(cfg: StudioConfig): string {
   .support-pop .st{white-space:nowrap;font-weight:600}
   .support-pop .st.full{color:#1a7f4b}.support-pop .st.partial{color:#a86b00}.support-pop .st.none{color:#b3261e}
   .support-pop .tip{margin-top:10px;color:var(--muted)}
+
+  /* ---- 三模式（v1.3 §25.2）：一个 body 类名切换，不做组件级显隐 ---- */
+  body.mode-fast main{grid-template-columns:minmax(300px,30%) 1fr 316px}
+  body.mode-fast.no-panel main{grid-template-columns:minmax(300px,34%) 1fr}
+  body.mode-fast .outline-pane{display:none}
+  body.mode-fast .panel .sec:not(#secTpl){display:none}
+  body.mode-fast .panel-head span::after{content:" · 简洁";color:var(--accent)}
+  body.mode-src .preview-pane,body.mode-src .outline-pane,body.mode-src .panel{display:none}
+  body.mode-src main{grid-template-columns:1fr}
+  body.mode-src textarea#md{font-size:14px;line-height:1.9}
+
+  /* 首屏模板卡片：比任何引导文案都有效 —— 第一屏是成品的形状 */
+  .tpl-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:2px 0 8px}
+  .tpl-card{border:1px solid var(--line);border-radius:6px;background:#1d1d1d;color:var(--txt);
+    padding:10px;cursor:pointer;text-align:left;font-family:inherit;line-height:1.5;transition:border-color .12s}
+  .tpl-card:hover{border-color:var(--accent);background:#231a1a}
+  .tpl-card b{display:block;font-size:12px;margin-bottom:3px}
+  .tpl-card span{font-size:10px;color:var(--dim)}
+  .tpl-card .th{font-size:9px;color:#666;margin-top:5px;letter-spacing:.5px}
+
+  /* 块工具条：悬停出现，四个动作。放在大纲里而不是预览里 —— 预览是 srcdoc 产出物本身，
+     往里注入脚本就等于改变了产出物，所见即所得当场失效 */
+  .oblock{position:relative;padding-right:64px}
+  .oblock .btns{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:none;gap:2px}
+  .oblock:hover .btns{display:flex}
+  .oblock .btns button{padding:1px 4px;font-size:10px;line-height:1.5;background:#2a2a2a;border:1px solid #444;border-radius:3px}
+  .oblock .btns button:hover{border-color:var(--accent);color:#fff}
+  .blockpop{position:fixed;z-index:70;background:var(--bg3);border:1px solid #3a3a3a;border-radius:6px;
+    padding:6px;display:flex;flex-wrap:wrap;gap:4px;max-width:260px;box-shadow:0 10px 30px rgba(0,0,0,.6)}
+  .blockpop button{font-size:11px;padding:4px 8px;background:#242424;border:1px solid #3d3d3d;border-radius:4px}
+  .blockpop button:hover{border-color:var(--accent);color:#fff}
 </style></head><body>
 <header>
   <div class="logo">TYPO<span>FORGE</span> STUDIO</div>
@@ -302,6 +351,10 @@ function pageHTML(cfg: StudioConfig): string {
   <select id="brand" title="品牌资产"><option value="">无品牌</option>${cfg.brands.map((b) => `<option value="${b.id}">${b.name}</option>`).join('')}</select>
   <div class="spacer"></div>
   <span class="status" id="status">就绪</span>
+  <select id="mode" title="界面模式：简洁只看模板与导出；完整全部参数；源码只写不预览" style="max-width:110px">
+    <option value="fast">简洁</option><option value="fine">完整</option><option value="src">源码</option>
+  </select>
+  <button id="btnUndo" title="撤销上一步块编辑（Ctrl/⌘ + Z）">撤销</button>
   <button id="btnPanel" title="显示/隐藏参数台">参数台</button>
   <button id="btnLink" title="复制当前配置的分享链接">链接</button>
   <button id="btnSupport" title="这个引擎支持哪些 Markdown 语法">支持</button>
@@ -350,6 +403,13 @@ function pageHTML(cfg: StudioConfig): string {
   <aside class="panel" id="panel">
     <div class="panel-head"><span>参数台</span><button class="mini" id="btnReset" title="清空全部覆盖，回到主题">全部重置</button></div>
     <div class="panel-body">
+
+      <details class="sec" id="secTpl" open><summary>从模板开始<span class="badge">4 张</span></summary>
+        <div class="sec-body">
+          <div class="tpl-grid" id="tplGrid"></div>
+          <div class="note">点一张就替换当前内容并自动配好主题。想从头写，直接在左边清空即可。</div>
+        </div>
+      </details>
 
       <details class="sec" open><summary>画幅<span class="badge" id="bdCanvas">跟随主题</span></summary>
         <div class="sec-body">
@@ -431,13 +491,33 @@ const $ = (id) => document.getElementById(id);
 const md = $('md'), cards = $('cards'), statusEl = $('status'), outline = $('outline');
 // 指令块模板由 studio-options 单一维护，这里只负责注入（避免模板字符串二次转义）
 const SNIPS = ${JSON.stringify(Object.fromEntries(MD_SNIPPETS.map((s) => [s.id, s.text])))};
+// 插入面板的 14 种块（§26.2）同样由服务端单一维护：模板自身合法性已被测试盯住
+const MD_BLOCKS = ${JSON.stringify(MD_BLOCK_SNIPPETS.map((s) => ({ id: s.id, label: s.label })))};
+// 富文本粘贴：把服务端那一份转换器的源码注进来（同一份实现，见 html2md.ts 的注释）
+${htmlToMdSource()}
 const editPanel = $('editPanel'), editText = $('editText'), editLabel = $('editLabel');
 let timer = null, currentBlock = null, outlineData = [], lastCli = '', baseColors = {}, themeColors = {};
 let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，避免卡片与状态栏错位
 
 const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '', paper: 'solid',
             paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '',
-            file: '', panel: true };
+            file: '', panel: true, mode: 'fast' };
+
+// 撤销栈（§26.1）：只存 md 字符串快照。不需要逆操作 —— 每次操作产出的就是完整新串
+const UNDO = [];
+const UNDO_MAX = 20;
+function pushUndo(prev) { UNDO.push(prev); if (UNDO.length > UNDO_MAX) UNDO.shift(); syncUndo(); }
+function syncUndo() { $('btnUndo').disabled = UNDO.length === 0; }
+
+// 三模式：只切 body 类名，不销毁任何控件 —— syncControls() 读 .value 依旧正常
+function applyMode() {
+  document.body.classList.remove('mode-fast', 'mode-fine', 'mode-src');
+  document.body.classList.add('mode-' + (S.mode || 'fast'));
+  $('mode').value = S.mode || 'fast';
+  // 坑 25-a：display:none 的元素 offsetWidth 是 0。这里显式声明一次，
+  // 以后任何依赖布局尺寸的逻辑都必须先判 offsetParent —— test 里有一条哨兵盯着。
+  if (S.mode === 'src') setStatus('源码模式：预览已隐藏，写完切回简洁即可看到成图');
+}
 
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
@@ -461,7 +541,7 @@ function loadHash() {
     if (!S.paperOpts || typeof S.paperOpts !== 'object') S.paperOpts = {};
     if (!S.colors || typeof S.colors !== 'object') S.colors = {};
     return true;
-  } catch (e) { return false; }
+  } catch (e) { /* 静默：URL hash 恢复失败＝当成没有可恢复状态，走首屏模板 */ return false; }
 }
 async function loadThemes(keep) {
   const r = await fetch('/api/themes'); const list = await r.json();
@@ -590,15 +670,88 @@ function renderCards(d) {
 // ---- 块大纲与双向绑定 ----
 function renderOutline() {
   outline.innerHTML = '';
-  outlineData.forEach(b => {
+  outlineData.forEach((b, i) => {
     const el = document.createElement('div');
     el.className = 'oblock' + (currentBlock === b.id ? ' active' : '');
-    const txt = (b.text || '').replace(/\\n/g, ' ').slice(0, 20) || '(空)';
-    el.innerHTML = '<span class="tag">' + b.type + '</span>' + txt;
+    if (b.depth) el.style.marginLeft = (b.depth * 14) + 'px';
+    const txt = (b.text || '').replace(/\\n/g, ' ').slice(0, 18) || '(空)';
+    // 「型」只在"一段文字"上出现：表格/代码/图片改成标题只会把结构拍平（服务端也会拒）
+    const canRetype = ['paragraph', 'heading', 'list', 'quote'].includes(b.type);
+    el.innerHTML = '<span class="tag">' + b.type + '</span>' + txt +
+      '<span class="btns"><button data-op="edit" title="改文字">改</button>' +
+      (canRetype ? '<button data-op="type" title="换类型">型</button>' : '') +
+      '<button data-op="ins" title="在它后面插入">插</button>' +
+      '<button data-op="up" title="上移">↑</button>' +
+      '<button data-op="del" title="删除">✕</button></span>';
+    el.querySelectorAll('button[data-op]').forEach(btn => {
+      btn.onclick = (ev) => { ev.stopPropagation(); blockAction(btn.getAttribute('data-op'), b, i, btn); };
+    });
     el.onclick = () => selectBlock(b);
     outline.appendChild(el);
   });
 }
+
+// ---- 块操作：全部走服务端纯函数，前端只负责拿新 md 再排版 ----
+const RETYPES = [['paragraph','正文'],['h2','标题'],['h3','小标题'],['ul','无序列表'],['ol','有序列表'],['quote','引用']];
+async function blockAction(op, b, idx, anchor) {
+  if (op === 'edit') return selectBlock(b);
+  if (op === 'ins') return openInsPop(b, anchor);
+  if (op === 'up') {
+    if (idx <= 0) return toast('已经是第一块了');
+    return runBlockOp({ op: 'swap', idA: b.id, idB: outlineData[idx - 1].id });
+  }
+  if (op === 'del') return runBlockOp({ op: 'delete', id: b.id });
+  if (op === 'type') return openTypePop(b, anchor);
+}
+let popEl = null;
+function closePop() { if (popEl) { popEl.remove(); popEl = null; } }
+function popAt(anchor, html) {
+  closePop();
+  popEl = document.createElement('div');
+  popEl.className = 'blockpop';
+  popEl.innerHTML = html;
+  document.body.appendChild(popEl);
+  const r = anchor.getBoundingClientRect();
+  popEl.style.left = Math.min(window.innerWidth - 190, Math.max(8, r.left)) + 'px';
+  popEl.style.top = (r.bottom + 4) + 'px';
+  return popEl;
+}
+document.addEventListener('click', (e) => { if (popEl && !popEl.contains(e.target)) closePop(); });
+function openTypePop(b, anchor) {
+  const el = popAt(anchor || outline, RETYPES.map(([v, l]) =>
+    '<button data-to="' + v + '">' + l + '</button>').join(''));
+  el.querySelectorAll('button[data-to]').forEach(btn => {
+    btn.onclick = () => { closePop(); runBlockOp({ op: 'retype', id: b.id, to: btn.getAttribute('data-to') }); };
+  });
+}
+function openInsPop(b, anchor) {
+  const el = popAt(anchor || outline, MD_BLOCKS.map((x) =>
+    '<button data-sn="' + x.id + '">' + x.label + '</button>').join(''));
+  el.querySelectorAll('button[data-sn]').forEach(btn => {
+    btn.onclick = () => { closePop(); runBlockOp({ op: 'insert', id: b.id, snippet: btn.getAttribute('data-sn') }); };
+  });
+}
+async function runBlockOp(body) {
+  const prev = md.value;
+  setStatus('改写源码中…');
+  try {
+    const r = await fetch('/api/block', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ markdown: prev, state: S }, body)) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '操作失败');
+    pushUndo(prev);
+    md.value = d.markdown;
+    saveHash();
+    await preview();
+    toast(d.note || '已改写源码');
+  } catch (e) { setStatus(e.message, true); }
+}
+$('btnUndo').onclick = async () => {
+  const prev = UNDO.pop();
+  syncUndo();
+  if (prev === undefined) return toast('没有可撤销的操作');
+  md.value = prev; saveHash(); await preview(); toast('已撤销');
+};
 function selectBlock(b) {
   currentBlock = b.id;
   editLabel.textContent = '编辑块 ' + b.id + ' · ' + b.type + ' · 行 ' + (b.start + 1) + '-' + (b.end + 1);
@@ -622,11 +775,70 @@ $('editSave').onclick = async () => {
     if (!r.ok) throw new Error(d.error || '写回失败');
     md.value = d.markdown;
     editPanel.classList.remove('show'); currentBlock = null;
-    await preview(); toast('已写回源码并重新排版');
+    await preview();
+    // rewritten:true 时必须告警：那是"格式被规范化"的信号，沉默就等于骗人
+    toast(d.warning ? '已写回（' + d.warning + '）' : '已写回源码并重新排版');
   } catch (e) { setStatus(e.message, true); }
 };
 
+// ---- 首屏模板（§25.3）----
+const TPLS = ${JSON.stringify(TEMPLATES.map((t) => ({ id: t.id, name: t.name, hint: t.hint, theme: t.theme })))};
+const TEMPLATES_DEFAULT = ${JSON.stringify(defaultTemplate())};
+function renderTplCards() {
+  const g = $('tplGrid');
+  g.innerHTML = '';
+  TPLS.forEach(t => {
+    const b = document.createElement('button');
+    b.className = 'tpl-card';
+    b.innerHTML = '<b>' + t.name + '</b><span>' + t.hint + '</span><div class="th">主题 ' + t.theme + '</div>';
+    b.onclick = () => loadTemplate(t.id);
+    g.appendChild(b);
+  });
+}
+async function loadTemplate(id) {
+  setStatus('载入模板…');
+  try {
+    const r = await fetch('/api/template?id=' + encodeURIComponent(id));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '模板载入失败');
+    pushUndo(md.value);
+    md.value = d.text;
+    // 模板的版式与主题是一起设计的，拆开就不好看 —— 所以模板自带主题
+    S.theme = d.theme; S.brand = ''; S.ratio = ''; S.size = '';
+    S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
+    S.font = ''; S.mono = ''; S.archetype = ''; S.density = ''; S.file = '';
+    currentBlock = null; editPanel.classList.remove('show');
+    saveHash(); syncControls();
+    await preview();
+    toast('已载入「' + d.name + '」模板');
+  } catch (e) { setStatus(e.message, true); }
+}
+
+// ---- 富文本粘贴（§26.4）：读 text/html，转成 md 再插入 ----
+md.addEventListener('paste', (e) => {
+  const html = e.clipboardData && e.clipboardData.getData('text/html');
+  if (!html || !/<(h[1-6]|p|ul|ol|table|strong|b|em|i|a)\b/i.test(html)) return;   // 纯文本照常粘
+  e.preventDefault();
+  const plain = e.clipboardData.getData('text/plain') || '';
+  let converted = '';
+  try { converted = htmlToMd(html); } catch (err) { /* 静默：转换失败退回纯文本，用户至少拿到文字；下面是空的才有提示 */ converted = plain; }
+  if (!converted.trim()) converted = plain;
+  const s = md.selectionStart == null ? md.value.length : md.selectionStart;
+  const en = md.selectionEnd == null ? s : md.selectionEnd;
+  pushUndo(md.value);
+  md.value = md.value.slice(0, s) + converted + md.value.slice(en);
+  const pos = s + converted.length;
+  md.focus(); md.setSelectionRange(pos, pos);
+  saveHash(); schedule();
+  setStatus('已把富文本转成 Markdown（' + converted.length + ' 字）');
+});
+
 // ---- 控件事件 ----
+$('mode').onchange = (e) => {
+  S.mode = e.target.value;
+  applyMode(); saveHash();
+  if (S.mode !== 'src') schedule();
+};
 $('theme').onchange = (e) => { S.theme = e.target.value; syncControls(); touched(); };
 $('platform').onchange = (e) => { S.platform = e.target.value; touched(); };
 $('brand').onchange = (e) => { S.brand = e.target.value; touched(); };
@@ -741,7 +953,7 @@ function openMd(file) {
       const r2 = await fetch('/api/upload?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
       const d2 = await r2.json();
       if (r2.ok && d2.path) { S.file = d2.path; $('fileTag').title = d2.path; saveHash(); preview(); }
-    } catch (e) { /* 预览已成功，上传失败不打断 */ }
+    } catch (e) { /* 静默：预览已成功，上传失败不打断（只是等价命令里的输入路径用不上） */ }
   };
   fr.readAsText(file, 'utf-8');
 }
@@ -832,14 +1044,39 @@ md.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key ==
 window.addEventListener('resize', () => { if (outlineData.length) preview(); });
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === '.') { e.preventDefault(); togglePanel(); }
+  // Ctrl/⌘+Z：焦点在正文里时让浏览器自己撤销字符（更细），在别处则撤销整块操作
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && document.activeElement !== md) {
+    e.preventDefault(); $('btnUndo').click();
+  }
 });
 
 (async () => {
   const restored = loadHash();
+  if (!S.mode) S.mode = 'fast';
   await loadThemes(S.theme);
-  try { const r = await fetch('/api/demo'); md.value = await r.text(); } catch (e) { md.value = '# 标题\\n\\n正文'; }
+  renderTplCards();
+  applyMode();
+  syncUndo();
+  if (restored) {
+    // 刷新/分享链接：内容由用户自己带（没有存 md，存的是文件路径），先放示例兜底
+    try { const r = await fetch('/api/demo'); md.value = await r.text(); } catch (e) { setStatus('示例载入失败，已放入空白模板', true); md.value = '# 标题\\n\\n正文'; }
+  } else {
+    // 首屏不空白（§25.3）：直接放一份成品，用户看到的是"能做成什么样"，不是一片空白 + 说明
+    try {
+      const r0 = await fetch('/api/template?id=' + encodeURIComponent(TEMPLATES_DEFAULT));
+      const d0 = await r0.json();
+      if (!r0.ok) throw new Error(d0.error || '模板载入失败');
+      md.value = d0.text;
+      S.theme = d0.theme;
+      saveHash();
+    } catch (e) {
+      setStatus('模板载入失败，已退回示例文本', true);
+      try { const r = await fetch('/api/demo'); md.value = await r.text(); } catch (e2) { /* 静默：已提示过模板载入失败，这里再失败就放一句占位文字 */ md.value = '# 标题\\n\\n正文'; }
+    }
+  }
   syncControls();
   syncPanel();
+  applyMode();
   if (!restored) saveHash();
   await preview();
 })();
@@ -876,6 +1113,14 @@ export function createStudioServer(): StudioServer {
 
       if (p === '/api/config') return json(res, 200, readConfig());
       if (p === '/api/themes') return json(res, 200, themeList());
+
+      // 首屏模板（§25.3）：清单与正文分两个路由 —— 清单很轻，正文按需取
+      if (p === '/api/templates') return json(res, 200, TEMPLATES);
+      if (p === '/api/template') {
+        const id = url.searchParams.get('id') || defaultTemplate();
+        const { tpl, text } = readTemplate(id);
+        return json(res, 200, { id: tpl.id, name: tpl.name, theme: tpl.theme, text });
+      }
 
       if (p === '/api/demo') {
         const demo = path.join(ROOT, 'examples', 'demo.md');
@@ -926,9 +1171,63 @@ export function createStudioServer(): StudioServer {
         const { token } = buildToken(st);
         const sc = sourceOf(st.file);
         const { ir } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir });
-        const block = ir.blocks.find((b) => b.id === body.id);
+        const find = (bs: any[]): any => {
+          for (const b of bs) {
+            if (b.id === body.id) return b;
+            if (b.children?.length) { const r = find(b.children); if (r) return r; }
+          }
+          return null;
+        };
+        const block = find(ir.blocks);
         if (!block) return json(res, 404, { error: `块不存在：${body.id}` });
-        return json(res, 200, { markdown: patchBlock(body.markdown || '', block, String(body.text ?? '')) });
+        // 走 token 级保真（§26.3）：改一个字不该把 **加粗** 洗掉。
+        // 跨标记的改动会返回 rewritten:true，前端必须把 warning 显示出来。
+        const r = rewriteBlock(body.markdown || '', block, String(body.text ?? ''));
+        return json(res, 200, { markdown: r.markdown, rewritten: r.rewritten, warning: r.warning || '' });
+      }
+
+      // 块编辑（§26）：前端只发"改哪一块、改成什么"，改写本身是纯函数，在服务端跑
+      if (p === '/api/block' && req.method === 'POST') {
+        const body = JSON.parse(await readBody(req));
+        const st = normalizeState(body.state);
+        const { token } = buildToken(st);
+        const sc = sourceOf(st.file);
+        const markdown = String(body.markdown ?? '');
+        const { ir } = compileToPlan(markdown, token, sc.source, { baseDir: sc.baseDir });
+        const find = (id: string): any => {
+          const walk = (bs: any[]): any => {
+            for (const b of bs) {
+              if (b.id === id) return b;
+              if (b.children?.length) { const r = walk(b.children); if (r) return r; }
+            }
+            return null;
+          };
+          return walk(ir.blocks);
+        };
+        const need = (id: string) => {
+          const b = find(id);
+          if (!b) throw new Error(`块不存在：${id}（源码可能已经改过，刷新一下再试）`);
+          return b;
+        };
+        const op = String(body.op || '');
+        if (op === 'insert') {
+          const sn = MD_BLOCK_SNIPPETS.find((x: MdBlockSnippet) => x.id === String(body.snippet));
+          if (!sn) throw new Error(`没有这种块：${body.snippet}`);
+          const r = insertAfter(markdown, need(body.id), sn);
+          return json(res, 200, { markdown: r.markdown, note: `已插入「${sn.label}」` });
+        }
+        if (op === 'delete') {
+          return json(res, 200, { markdown: deleteBlock(markdown, need(body.id)), note: '已删除该块' });
+        }
+        if (op === 'retype') {
+          const to = String(body.to || '');
+          if (!['paragraph', 'h2', 'h3', 'ul', 'ol', 'quote'].includes(to)) throw new Error(`不支持改成：${to}`);
+          return json(res, 200, { markdown: retypeBlock(markdown, need(body.id), to as any), note: `已改成${to}` });
+        }
+        if (op === 'swap') {
+          return json(res, 200, { markdown: swapBlocks(markdown, need(body.idA), need(body.idB)), note: '已调序' });
+        }
+        throw new Error(`未知块操作：${op}`);
       }
 
       if (p === '/api/export' && req.method === 'POST') {
@@ -936,7 +1235,7 @@ export function createStudioServer(): StudioServer {
         const st = normalizeState(body.state);
         const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
         const dirName = `studio-${stamp}`;
-        const outDir = path.join(OUT_ROOT, dirName);
+        const outDir = path.join(outRoot(), dirName);
         const sc = sourceOf(st.file);
         const manifest = await compileAndRender(body.markdown || '', {
           theme: st.theme,
@@ -963,7 +1262,7 @@ export function createStudioServer(): StudioServer {
         const d = url.searchParams.get('d') || '';
         const f = url.searchParams.get('f') || '';
         if (!/^[\w.\-]+$/.test(d) || !f) return json(res, 400, { error: '参数非法' });
-        const dir = path.join(OUT_ROOT, d);
+        const dir = path.join(outRoot(), d);
         const file = path.resolve(dir, f);
         if (!file.startsWith(dir + path.sep) || !fs.existsSync(file)) return json(res, 404, { error: '文件不存在' });
         const ext = path.extname(file).toLowerCase();
@@ -980,7 +1279,7 @@ export function createStudioServer(): StudioServer {
       if (p === '/api/zip') {
         const d = url.searchParams.get('d') || '';
         if (!/^[\w.\-]+$/.test(d)) return json(res, 400, { error: '参数非法' });
-        const dir = path.join(OUT_ROOT, d);
+        const dir = path.join(outRoot(), d);
         if (!fs.existsSync(dir)) return json(res, 404, { error: '目录不存在' });
         const buf = zipDir(dir);
         res.writeHead(200, {
@@ -1061,7 +1360,7 @@ function openExternal(url: string): void {
     child.on('error', () => { /* 无 xdg-open 的极简系统，忽略 */ });
     child.unref();
   } catch {
-    /* 忽略：链接已打印 */
+    /* 静默：链接已打印在终端与界面上，打不开浏览器不算启动失败 */
   }
 }
 
@@ -1105,7 +1404,7 @@ export async function startStudio(port = 4321, opts: { open?: boolean } = {}): P
       console.log('  也可以先手动执行：npx playwright install chromium');
     }
   } catch {
-    /* 检测失败不影响启动 */
+    /* 静默：这是启动时的环境探测，失败＝当作没有渲染引擎，界面里另有提示 */
   }
 
   if (opts.open !== false) openExternal(url);

@@ -161,7 +161,16 @@ export function renderInline(source: string, opts: InlineOpts = {}): string {
     s = takeBareUrls(s, store);
   }
 
-  // 6. 强调：粗斜 → 粗 → 斜 → 删除线
+  // 5.8 脚注引用 [^1] → 上标（v1.4b 批次 C）。
+  // 放在 takeLinks 之后：`[^1]` 后面没有 `(`，本来就不会被当链接，
+  // 但放前面会让 `[` 先被链接扫描吃掉一半。
+  // 标签原样显示（一般就是数字）：不维护全局编号表，就不会出现"编号与定义对不上"。
+  s = s.replace(/\[\^([^\]\s]{1,40})\]/g, '<sup class="fn">$1</sup>');
+
+  // 6. 强调：粗斜 → 粗 → 斜 → 删除线 → 高亮 → 上标 → 下标
+  //
+  // 这一段的顺序是硬约束（坑 24-b）：`~~` 必须早于单 `~`，否则 `~~删掉~~` 会先被
+  // 下标规则啃成 `<sub>删掉</sub>`；`==` 必须晚于 `**`，否则 `**a==b**` 的边界会错位。
   if (!opts.skipEmphasis) {
     s = s
       .replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, '<strong><em>$1</em></strong>')
@@ -171,7 +180,14 @@ export function renderInline(source: string, opts: InlineOpts = {}): string {
       .replace(/(^|[^\w])___(?=\S)([\s\S]*?\S)___(?!\w)/g, '$1<strong><em>$2</em></strong>')
       .replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, '$1<strong>$2</strong>')
       .replace(/(^|[^\w])_(?=\S)([\s\S]*?\S)_(?!\w)/g, '$1<em>$2</em>')
-      .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
+      .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>')
+      // 高亮：==x==。两条断言都是为了别把比较运算吃进来：
+      // 前面不能是 = 或字母数字（`a==b` 是代码不是高亮），后面必须紧跟非空白（`a == b` 同理）。
+      .replace(/(?<![=\w])==(?=\S)([^\s=](?:[\s\S]*?\S)?)==(?!=)/g, '<mark class="hl">$1</mark>')
+      // 上标 x^2^：内容不跨空格，否则 `1 ^ 2 ^ 3` 这种写法会变成上标
+      .replace(/\^(?=\S)([^\s^]+?)\^/g, '<sup>$1</sup>')
+      // 下标 H~2~O：前面的 ~ 不能是空白也不能是另一个 ~（那是删除线），尾部同样排除
+      .replace(/(?<![~\s])~(?=\S)([^\s~]+?)~(?!~)/g, '<sub>$1</sub>');
   }
 
   return store.restore(s);

@@ -13,16 +13,14 @@ if command -v shasum >/dev/null 2>&1; then
 else
   _sha() { sha256sum "$@"; }
 fi
-# 目录内容哈希：排除 manifest.json（含路径差异），对文件列表+内容做确定性摘要
+# 目录内容哈希：与 scripts/hashdir.mjs 同源（相对路径 + 内容，排除 manifest.json）。
+# 走 node 而不是 shasum/sha256sum，是为了 Windows 上算出的值与 macOS/Linux 完全一致
+# —— 跨平台哈希验证的前提就是"同一个函数"，而不是"看起来都在算 sha256"。
 hash_dir() {
-  # 只取「文件名 + 内容哈希」参与汇总：排除目录前缀（跨目录比对才不会误报），
-  # 同时把文件名纳入，防止内容互换位置却判为一致
-  find "$1" -type f ! -name manifest.json | sort | while IFS= read -r _f; do
-    printf '%s %s\n' "$(basename "$_f")" "$(_sha "$_f" | cut -d' ' -f1)"
-  done | _sha | cut -d' ' -f1
+  node scripts/hashdir.mjs "$1" | cut -d' ' -f1
 }
 
-info "1/13 环境检查"
+info "1/16 环境检查"
 node -v
 node -e 'const v=+process.versions.node.split(".")[0];if(v<20){console.error("✗ 需要 Node >= 20");process.exit(1)}'
 if command -v pnpm >/dev/null 2>&1; then
@@ -36,14 +34,23 @@ else
 fi
 ok "环境就绪"
 
-info "2/13 安装依赖"
+info "2/16 安装依赖"
 pnpm install --frozen-lockfile 2>/dev/null || pnpm install
 
-info "3/13 编译"
-pnpm build
+info "3/16 编译 + 单元测试"
+pnpm build >/dev/null
 ok "编译通过"
+# 226 项断言（含语法批次 B/C、块编辑、回写保真、富文本粘贴、静默降级扫描）
+# 只在失败时把 TAP 尾巴打出来：全绿时刷 200 行没人看，红了却看不到原因才是灾难
+if ut=$(node --test tests/*.test.mjs 2>&1); then
+  n=$(printf '%s\n' "$ut" | sed -n 's/^# pass //p')
+  ok "单元测试 ${n:-?} 项全过"
+else
+  printf '%s\n' "$ut" | tail -40
+  echo "  ✗ 单元测试失败"; exit 1
+fi
 
-info "4/13 浏览器可用性"
+info "4/16 浏览器可用性"
 if node dist/cli.js render examples/demo.md --platform xhs -o .verify/probe >/dev/null 2>&1; then
   ok "Chromium 可用"
 else
@@ -53,11 +60,11 @@ else
   ok "Chromium 安装并验证通过"
 fi
 
-info "5/13 自检 + 图表引擎"
+info "5/16 自检 + 图表引擎"
 node dist/cli.js selftest
 node dist/cli.js chart check examples/chart-demo.md
 
-info "6/13 四平台双次渲染确定性（含图表的 chart-demo）"
+info "6/16 四平台双次渲染确定性（含图表的 chart-demo）"
 rm -rf .verify
 mkdir -p .verify
 for p in xhs wechat x pdf; do
@@ -67,7 +74,7 @@ for p in xhs wechat x pdf; do
   if [ "$ha" = "$hb" ]; then ok "$p 双次渲染字节一致 ($ha)"; else echo "  ✗ $p 哈希不一致"; exit 1; fi
 done
 
-info "7/13 参数台（画幅/纸张/配色/版式）"
+info "7/16 参数台（画幅/纸张/配色/版式）"
 # 同一套覆盖参数渲染两次：Studio 面板上的每一项都必须可复现
 PARAMS=(--ratio 16:9 --paper "grid:size=48" --accent "#1E6F9F" --archetype swiss --density compact)
 node dist/cli.js render examples/demo.md --platform xhs "${PARAMS[@]}" -o .verify/param-a >/dev/null 2>&1
@@ -124,7 +131,7 @@ const { createStudioServer } = require("./dist/studio");
 '
 ok "Markdown 上传（文件 → 落盘 → 预览 → 等价命令）"
 
-info "8/13 图片块（编译期内嵌 / 双次哈希 / 边界报错）"
+info "8/16 图片块（编译期内嵌 / 双次哈希 / 边界报错）"
 node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-a >/dev/null 2>&1
 node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-b >/dev/null 2>&1
 ka=$(hash_dir .verify/img-a); kb=$(hash_dir .verify/img-b)
@@ -152,7 +159,7 @@ else
   ok "缺图明确报错（不静默降级）"
 fi
 
-info "9/13 指令块（大数字 / 金句 / 步骤）"
+info "9/16 指令块（大数字 / 金句 / 步骤）"
 node dist/cli.js render examples/directive-demo.md --platform xhs -o .verify/dir-a >/dev/null 2>&1
 node dist/cli.js render examples/directive-demo.md --platform xhs -o .verify/dir-b >/dev/null 2>&1
 da=$(hash_dir .verify/dir-a); db=$(hash_dir .verify/dir-b)
@@ -182,7 +189,7 @@ else
   ok "未闭合指令块明确报错（不静默吞内容）"
 fi
 
-info "10/13 Markdown 语法（表格 / 嵌套 / 续排 / 跨页拆分）"
+info "10/16 Markdown 语法（表格 / 嵌套 / 续排 / 跨页拆分）"
 node dist/cli.js render examples/markdown-demo.md --platform xhs -o .verify/md-a >/dev/null 2>&1
 node dist/cli.js render examples/markdown-demo.md --platform xhs -o .verify/md-b >/dev/null 2>&1
 ma=$(hash_dir .verify/md-a); mb=$(hash_dir .verify/md-b)
@@ -231,7 +238,7 @@ const b = parseMarkdown("| a | b |\n只是文字").blocks[0];
 process.exit(b.type === "paragraph" ? 0 : 1);
 ' ; then ok "带竖线的普通段落不会被误判成表格"; else echo "  ✗ 表格误判"; exit 1; fi
 
-info "11/13 分发形态：doctor 自检 + 空目录下资源可达（全局安装后的两个必过项）"
+info "11/16 分发形态：doctor 自检 + 空目录下资源可达（全局安装后的两个必过项）"
 if node dist/cli.js doctor >/tmp/tf-doctor.log 2>&1; then
   ok "doctor 全部通过"
 else
@@ -252,7 +259,28 @@ else
 fi
 rm -rf "$EMPTY_DIR"
 
-info "12/13 字体自包含：屏蔽系统 CJK 字体后，出图必须一个字节都不变"
+info "12/16 首屏模板：4 份模板都要能 check 通过并出图（否则用户点开就看见报错）"
+TPL_BAD=0
+for t in templates/*.md; do
+  name=$(basename "$t")
+  if node dist/cli.js check "$t" >/dev/null 2>&1; then
+    echo "  ✓ templates/$name"
+  else
+    echo "  ✗ templates/$name 体检失败"; TPL_BAD=$((TPL_BAD+1)); continue
+  fi
+  # 拿模板自带的主题渲染首页：模板与主题是一起设计的，换主题好看不好看是另一回事
+  th=$(node -e "const{TEMPLATES}=require('./dist/templates');const t=TEMPLATES.find(x=>x.file==='$name');process.stdout.write(t?t.theme:'editorial')")
+  rm -rf ".verify/tpl-$name"
+  if node dist/cli.js render "$t" --platform xhs --theme "$th" -o ".verify/tpl-$name" >/dev/null 2>&1; then
+    n=$(ls ".verify/tpl-$name"/*.png 2>/dev/null | wc -l | tr -d ' ')
+    echo "    主题 $th → $n 页"
+  else
+    echo "  ✗ templates/$name 渲染失败"; TPL_BAD=$((TPL_BAD+1))
+  fi
+done
+[ "$TPL_BAD" = "0" ] && ok "4 份模板全部可体检、可出图" || { echo "  ✗ $TPL_BAD 份模板有问题"; exit 1; }
+
+info "13/16 字体自包含：屏蔽系统 CJK 字体后，出图必须一个字节都不变"
 #
 # 这是 v1.2 唯一可信的证明（施工图 §22.6）：不是"看起来对了"，是"删掉系统字体后哈希不变"。
 # 做法：用一份只 reject CJK 字体文件的 fontconfig，重跑同一份文档，逐页 cmp。
@@ -298,7 +326,7 @@ else
   echo "  ⚠ 跳过：本机无 fontconfig（macOS 走 CoreText，这条只能在 Linux 上验）"
 fi
 
-info "13/13 字体信息（影响字形细节，不影响能否运行）"
+info "14/16 字体信息（影响字形细节，不影响能否运行）"
 # 注意：此处不可用 grep -q —— 命中即退会让上游 fc-list 收到 SIGPIPE，
 # 在 set -o pipefail 下导致整条管道误判为失败。读完整个流再重定向。
 if command -v fc-list >/dev/null 2>&1 && fc-list 2>/dev/null | grep -i 'Noto Serif CJK' >/dev/null; then
@@ -306,6 +334,40 @@ if command -v fc-list >/dev/null 2>&1 && fc-list 2>/dev/null | grep -i 'Noto Ser
 else
   echo "  ⚠ 未检测到思源 CJK 字体；中文不会乱码，但字形/排版细节会与开发环境不同"
   echo "    macOS 安装：brew install --cask font-noto-cjk font-noto-sans-mono-cjk-sc"
+fi
+
+info "15/16 回写保真：改一个字不能把 **加粗** 洗掉"
+# 这一条是 §26.3 那个 bug 的回归哨兵。八种情形在 tests/rewrite.test.mjs 里逐条断言，
+# 这里再跑一次是因为它属于"用户最常做的动作"，值得在验收脚本里单独可见。
+if node --test tests/rewrite.test.mjs >/dev/null 2>&1; then
+  ok "8 项保真用例全过（粗体 / 链接 / 行内码 / 列表 / 表格 / 引用 / 跨标记 / 再解析）"
+else
+  echo "  ✗ 回写保真用例失败，跑 node --test tests/rewrite.test.mjs 看详情"; exit 1
+fi
+# 端到端再走一次真实往返：改一个字 → 标记还在 → 还能渲染
+RT_IN='.verify/roundtrip.md'
+printf '这一段有**加粗**和[链接](https://x.com)，还有个`code`。\n' > "$RT_IN"
+RT_OUT=$(node -e "
+const {parseMarkdown}=require('./dist/parser');
+const {rewriteBlock}=require('./dist/rewrite');
+const fs=require('fs');
+const src=fs.readFileSync('$RT_IN','utf8');
+const b=parseMarkdown(src,'x.md').blocks[0];
+const r=rewriteBlock(src,b,'这一段有加粗和链接，还有个code吧。');
+if(r.rewritten){console.error('不该整段重写');process.exit(1)}
+if(!/\*\*加粗\*\*/.test(r.markdown)||!/\[链接\]\(https:\/\/x\.com\)/.test(r.markdown)||!/\`code\`/.test(r.markdown)){
+  console.error('标记丢了：'+r.markdown);process.exit(1)}
+process.stdout.write(r.markdown);
+") || { echo "  ✗ 真实往返失败"; exit 1; }
+echo "    $RT_OUT"
+
+info "16/16 跨平台基线（页数 + 结构哈希）"
+# 两把尺子（§28.3）：结构哈希跨平台必须一致，像素哈希只在同平台逐字节比。
+# 这里比的是「页数 + 结构」—— 分页决策变了要立刻知道，光栅化差异不该拦人。
+if bash scripts/baseline.sh --check >/dev/null 2>&1; then
+  ok "6 份文档页数与结构哈希与基线一致（tests/baseline-v2.txt）"
+else
+  echo "  ✗ 基线不一致，跑 bash scripts/baseline.sh --check 看差异"; exit 1
 fi
 
 printf "\n=== 全部通过 ===\n"

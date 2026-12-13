@@ -1,0 +1,7 @@
+# pnpm 10 起，构建脚本白名单搬到这里（package.json 的 pnpm 字段不再被读取）。
+# pnpm 12 又把它从 onlyBuiltDependencies 数组改成了 allowBuilds 映射 ——
+# electron 的 postinstall 负责下载对应平台的二进制，不放行就只剩一个空壳包，
+# 打出来的安装包点开是白屏。
+allowBuilds:
+  electron: true
+  electron-winstaller: true

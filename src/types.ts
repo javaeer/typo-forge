@@ -11,7 +11,9 @@ export type BlockType =
   | 'table'
   | 'chart'
   | 'image'
-  | 'directive';
+  | 'directive'
+  | 'deflist'
+  | 'footnotes';
 
 export type Intent = 'define' | 'compare' | 'sequence' | 'evidence' | 'narrate';
 
@@ -43,6 +45,8 @@ export interface Block {
   chart?: ChartSpec;       // 图表块的结构化数据（type==='chart' 时存在）
   image?: ImageAsset;      // 图片块（type==='image' 时存在）
   directive?: Directive;   // 指令块（type==='directive' 时存在）
+  defList?: DefItem[];     // 定义式列表（type==='deflist' 时存在）
+  footnotes?: FootNote[];  // 文末注（type==='footnotes' 时存在）
   /**
    * 引用内的子块（v1.2 §23）：引用里出现表格/图片/列表/代码/嵌套引用时才有值。
    * 为空表示纯文本引用，走老的 text 路径 —— 这条「默认路径不变」是字节基线的守线。
@@ -54,6 +58,18 @@ export interface Block {
    * 回写时要把前缀补回去，否则 patchBlock 会把引用里的表格改成裸表格 —— 静默破坏结构。
    */
   quoteDepth?: number;
+}
+
+// 定义式列表：`术语` 换行 `: 定义`。一个术语可以有多条定义
+export interface DefItem {
+  term: string;   // 已转行内 HTML
+  def: string;    // 已转行内 HTML
+}
+
+// 脚注：正文里的 [^1] 收成文末的"注"
+export interface FootNote {
+  id: string;     // 方括号里的标记（一般就用数字）
+  text: string;   // 已转行内 HTML
 }
 
 // 列表条目：depth=0 是顶层，checked 只在任务列表（- [ ]）里有值

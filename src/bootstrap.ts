@@ -61,8 +61,9 @@ export async function loadPlaywright(): Promise<PlaywrightModule | null> {
     pwCache = (await import('playwright')) as PlaywrightModule;
     return pwCache;
   } catch (e) {
-    // Node 的 MODULE_NOT_FOUND 会把整条 require 栈塞进 message，
-    // 对用户是纯噪音。只留第一行「Cannot find module 'playwright'」。
+    // 静默：错误不在这里抛，收进 pwError 交给调用方统一报错（附自举建议），
+    // 在这里抛只会得到一坨 require 栈。Node 的 MODULE_NOT_FOUND 会把整条栈塞进 message，
+    // 对用户是纯噪音，只留第一行「Cannot find module 'playwright'」。
     const raw = e instanceof Error ? e.message : String(e);
     pwError = raw.split(/\r?\n\s*Require stack:/)[0].trim() || raw.split('\n')[0].trim();
     return null;
@@ -82,7 +83,7 @@ export function findChromium(pw: PlaywrightModule): string | undefined {
     const expected = pw.chromium.executablePath();
     if (fs.existsSync(expected)) return expected;
   } catch {
-    /* 版本错配时 executablePath() 可能抛错，继续扫缓存 */
+    /* 静默：版本错配时 executablePath() 可能抛错，这里只是探测，继续扫缓存 */
   }
 
   const home = process.env.HOME || process.env.USERPROFILE || '';
@@ -131,7 +132,7 @@ function resolvePlaywrightCli(): string | null {
     const cli = path.join(path.dirname(pkg), 'cli.js');
     if (fs.existsSync(cli)) return cli;
   } catch {
-    /* 包不在标准位置 */
+    /* 静默：探测包位置，解析不到即视为不存在，由调用方走降级路径 */
   }
   return null;
 }
@@ -174,7 +175,7 @@ function installChromium(): Promise<'ok' | 'failed' | 'timeout'> {
       try {
         child.kill('SIGKILL');
       } catch {
-        /* 进程已自行退出：这里杀不掉不算异常，超时结论已经记在 finish('timeout') 里 */
+        /* 静默：进程已自行退出，杀不掉不算异常，超时结论已记在 finish('timeout') 里 */
       }
       finish('timeout');
     }, DOWNLOAD_TIMEOUT_MS);

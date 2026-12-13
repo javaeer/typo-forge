@@ -9,7 +9,7 @@ import * as path from 'path';
 import { LayoutSlot, DesignToken, LayoutRecipe, ListItem } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
 import { defaultRecipe, densityMultiplier } from './design/recipe';
-import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, decideVariant } from './layout';
+import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, tableColRatios, defMetrics, decideVariant, footerMetrics, contentUsableHeight } from './layout';
 import { paperCSS } from './design/paper';
 import { fontStack } from './design/fonts';
 import { FONT_URL_GLOB, faceFileFromUrl } from './design/subsets';
@@ -124,13 +124,39 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
   // 表格块：结构决定版式（和图片/图表一样，没语义标注也绝不能退化成段落）
   if (variant === 'table' && block.table && token) {
     const t = block.table;
+    // 列宽权重（v1.3 批次 B）：窄列窄、宽列宽。百分比与估算层同源，
+    // 因为两边都从 tableColRatios() 出发 —— 估算乘内容宽得像素，这里直接写百分比。
+    const m = tableMetrics(token);
+    const ratios = tableColRatios(t.head, t.rows, m.size);
+    const colgroup = ratios.length > 1
+      ? `<colgroup>${ratios.map((r) => `<col style="width:${(r * 100).toFixed(3)}%">`).join('')}</colgroup>`
+      : '';
     const th = t.head
       .map((c, k) => `<th style="text-align:${t.align[k] || 'left'}">${c}</th>`)
       .join('');
     const rows = t.rows
       .map((r) => `<tr>${r.map((c, k) => `<td style="text-align:${t.align[k] || 'left'}">${c}</td>`).join('')}</tr>`)
       .join('');
-    return `<div class="slot table-slot"><table><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div class="slot table-slot"><table>${colgroup}<thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+  // 定义式列表（§24 批次 C）：排版上是"小标题 + 缩进正文"，不是一段话
+  if (variant === 'deflist' && block.defList && token) {
+    // 同一术语的多条定义只出一个 <dt>：`<dt>甲</dt><dd>1</dd><dd>2</dd>` 是合法的 dl，
+    // 而"甲 / 甲 / 甲"连着出现三次，读者会以为写错了
+    let items = '';
+    let lastTerm: string | null = null;
+    for (const it of block.defList) {
+      if (it.term !== lastTerm) { items += `<dt>${it.term}</dt>`; lastTerm = it.term; }
+      items += `<dd>${it.def}</dd>`;
+    }
+    return `<div class="slot deflist"><dl>${items}</dl></div>`;
+  }
+  // 文末注：编号与正文里的上标一致（标签本身就是编号）
+  if (variant === 'footnotes' && block.footnotes) {
+    const items = block.footnotes
+      .map((n) => `<li><span class="fn-id">${esc(n.id)}</span>${n.text}</li>`)
+      .join('');
+    return `<div class="slot footnotes"><div class="fn-title">注</div><ol>${items}</ol></div>`;
   }
   const mark = token ? (token.recipe || defaultRecipe()).ornament.coverMark : 'solid-bar';
   switch (variant) {
@@ -301,8 +327,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
   // 页眉/页脚跟着安全区走：默认 cardPadding=90 时恰好是 44 / 40（老基线逐字节不变），
   // 换窄画幅时自动收进，避免页眉压在正文上。
-  const chromeTop = Math.round(token.space.cardPadding / 2) - 1;
-  const footerBottom = chromeTop - 4;
+  const { chromeTop, footerBottom } = footerMetrics(token);
   // 配方覆盖：默认(editorial/normal)为空串，保证与 v0.4 字节一致
   const recipe = token.recipe || defaultRecipe();
   const override = isDefaultRecipe(token.recipe) ? '' : ornamentOverride(recipe, token);
@@ -328,13 +353,15 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   const hasDel = dense.includes('<del>');
   const hasNested = flat.some((x) => (x.block.listTree || []).some((it) => it.depth > 0 || it.checked !== undefined));
   const hasInlineImg = dense.includes('inline-img');
+  const hasMark = dense.includes('<mark');
+  const hasSupSub = dense.includes('<sup>') || dense.includes('<sub>');
   const mdBits: string[] = [];
   const px = (n: number) => Math.round(n * scale);
   if (hasTable) {
     const m = tableMetrics(token);
     mdBits.push(`
     .table-slot table { width:100%; border-collapse:collapse; font-size:${px(m.size)}px; line-height:${m.lh};
-      table-layout:fixed; word-break:break-word; }
+      table-layout:fixed; overflow-wrap:anywhere; }
     .table-slot th { font-family:${sansStack}; font-size:${px(m.headSize)}px; font-weight:700; color:${token.color.fg};
       text-align:left; letter-spacing:1px; padding:${px(m.padY)}px ${px(m.padX)}px;
       border-bottom:2px solid ${token.color.accent}; }
@@ -347,6 +374,42 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       border-bottom:1px solid ${token.color.accent}; padding-bottom:1px; }`);
   if (hasDel) mdBits.push(`
     .content del { color:${token.color.muted}; text-decoration:line-through; }`);
+  // 高亮（v1.3 批次 B）：默认 <mark> 是黄底黑字，在卡片上像被荧光笔乱涂了一下，
+  // 所以必须覆盖成「强调色的半高底色」—— 只染下半截，读起来是划线而不是色块。
+  // 定义列表 / 文末注 / 脚注上标：只在真出现时注入
+  if (flat.some((x) => x.variant === 'deflist')) {
+    const m = defMetrics(token);
+    mdBits.push(`
+    .deflist dl { margin:0; }
+    .deflist dt { font-size:${px(m.termSize)}px; font-weight:700; line-height:1.5; color:${token.color.fg}; }
+    .deflist dt { margin-top:${px(m.itemGap)}px; }
+    .deflist dt:first-child { margin-top:0; }
+    .deflist dd { margin:${px(m.gap)}px 0 0 ${px(m.indent)}px;
+      font-size:${px(m.defSize)}px; line-height:${m.lh}; color:${token.color.fg}; }`);
+  }
+  if (flat.some((x) => x.variant === 'footnotes')) {
+    const m = defMetrics(token);
+    mdBits.push(`
+    .footnotes { border-top:1px solid ${token.color.border}; padding-top:${Math.round(14 * scale)}px; }
+    .footnotes .fn-title { font-family:${sansStack}; font-size:${px(m.noteTitleH)}px; letter-spacing:3px;
+      color:${token.color.muted}; margin-bottom:${Math.round(10 * scale)}px; }
+    .footnotes ol { list-style:none; counter-reset:fn; }
+    .footnotes li { font-size:${px(m.noteSize)}px; line-height:1.6; color:${token.color.muted};
+      padding-left:${px(m.indent)}px; position:relative; margin-bottom:${px(m.noteGap)}px; }
+    .footnotes li:last-child { margin-bottom:0; }
+    .footnotes .fn-id { position:absolute; left:0; color:${token.color.accent}; font-weight:700; }`);
+  }
+  if (dense.includes('<sup class="fn">')) mdBits.push(`
+    .content sup.fn { font-size:.66em; color:${token.color.accent}; font-weight:700;
+      top:-.5em; margin-left:.1em; }`);
+  if (hasMark) mdBits.push(`
+    .content mark.hl { background:linear-gradient(180deg,transparent 52%,${token.color.accent}38 52%);
+      color:inherit; padding:0 .08em; }`);
+  // 上下标：字号缩一档、行高归零，否则会把整行字距顶开
+  if (hasSupSub) mdBits.push(`
+    .content sup, .content sub { font-size:.72em; line-height:0; position:relative; vertical-align:baseline; }
+    .content sup { top:-.46em; }
+    .content sub { bottom:-.22em; }`);
   if (hasNested) mdBits.push(`
     .num-list .num-list, .bul-list .bul-list, .num-list .bul-list, .bul-list .num-list { margin-top:${Math.round(10 * scale)}px; }
     .num-list li .num-list, .num-list li .bul-list,
@@ -388,7 +451,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
     .chrome { position:absolute; top:${chromeTop}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       letter-spacing:2px; font-family:${sansStack}; }
-    .content { min-height:${token.canvas.height - token.space.cardPadding * 2 - 90}px; }
+    .content { min-height:${contentUsableHeight(token)}px; }
     .slot { margin-bottom:${Math.round(token.space.unit * 3.5 * scale)}px; }
     h1 { font-size:${title}px; font-weight:700; line-height:1.35; letter-spacing:1px; }
     .kicker { font-family:${sansStack}; font-size:${b}px; color:${token.color.accent};

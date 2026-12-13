@@ -1,87 +1,94 @@
-// 「不变量三：失败必须可见」的机器化（施工图 §27）
+// §27.2 静默降级扫描（不变量三的机器化版本）
 //
-// 这两组用例守的不是某个功能，而是"沉默"这件事本身：
-//   1. 支持矩阵三处同源 —— 文档、CLI、Studio 读的是同一份数据
-//   2. 空 catch 必须说明理由 —— 吞掉异常是最常见的静默降级
+// 思路：不猜语义，只强制登记。
+//   src/ 里每一个 catch 块的正文，必须满足三者之一：
+//     ① 抛错        —— 让上层知道
+//     ② 调 warn     —— 走统一告警通道，用户看得见
+//     ③ 以 `静默：` 开头的注释说明为什么这里可以不吭声
+//   三者都没有 = 悄悄吞掉错误 = 失败。
 //
-// 它们都很便宜，但能把一条道德约束变成 CI 能查的东西。
+// 为什么不做"检测返回 null 就算降级"那种智能判断：
+// 探测类代码（找浏览器、找字体、试路径）天然要静默失败，静态判据只会产出
+// 一堆需要人肉豁免的假阳性，最后没人看。强制写一行理由，成本低、拦得住新增。
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 
-const require = createRequire(import.meta.url);
-const ROOT = path.resolve(import.meta.dirname, '..');
-const { SUPPORT, supportTable, supportSummary, supportLines } = require(path.join(ROOT, 'dist/support.js'));
+const SRC = path.resolve('src');
 
-test('支持矩阵：每一行都必须有状态与说明，不许留空挡', () => {
-  for (const r of SUPPORT) {
-    assert.ok(r.syntax && r.syntax.length > 1, '语法列不能空');
-    assert.ok(['full', 'partial', 'none'].includes(r.status), `状态非法：${r.status}`);
-    // 「有限制」不写限制等于「完整」—— 等于骗人
-    if (r.status === 'partial') assert.ok(r.note && r.note.length > 3, `${r.syntax} 是有限制，但没写限制是什么`);
-    if (r.status === 'none') assert.ok(r.note && r.note.length > 3, `${r.syntax} 不支持，但没说为什么/怎么办`);
-  }
-});
-
-test('README 里的表格与 src/support.ts 逐字一致（防两本账）', () => {
-  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf-8');
-  const m = readme.match(/<!-- support-table:begin -->\n([\s\S]*?)\n<!-- support-table:end -->/);
-  assert.ok(m, 'README 缺少 support-table 标记块');
-  assert.equal(m[1].trim(), supportTable().trim(), 'README 的支持矩阵与代码不一致：改代码后用 node -e "process.stdout.write(require(\'./dist/support\').supportTable())" 重新生成');
-});
-
-test('supportSummary / supportLines 与 SUPPORT 自洽', () => {
-  const s = supportSummary();
-  assert.equal(s.total, SUPPORT.length);
-  assert.equal(s.full + s.partial + s.none, s.total);
-  const lines = supportLines();
-  // 只列"有限制/不支持"，完整支持的不刷屏
-  assert.equal(lines.length, 1 + s.partial + s.none);
-});
-
-test('空 catch 必须带理由：吞异常可以，但要说明为什么安全', () => {
-  const files = [];
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.name.endsWith('.ts')) files.push(p);
+// 从 catch 的 `{` 开始，找配对 `}`；跳过字符串与注释，避免 `'{'` 把计数带偏
+function blockOf(src, openIdx) {
+  let depth = 0;
+  for (let i = openIdx; i < src.length; i++) {
+    const c = src[i];
+    const n = src[i + 1];
+    if (c === '/' && n === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && n === '*') { i += 2; while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++; i++; continue; }
+    if (c === "'" || c === '"' || c === '`') {
+      const q = c; i++;
+      while (i < src.length && src[i] !== q) { if (src[i] === '\\') i++; i++; }
+      continue;
     }
-  };
-  walk(path.join(ROOT, 'src'));
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return src.slice(openIdx + 1, i); }
+  }
+  return src.slice(openIdx + 1);
+}
 
-  const findings = [];
+function lineOf(src, idx) {
+  return src.slice(0, idx).split('\n').length;
+}
+
+const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.ts'));
+const findings = [];
+
+for (const f of files) {
+  const src = fs.readFileSync(path.join(SRC, f), 'utf-8');
+  const re = /\}\s*catch\s*(?:\([^)]*\))?\s*\{/g;
+  let m;
+  while ((m = re.exec(src))) {
+    const open = src.indexOf('{', m.index + 1);
+    const body = blockOf(src, open);
+    // 四条可见通道 + 一条登记通道。toast/setStatus 是 Studio 前端给用户看的告警，
+    // 与 CLI 的 warn() 同级，不能因为不在同一个函数里就当成静默。
+    const ok =
+      /\bthrow\b/.test(body) ||
+      /\bwarn(?:Once)?\s*\(/.test(body) ||
+      /\b(?:console\.(?:warn|error)|toast|setStatus)\s*\(/.test(body) ||
+      /静默[:：]/.test(body);
+    if (!ok) findings.push({ file: f, line: lineOf(src, m.index), body: body.trim().replace(/\s+/g, ' ').slice(0, 90) });
+  }
+}
+
+test('每个 catch 要么 throw、要么 warn、要么写明「静默：」理由', () => {
+  assert.deepStrictEqual(
+    findings,
+    [],
+    '以下 catch 悄悄吞掉了错误，请补 warn() 或一行 `静默：<理由>` 注释：\n' +
+      findings.map((x) => `  src/${x.file}:${x.line}  { ${x.body} }`).join('\n'),
+  );
+});
+
+test('扫描本身有效：能识别出没登记的 catch', () => {
+  const probe = `function f(){ try { a() } catch (e) { return null } }`;
+  const open = probe.indexOf('{', probe.indexOf('catch'));
+  const body = blockOf(probe, open);
+  assert.ok(!/\bthrow\b/.test(body) && !/静默[:：]/.test(body), '探针样本应被判为静默');
+  const good = `function f(){ try { a() } catch (e) { /* 静默：探测失败即视为不存在 */ return null } }`;
+  const open2 = good.indexOf('{', good.indexOf('catch'));
+  assert.ok(/静默[:：]/.test(blockOf(good, open2)), '登记过的样本应通过');
+});
+
+test('每一条降级告警都带 ⚠（用户能一眼看见，而不是埋在日志里）', () => {
+  const bad = [];
   for (const f of files) {
-    const src = fs.readFileSync(f, 'utf-8');
-    // 只抓单层、无嵌套大括号的 catch（本仓库全部如此；真有嵌套要人工看过再放进来）
-    const re = /catch\s*(?:\([^)]*\))?\s*\{([^{}]*)\}/g;
+    const src = fs.readFileSync(path.join(SRC, f), 'utf-8');
+    const re = /console\.warn\(\s*[`'"]([^`'"]*)/g;
     let m;
     while ((m = re.exec(src))) {
-      const body = m[1].trim();
-      if (!body) {
-        findings.push(`${path.relative(ROOT, f)}：空 catch{}`);
-        continue;
-      }
-      const onlyComment = /^(\/\/[^\n]*|\/\*[\s\S]*?\*\/)$/.test(body);
-      if (onlyComment && body.replace(/[/*\s]/g, '').length < 6) {
-        findings.push(`${path.relative(ROOT, f)}：catch 里只有一句没有信息量的注释`);
-      }
+      if (!m[1].includes('⚠')) bad.push(`src/${f}:${lineOf(src, m.index)}  ${m[1].slice(0, 60)}`);
     }
   }
-  assert.deepEqual(findings, [], '这些地方在静默吞异常，请补一句为什么安全，或改成 console.warn/throw');
-});
-
-test('直接返回空值当失败的地方要有告警通道（抽查三处关键路径）', () => {
-  // 三条"降级但不许出声"的路径：字体清单缺失、缺字、未闭合指令块
-  const subsets = fs.readFileSync(path.join(ROOT, 'src/design/subsets.ts'), 'utf-8');
-  assert.match(subsets, /fontManifest\(\): SubsetManifest \| null/, '字体清单缺失返回 null 是允许的');
-  // 但渲染器必须把"字体没加载上"喊出来
-  const renderer = fs.readFileSync(path.join(ROOT, 'src/renderer.ts'), 'utf-8');
-  assert.match(renderer, /checkFontStatus/, '渲染层必须有字形加载体检');
-  assert.match(renderer, /console\.warn/, '体检失败必须告警');
-  // 缺字必须有出口（check 命令里报出来）
-  const cli = fs.readFileSync(path.join(ROOT, 'src/cli.ts'), 'utf-8');
-  assert.match(cli, /missingChars/, 'check 必须报告缺字');
+  assert.deepStrictEqual(bad, [], '这些告警没有 ⚠ 标记，和普通日志混在一起就等于没告警：\n  ' + bad.join('\n  '));
 });

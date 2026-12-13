@@ -1,6 +1,6 @@
 {
   "name": "typoforge",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "确定性图文排版引擎 —— 零 AI、纯规则、可复现，一次创作输出多平台图文卡片",
   "license": "MIT",
   "bin": {
@@ -21,10 +21,20 @@
     "verify": "bash scripts/verify.sh",
     "paper": "node dist/cli.js paper",
     "fonts": "node dist/cli.js fonts --cjk",
-    "fonts:build": "bash scripts/build-fonts.sh"
+    "fonts:build": "bash scripts/build-fonts.sh",
+    "electron": "electron .",
+    "electron:dev": "npm run build && electron .",
+    "dist": "npm run build && electron-builder",
+    "dist:linux": "npm run build && electron-builder --linux",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win",
+    "baseline": "bash scripts/baseline.sh --check",
+    "baseline:write": "bash scripts/baseline.sh --write"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "electron": "^38.8.6",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.7.0"
   },
   "optionalDependencies": {
@@ -62,6 +72,69 @@
     "plugins",
     "examples",
     "README.md",
-    "LICENSE"
-  ]
+    "LICENSE",
+    "templates",
+    "electron"
+  ],
+  "main": "electron/main.js",
+  "build": {
+    "appId": "cn.typoforge.app",
+    "productName": "TypoForge",
+    "copyright": "MIT Licensed",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "themes/**/*",
+      "assets/**/*",
+      "brands/**/*",
+      "plugins/**/*",
+      "templates/**/*",
+      "examples/**/*",
+      "README.md",
+      "LICENSE",
+      "package.json"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/playwright*/**",
+      "node_modules/playwright-core/**"
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Graphics",
+      "icon": "build/icon.png",
+      "maintainer": "TypoForge"
+    },
+    "publish": null
+  },
+  "author": {
+    "name": "javaeer"
+  }
 }

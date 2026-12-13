@@ -177,6 +177,8 @@ export function startMCP(): void {
     try {
       msg = JSON.parse(line);
     } catch {
+      // 静默：stdio 上混进来的非 JSON 行（误打的日志等）直接丢弃；
+      // 往协议流里回一个错误会把客户端的 JSON-RPC 解析带偏
       return;
     }
     const { id, method, params } = msg;
@@ -251,6 +253,7 @@ export function startMCP(): void {
           const r = await callTool(toolName, toolArgs);
           result = { content: [{ type: 'text', text: r.text }], isError: !!r.isError };
         } catch (e: any) {
+          // 静默：异常已转成 isError 响应回给客户端，服务本身不中断
           result = { content: [{ type: 'text', text: e.message || String(e) }], isError: true };
         }
         break;

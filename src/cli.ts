@@ -208,6 +208,7 @@ async function main() {
         });
       } catch (e) {
         console.log = realLog;
+        // 静默：错误进体检表（ok:false + detail），由表格统一展示，不在此处再打印一遍
         rows.push({ name: '渲染通路', ok: false, detail: (e instanceof Error ? e.message : String(e)).split('\n')[0] });
       } finally {
         console.log = realLog;
@@ -429,7 +430,7 @@ async function main() {
     assert(d.ir.blocks.map((b) => b.directive?.kind).join(',') === 'stat,quote,steps', '指令种类正确');
     assert(d.plan.slots.every((s) => s.estimated > 0), '指令块高度可估');
     let guarded = false;
-    try { compileToPlan(':::stat 87%\n说明\n', token, 'x.md'); } catch { guarded = true; }
+    try { compileToPlan(':::stat 87%\n说明\n', token, 'x.md'); } catch { /* 静默：这是断言探针，抛错本身就是期望结果 */ guarded = true; }
     assert(guarded, '未闭合的指令块必须报错');
     console.log('全部自检通过 ✓');
     return;

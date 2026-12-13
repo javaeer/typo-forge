@@ -64,6 +64,17 @@ export function blockPlain(bk: Block): string {
     if (d.kind === 'quote') return ['「' + stripTags(bk.text) + '」', d.value ? '—— ' + d.value : ''].filter(Boolean).join('\n');
     return [d.value, ...d.items.map((x, i) => `${i + 1}. ${stripTags(x)}`)].filter(Boolean).join('\n');
   }
+  if (bk.type === 'deflist' && bk.defList) {
+    let last: string | null = null;
+    return bk.defList.map((it) => {
+      const head = it.term !== last ? `${stripTags(it.term)}\n` : '';
+      last = it.term;
+      return `${head}   ${stripTags(it.def)}`;
+    }).join('\n');
+  }
+  if (bk.type === 'footnotes' && bk.footnotes) {
+    return ['注', ...bk.footnotes.map((n) => `${n.id} ${stripTags(n.text)}`)].join('\n');
+  }
   if (bk.type === 'table' && bk.table) {
     // 纯文本没有表格，就按「列 | 列」逐行还原 —— 至少保住行列关系
     const row = (cells: string[]) => cells.map(stripTags).join(' | ');
@@ -90,12 +101,27 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
     pre: `background:${token.color.fg};color:${token.color.bg};padding:32px;border-radius:${token.radius}px;font-size:${s}px;line-height:1.6;font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 28px;`,
     li: `font-size:${b}px;line-height:${token.type.lineHeight};margin-bottom:14px;`,
     hr: `border:none;border-top:2px solid ${token.color.border};margin:28px 0;`,
+    // 公众号不认 linear-gradient 的半高底线，退回"浅底色块"—— 效果差一点，但不会变成黄底黑字
+    mark: `background:${token.color.accent}2e;color:inherit;padding:0 2px;`,
+    sup: `font-size:.72em;line-height:0;position:relative;top:-.46em;vertical-align:baseline;`,
+    sub: `font-size:.72em;line-height:0;position:relative;bottom:-.22em;vertical-align:baseline;`,
   };
 
   const parts: string[] = [];
+  // 行内标记的"解转义 + 补内联样式"：公众号会剥掉 <style>，所有样式必须写进标签上。
+  // v1.3 起多三条（高亮 / 上标 / 下标），否则复制出去会变成 `&lt;mark&gt;高亮&lt;/mark&gt;` 这种字符串 ——
+  // 那是最糟的一种"支持"：预览里有、粘进编辑器就成乱码。
   const dec = (t: string): string => t
     .replace(/&lt;strong&gt;(.+?)&lt;\/strong&gt;/g, `<strong style="${style.strong}">$1</strong>`)
     .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, `<code style="${style.code}">$1</code>`)
+    // 三条新语法要同时认两种形态：转义过的实体串，和 renderInline 直出的真标签。
+    // 只认一种就会出现"预览里有样式、粘贴后没样式"——两边都算错。
+    .replace(/&lt;mark class=&quot;hl&quot;&gt;|<mark class="hl">/g, `<span style="${style.mark}">`)
+    .replace(/&lt;\/mark&gt;|<\/mark>/g, '</span>')
+    .replace(/&lt;sup&gt;|<sup>/g, `<sup style="${style.sup}">`)
+    .replace(/&lt;\/sup&gt;|<\/sup>/g, '</sup>')
+    .replace(/&lt;sub&gt;|<sub>/g, `<sub style="${style.sub}">`)
+    .replace(/&lt;\/sub&gt;|<\/sub>/g, '</sub>')
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   // 单块渲染器：引用容器的子块要递归调用同一份实现。
   // 另写一套「引用里的表格怎么排」必然与这里漂移，最后就是一个平台两种长相。
@@ -171,6 +197,27 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
           + `<span style="position:absolute;left:0;top:2px;width:36px;height:36px;border-radius:50%;background:${token.color.accent};color:${token.color.bg};font-size:${s}px;line-height:36px;text-align:center;font-weight:700;">${String(i + 1).padStart(2, '0')}</span>`
           + `<span style="font-size:${b}px;line-height:${token.type.lineHeight};">${dec(it)}</span></li>`).join('');
         out.push(`<section style="margin:0 0 32px;">${title}<ol style="list-style:none;padding:0;margin:0;">${lis}</ol></section>`);
+        break;
+      }
+      // 定义式列表：公众号里用「术语 + 缩进正文」表达（dl 会被编辑器拍平）
+      case 'deflist': {
+        const rows = (block.defList || []).map((it, i, arr) => {
+          const first = i === 0 || arr[i - 1].term !== it.term;
+          const head = first
+            ? `<p style="font-size:${b}px;font-weight:700;line-height:1.5;color:${token.color.fg};margin:${i ? 24 : 0}px 0 8px;">${dec(it.term)}</p>`
+            : '';
+          return `${head}<p style="font-size:${Math.round(b * 0.94)}px;line-height:${token.type.lineHeight};color:${token.color.fg};margin:0 0 8px 28px;">${dec(it.def)}</p>`;
+        }).join('');
+        out.push(`<section style="margin:0 0 28px;">${rows}</section>`);
+        break;
+      }
+      // 文末注：一条一行，编号与正文上标对得上
+      case 'footnotes': {
+        const lis = (block.footnotes || []).map((n) =>
+          `<p style="font-size:${s}px;line-height:1.6;color:${token.color.muted};margin:0 0 8px;padding-left:24px;">`
+          + `<span style="color:${token.color.accent};font-weight:700;">${n.id}</span> ${n.text}</p>`).join('');
+        out.push(`<section style="margin:28px 0 0;border-top:1px solid ${token.color.border};padding-top:16px;">`
+          + `<p style="font-size:${s}px;letter-spacing:3px;color:${token.color.muted};margin:0 0 10px;">注</p>${lis}</section>`);
         break;
       }
       default:

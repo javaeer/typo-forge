@@ -1,0 +1,187 @@
+// TypoForge 桌面版主进程（v2.0）
+//
+// 设计取舍（三条都写在文档里，因为都不显然）：
+//
+// ① **不重写渲染层**。窗口里 loadURL 到本地 Studio 服务，而不是把排版逻辑搬进
+//    renderer 进程。理由：Studio 已经是一个完整的原生产物（零构建、无框架），
+//    再维护一套 Electron 专用 UI，等于让"所见即所得"分叉成两份实现。
+//
+// ② **打包不带浏览器内核**。导出 PNG/PDF 仍由 playwright 完成，缺浏览器时
+//    v1.1 的自举逻辑会自己下（进度打在界面上）。代价是首次导出要联网，
+//    好处是安装包从 ~300MB 降到几十 MB。这个取舍在 README 里明写。
+//
+// ③ **工作根落在「文稿/TypoForge」**，不是安装目录（那里通常只读），
+//    也不是 userData（用户找不到自己导出的图）。
+const { app, BrowserWindow, Menu, dialog, shell, clipboard } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+// 打包后 dist/ 在 app.asar 里；asar 内不能写，但读没问题
+const { createStudioServer, setStudioRoot } = require('../dist/studio');
+
+let win = null;
+let server = null;
+
+/** 用户能一眼找到的产物目录 */
+function workRoot() {
+  const base = app.getPath('documents') || app.getPath('userData');
+  const dir = path.join(base, 'TypoForge');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+async function start() {
+  const root = setStudioRoot(workRoot());
+  server = createStudioServer();
+  // 端口 0 = 让系统分配：桌面版和命令行版同时开着也不会抢端口
+  const port = await server.listen(0);
+  return `http://127.0.0.1:${port}/`;
+}
+
+function createWindow(url) {
+  win = new BrowserWindow({
+    width: 1480,
+    height: 960,
+    minWidth: 1080,
+    minHeight: 700,
+    backgroundColor: '#141414',
+    title: 'TypoForge',
+    autoHideMenuBar: process.platform !== 'darwin',
+    webPreferences: {
+      // Studio 是自包含页面（零外部依赖），不需要 node 集成
+      nodeIntegration: false,
+      contextIsolation: true,
+      spellcheck: false,
+    },
+  });
+  win.loadURL(url);
+  // 外链一律走系统浏览器：卡片里的链接点一下就跳走会毁掉编辑现场
+  win.webContents.setWindowOpenHandler(({ url: u }) => {
+    if (/^https?:/.test(u)) shell.openExternal(u);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, u) => {
+    if (!u.startsWith(url)) { e.preventDefault(); if (/^https?:/.test(u)) shell.openExternal(u); }
+  });
+  win.on('closed', () => { win = null; });
+
+  // 冒烟模式：CI 里没有显示器也没有人点按钮，只能自己截一张图证明"真的画出来了"。
+  // 只在显式设置环境变量时生效，正常使用不受影响。
+  if (process.env.TYPEFORGE_SMOKE) {
+    win.webContents.once('did-finish-load', async () => {
+      await new Promise((r) => setTimeout(r, 4000));
+      try {
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(process.env.TYPEFORGE_SMOKE, img.toPNG());
+        const title = await win.webContents.executeJavaScript('document.title');
+        const cards = await win.webContents.executeJavaScript("document.querySelectorAll('.card').length");
+        console.log(`SMOKE_OK title=${title} cards=${cards}`);
+      } catch (e) {
+        console.error('SMOKE_FAIL', e);
+        process.exitCode = 1;
+      }
+      app.quit();
+    });
+  }
+}
+
+function buildMenu(url) {
+  const isMac = process.platform === 'darwin';
+  const tpl = [
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    {
+      label: '文件',
+      submenu: [
+        {
+          label: '打开产物目录',
+          click: () => shell.openPath(path.join(app.getPath('documents'), 'TypoForge', 'output')),
+        },
+        {
+          label: '打开工作目录',
+          click: () => shell.openPath(path.join(app.getPath('documents'), 'TypoForge')),
+        },
+        { type: 'separator' },
+        isMac ? { role: 'close', label: '关闭窗口' } : { role: 'quit', label: '退出' },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '重新载入' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '实际大小' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '全屏' },
+      ],
+    },
+    {
+      label: '帮助',
+      submenu: [
+        {
+          label: '本地服务地址',
+          click: () => {
+            clipboard.writeText(url);
+            dialog.showMessageBox({ message: '已复制本地地址', detail: `${url}\n可以粘到浏览器里打开同一个会话（预览、导出都通用）。` });
+          },
+        },
+        {
+          label: '关于',
+          click: () => {
+            const pkg = require('../package.json');
+            dialog.showMessageBox({
+              message: `TypoForge ${pkg.version}`,
+              detail: '确定性图文排版引擎\n零 AI · 纯规则 · 可复现\n\n产物目录：' + path.join(app.getPath('documents'), 'TypoForge', 'output'),
+            });
+          },
+        },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
+}
+
+// 单实例：第二次点图标时把已有窗口拉到前面，而不是再起一个服务
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+  });
+
+  app.whenReady().then(async () => {
+    let url;
+    try {
+      url = await start();
+    } catch (e) {
+      dialog.showErrorBox('启动失败', String(e && e.message ? e.message : e));
+      app.quit();
+      return;
+    }
+    buildMenu(url);
+    createWindow(url);
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(url); });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+
+  app.on('before-quit', () => {
+    if (server && server.server) server.server.close();
+  });
+}

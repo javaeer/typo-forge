@@ -1,0 +1,14 @@
+# 换行统一 LF：Windows 检出若转成 CRLF，会把 .md 的字节改掉，
+# 结构哈希随之变化 —— 跨平台比对会到处报"不一致"，而根因只是回车符。
+* text=auto eol=lf
+
+# 二进制：不参与换行转换，也不做文本 diff
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
