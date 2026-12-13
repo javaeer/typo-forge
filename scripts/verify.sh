@@ -231,6 +231,27 @@ const b = parseMarkdown("| a | b |\n只是文字").blocks[0];
 process.exit(b.type === "paragraph" ? 0 : 1);
 ' ; then ok "带竖线的普通段落不会被误判成表格"; else echo "  ✗ 表格误判"; exit 1; fi
 
+info "分发形态：doctor 自检 + 空目录下资源可达（全局安装后的两个必过项）"
+if node dist/cli.js doctor >/tmp/tf-doctor.log 2>&1; then
+  ok "doctor 全部通过"
+else
+  echo "  ✗ doctor 未通过："
+  sed 's/^/    /' /tmp/tf-doctor.log
+  exit 1
+fi
+
+# 资源必须跟着包走，不能靠 cwd —— 否则 npm i -g 之后「装成功但一套主题都没有」
+CLI_ABS="$(pwd)/dist/cli.js"
+EMPTY_DIR="$(mktemp -d)"
+if (cd "$EMPTY_DIR" && node "$CLI_ABS" themes 2>/dev/null | grep -q 'editorial'); then
+  ok "空目录下仍能列出内置主题（资源根解析正确）"
+else
+  echo "  ✗ 空目录下找不到主题 —— 全局安装的用户会看到 0 套主题"
+  rm -rf "$EMPTY_DIR"
+  exit 1
+fi
+rm -rf "$EMPTY_DIR"
+
 info "字体检查（影响字形度量与跨机哈希，不影响能否运行）"
 # 注意：此处不可用 grep -q —— 命中即退会让上游 fc-list 收到 SIGPIPE，
 # 在 set -o pipefail 下导致整条管道误判为失败。读完整个流再重定向。

@@ -2,11 +2,13 @@
 // CLI：render / check / selftest / themes
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import { compileAndRender, compileToPlan, loadTheme, resolveToken } from './compiler';
 import { parseMarkdown } from './parser';
 import { supportedPlatforms } from './adapters';
 import { parseChart, chartToSVG, chartHeight } from './chart';
 import { RATIO_PRESETS, PAPER_PRESETS } from './design/catalog';
+import { assetDirs, resolveAsset, searchedHint } from './paths';
 import { ARCHETYPE_IDS, DENSITY_IDS } from './design/recipe';
 
 const args = process.argv.slice(2);
@@ -63,6 +65,7 @@ async function main() {
   typoforge render <file.md> [--theme editorial] [--platform xhs] [-o output]
   typoforge check  <file.md> [--theme editorial]
   typoforge selftest
+  typoforge doctor                # 体检：浏览器 / 字体 / 主题 / 渲染通路
   typoforge themes
   typoforge studio  [--port 4321]
   typoforge mcp                # MCP Server (stdio)
@@ -127,9 +130,102 @@ async function main() {
     return;
   }
 
+  if (cmd === 'doctor') {
+    // 体检：回答「我这台机器到底能不能出图」，不做任何自动下载。
+    // 与 ensureBrowser(false) 配合 —— doctor 是诊断，不是修复。
+    const { ensureBrowser } = require('./bootstrap') as typeof import('./bootstrap');
+    const { listHostFonts } = require('./design/fonts') as typeof import('./design/fonts');
+
+    const rows: { name: string; ok: boolean; detail: string }[] = [];
+
+    const major = parseInt(process.versions.node.split('.')[0], 10);
+    rows.push({
+      name: 'Node.js',
+      ok: major >= 20,
+      detail: `${process.versions.node}${major >= 20 ? '' : '（需要 ≥ 20）'}`,
+    });
+
+    const b = await ensureBrowser(false);
+    rows.push({
+      name: '渲染引擎',
+      ok: b.ok,
+      detail: b.ok
+        ? (b.executablePath || 'playwright 默认位置')
+        : b.reason === 'no-module'
+          ? 'playwright 未安装 —— 执行 npm install -g playwright'
+          : '浏览器未下载 —— 执行 npx playwright install chromium',
+    });
+
+    const fonts = listHostFonts();
+    const cjk = fonts.filter((f) => f.cjk);
+    rows.push({
+      name: '中文字体',
+      ok: cjk.length > 0,
+      detail: `${fonts.length} 族，其中中文 ${cjk.length} 族${cjk.length ? '' : '（会掉字）'}`,
+    });
+
+    // 主题与模板（全局安装后内置主题在包根，不在 cwd）
+    const tdirs = assetDirs('themes');
+    const tplKeys = new Set<string>();
+    let gen = 0;
+    for (const d of tdirs) {
+      for (const f of fs.readdirSync(d).filter((n) => n.endsWith('.json'))) tplKeys.add(f);
+      const g = path.join(d, 'generated');
+      if (fs.existsSync(g)) gen += fs.readdirSync(g).filter((n) => n.endsWith('.json')).length;
+    }
+    rows.push({
+      name: '主题',
+      ok: tplKeys.size > 0,
+      detail: tplKeys.size ? `设计模板 ${tplKeys.size} 套，量产 ${gen} 套` : '未找到 themes/ —— 安装可能不完整',
+    });
+
+    // 真渲染验证：光看路径不算数，能出图才算
+    if (b.ok) {
+      const out = fs.mkdtempSync(path.join(os.tmpdir(), 'typoforge-doctor-'));
+      // 引擎渲染时会打印分页过程，体检报告里混进这些行就没法看了。
+      // 这里临时吞掉 console.log —— 只为一次探针调用，不值得给引擎加 quiet 参数把开关传穿两层。
+      const realLog = console.log;
+      try {
+        console.log = () => {};
+        await compileAndRender('# 体检\n\n渲染通路正常。\n', {
+          theme: 'editorial',
+          platform: 'xhs',
+          outDir: out,
+          source: 'doctor.md',
+        });
+      } catch (e) {
+        console.log = realLog;
+        rows.push({ name: '渲染通路', ok: false, detail: (e instanceof Error ? e.message : String(e)).split('\n')[0] });
+      } finally {
+        console.log = realLog;
+        fs.rmSync(out, { recursive: true, force: true });
+      }
+      if (!rows.some((r) => r.name === '渲染通路')) {
+        rows.push({ name: '渲染通路', ok: true, detail: '1 页测试图已生成' });
+      }
+    }
+
+    console.log('TypoForge 环境体检\n');
+    // 中文占 2 列，padEnd 按字符数算会错位，这里按显示宽度对齐
+    const dispW = (s: string) => [...s].reduce((n, c) => n + (/[\u2e80-\u9fff\uff00-\uff60]/.test(c) ? 2 : 1), 0);
+    const padTo = (s: string, n: number) => s + ' '.repeat(Math.max(0, n - dispW(s)));
+    for (const r of rows) {
+      console.log(`  ${r.ok ? '✓' : '✗'} ${padTo(r.name, 10)} ${r.detail}`);
+    }
+    const bad = rows.filter((r) => !r.ok);
+    console.log();
+    if (bad.length) {
+      console.log(`${bad.length} 项异常。按上面提示处理后重跑 typoforge doctor。`);
+      process.exitCode = 1;
+    } else {
+      console.log('全部正常，可以直接出图。');
+    }
+    return;
+  }
+
   if (cmd === 'studio') {
-    const { startStudio } = require('./studio');
-    startStudio(parseInt(arg('--port', '4321'), 10));
+    const { startStudio } = require('./studio') as typeof import('./studio');
+    await startStudio(parseInt(arg('--port', '4321'), 10), { open: !has('--no-open') });
     return;
   }
 
@@ -170,15 +266,30 @@ async function main() {
   }
 
   if (cmd === 'themes') {
-    const dir = path.resolve(process.cwd(), 'themes');
-    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort() : [];
+    const dirs = assetDirs('themes');
+    if (!dirs.length) {
+      console.log('未找到 themes/ 目录 —— 安装可能不完整，重装 typoforge 试试');
+      return;
+    }
+    const seen = new Set<string>();
+    const files: { name: string; full: string }[] = [];
+    for (const d of dirs) {
+      for (const f of fs.readdirSync(d).filter((n) => n.endsWith('.json')).sort()) {
+        if (seen.has(f)) continue;
+        seen.add(f);
+        files.push({ name: f, full: path.join(d, f) });
+      }
+    }
     console.log('设计模板：');
-    files.forEach((f) => {
-      const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8'));
-      console.log(`  · ${t.id.padEnd(12)} ${t.name}`);
-    });
-    const gen = path.join(dir, 'generated');
-    const genFiles = fs.existsSync(gen) ? fs.readdirSync(gen).filter((f) => f.endsWith('.json')).sort() : [];
+    for (const { full } of files) {
+      const t = JSON.parse(fs.readFileSync(full, 'utf-8'));
+      console.log(`  · ${String(t.id).padEnd(12)} ${t.name}`);
+    }
+    const genFiles: string[] = [];
+    for (const d of dirs) {
+      const gen = path.join(d, 'generated');
+      if (fs.existsSync(gen)) genFiles.push(...fs.readdirSync(gen).filter((f) => f.endsWith('.json')).sort());
+    }
     if (genFiles.length) {
       console.log(`\n量产主题：${genFiles.length} 套（themes/generated/，gen-themes.sh 生成）`);
       console.log(`  用 --theme generated/<文件名> 引用，例如：--theme generated/${path.basename(genFiles[0], '.json')}`);

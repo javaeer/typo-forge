@@ -3,6 +3,7 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
+import { spawn } from 'child_process';
 import { compileAndRender, compileToPlan, loadTheme } from './compiler';
 import { buildHTML } from './renderer';
 import { platformInfo } from './platforms/registry';
@@ -14,6 +15,7 @@ import { ARCHETYPE_IDS, DENSITY_IDS } from './design/recipe';
 import { listBrands, validateTheme } from './ecosystem';
 import { normalizeState, stateToOptions, stateToCli, summarize, StudioState, MD_SNIPPETS } from './studio-options';
 import { zipDir } from './zip';
+import { assetDirs } from './paths';
 
 const ROOT = process.cwd();
 const OUT_ROOT = path.join(ROOT, 'output');
@@ -71,18 +73,29 @@ function hostFamilies(): { family: string; cjk: boolean }[] {
 }
 
 function themeFiles(): { key: string; group: 'template' | 'generated' }[] {
-  const dir = path.join(ROOT, 'themes');
-  if (!fs.existsSync(dir)) return [];
+  // 全局安装后内置主题在包根下，不在 cwd —— 必须走 assetDirs（见 paths.ts）
+  const dirs = assetDirs('themes');
+  if (!dirs.length) return [];
+  const seen = new Set<string>();
   const out: { key: string; group: 'template' | 'generated' }[] = [];
-  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) {
-    out.push({ key: path.basename(f, '.json'), group: 'template' });
+  for (const dir of dirs) {
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) {
+      const key = path.basename(f, '.json');
+      if (seen.has(key)) continue; // 用户目录同名主题覆盖内置
+      seen.add(key);
+      out.push({ key, group: 'template' });
+    }
   }
   // themes/generated 是 gen-themes.sh 的量产产物（5 原型 × 5 密度 × N 色相）。
   // key 带 generated/ 前缀，loadTheme 拼 themes/<key>.json 正好命中。
-  const gen = path.join(dir, 'generated');
-  if (fs.existsSync(gen)) {
+  for (const dir of dirs) {
+    const gen = path.join(dir, 'generated');
+    if (!fs.existsSync(gen)) continue;
     for (const f of fs.readdirSync(gen).filter((n) => n.endsWith('.json')).sort()) {
-      out.push({ key: `generated/${path.basename(f, '.json')}`, group: 'generated' });
+      const key = path.basename(f, '.json');
+      if (seen.has(`generated/${key}`)) continue;
+      seen.add(`generated/${key}`);
+      out.push({ key: `generated/${key}`, group: 'generated' });
     }
   }
   return out;
@@ -979,23 +992,86 @@ export function createStudioServer(): StudioServer {
   return {
     server,
     listen(port: number) {
-      return new Promise((resolve) => {
-        server.listen(port, () => {
+      // 端口占用时必须 reject，否则 Promise 永远挂着、进程静默不动 —— 用户看到的是「启动没反应」
+      return new Promise<number>((resolve, reject) => {
+        const onError = (e: NodeJS.ErrnoException) => {
+          server.removeListener('listening', onListening);
+          reject(e);
+        };
+        const onListening = () => {
+          server.removeListener('error', onError);
           const addr = server.address();
           resolve(typeof addr === 'object' && addr ? addr.port : port);
-        });
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        server.listen(port);
       });
     },
   };
 }
 
-export function startStudio(port = 4321): void {
+/** 用系统默认浏览器打开；失败不要紧，调用方已经打印了可点链接 */
+function openExternal(url: string): void {
+  const [cmd, args] =
+    process.platform === 'darwin'
+      ? ['open', [url]]
+      : process.platform === 'win32'
+        ? ['cmd', ['/c', 'start', '', url]]
+        : ['xdg-open', [url]];
+  try {
+    const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+    child.on('error', () => { /* 无 xdg-open 的极简系统，忽略 */ });
+    child.unref();
+  } catch {
+    /* 忽略：链接已打印 */
+  }
+}
+
+/** 端口顺延：4321 被占就试 4322，最多 10 次（施工图 §21.3） */
+const PORT_RETRY = 10;
+
+export async function startStudio(port = 4321, opts: { open?: boolean } = {}): Promise<void> {
   const { listen } = createStudioServer();
-  listen(port).then((actual) => {
-    console.log(`TypoForge Studio 已启动 → http://localhost:${actual}`);
-    console.log('参数台：画幅 / 纸张 / 配色 / 字体 / 版式 · 右上「导出产物」支持单文件与 zip 打包');
-    console.log('按 Ctrl+C 停止');
-  });
+
+  let actual = -1;
+  let lastErr: unknown = null;
+  for (let i = 0; i < PORT_RETRY; i++) {
+    try {
+      actual = await listen(port + i);
+      lastErr = null;
+      break;
+    } catch (e) {
+      lastErr = e;
+      if ((e as NodeJS.ErrnoException)?.code !== 'EADDRINUSE') throw e;
+    }
+  }
+  if (lastErr || actual < 0) {
+    console.error(`[studio] ${port}–${port + PORT_RETRY - 1} 端口都被占用，请用 --port 指定其他端口`);
+    process.exitCode = 1;
+    return;
+  }
+
+  const url = `http://localhost:${actual}`;
+  console.log(`TypoForge Studio 已启动 → ${url}`);
+  if (actual !== port) console.log(`（${port} 被占用，已自动改用 ${actual}）`);
+  console.log('参数台：画幅 / 纸张 / 配色 / 字体 / 版式 · 右上「导出产物」支持单文件与 zip 打包');
+  console.log('按 Ctrl+C 停止');
+
+  // 只做检测提示，不在这里下载 —— 下载推迟到第一次真正出图（施工图坑 21-b）
+  try {
+    const { ensureBrowser } = require('./bootstrap') as typeof import('./bootstrap');
+    const st = await ensureBrowser(false);
+    if (!st.ok) {
+      console.log('');
+      console.log('⚠ 尚未检测到渲染引擎。第一次预览会自动下载 Chromium（约 150MB，需几分钟），');
+      console.log('  也可以先手动执行：npx playwright install chromium');
+    }
+  } catch {
+    /* 检测失败不影响启动 */
+  }
+
+  if (opts.open !== false) openExternal(url);
 }
 
 // 供测试使用

@@ -6,6 +6,37 @@
 
 ## 快速开始
 
+**普通使用者（不需要会 Node）**
+
+```bash
+npm i -g typoforge
+typoforge studio      # 自动打开浏览器，直接写、直接出图
+```
+
+装完第一次出图时，如果本机没有渲染引擎，会**自动下载 Chromium**（约 150MB，只需一次）。不想自动下载可以先用系统 Chrome：
+
+```bash
+export PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome
+```
+
+拿到新机器不确定能不能用，先体检：
+
+```bash
+typoforge doctor
+```
+
+```
+TypoForge 环境体检
+
+  ✓ Node.js    22.22.3
+  ✓ 渲染引擎   /root/.cache/ms-playwright/chromium_headless_shell-1248/...
+  ✓ 中文字体   241 族，其中中文 16 族
+  ✓ 主题       设计模板 9 套，量产 205 套
+  ✓ 渲染通路   1 页测试图已生成
+```
+
+**从源码开发**
+
 ```bash
 pnpm install
 pnpm build
@@ -14,6 +45,8 @@ pnpm demo:all    # 全能力样张（文字/语法/图片/图表/指令块）→
 pnpm studio      # 启动可视化编辑器 → http://localhost:4321
 pnpm chart       # 图表引擎样稿出图 → out-chart/
 ```
+
+`studio` 的端口被占用时会自动顺延（4321 → 4322 …），并打印实际地址。加 `--no-open` 可阻止自动打开浏览器。
 
 一键自检（环境 → 编译 → 四平台双次渲染确定性，跨平台）：
 

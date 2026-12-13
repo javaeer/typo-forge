@@ -8,6 +8,7 @@ import { buildPlan } from './layout';
 import { dispatch, buildManifest, Platform } from './adapters';
 import { loadPlugins } from './plugin';
 import { loadBrand, applyBrand } from './ecosystem';
+import { resolveAsset, searchedHint } from './paths';
 import { registerAllPlatforms } from './platforms';
 import { applyOverrides, ApplyOptions } from './design/override';
 import { inlineImage, assertLocalImage } from './assets';
@@ -28,10 +29,14 @@ export function resolveToken(opts: ApplyOptions & { theme: string; brand?: strin
 
 export function loadTheme(idOrPath: string, brand?: string): DesignToken {
   const direct = path.resolve(idOrPath);
+  // 主题可能来自三处：显式路径 / 用户项目里的 themes/ / 包内置 themes/
+  // 全局安装后 cwd 是用户目录，内置主题只能在包根下找到（见 paths.ts）
   const file = fs.existsSync(direct) && fs.statSync(direct).isFile()
     ? direct
-    : path.resolve(process.cwd(), 'themes', `${idOrPath}.json`);
-  if (!fs.existsSync(file)) throw new Error(`找不到主题：${idOrPath}`);
+    : resolveAsset('themes', `${idOrPath}.json`);
+  if (!file) {
+    throw new Error(`找不到主题：${idOrPath}\n${searchedHint('themes', `${idOrPath}.json`)}`);
+  }
   const token = JSON.parse(fs.readFileSync(file, 'utf-8')) as DesignToken;
   return brand ? applyBrand(token, loadBrand(brand)) : token;
 }

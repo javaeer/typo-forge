@@ -3,6 +3,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { Block, Annotation } from './types';
+import { assetDirs } from './paths';
 
 export interface Plugin {
   name: string;
@@ -11,24 +12,32 @@ export interface Plugin {
 }
 
 export function pluginsDir(): string {
-  return path.resolve(process.cwd(), 'plugins');
+  // 同 themes：用户项目里的 plugins/ 优先，包内置的兜底
+  return assetDirs('plugins')[0] || path.resolve(process.cwd(), 'plugins');
 }
 
 export function loadPlugins(): Plugin[] {
-  const dir = pluginsDir();
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir)
-    .filter((f) => f.endsWith('.js'))
-    .map((f) => {
+  const seen = new Set<string>();
+  const files: string[] = [];
+  for (const dir of assetDirs('plugins')) {
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.js'))) {
+      if (seen.has(f)) continue; // 用户目录同名插件覆盖内置
+      seen.add(f);
+      files.push(path.join(dir, f));
+    }
+  }
+  return files
+    .map((full) => {
       try {
-        const mod = require(path.join(dir, f));
+        const mod = require(full);
+        const f = path.basename(full);
         if (!mod.name || (typeof mod.onAnnotate !== 'function' && typeof mod.onVariant !== 'function')) {
           console.warn(`  ⚠ 插件 ${f} 不符合契约（需 name + onAnnotate/onVariant），已跳过`);
           return null;
         }
         return mod as Plugin;
       } catch (e: any) {
-        console.warn(`  ⚠ 插件 ${f} 加载失败：${e.message}，已跳过`);
+        console.warn(`  ⚠ 插件 ${path.basename(full)} 加载失败：${e.message}，已跳过`);
         return null;
       }
     })

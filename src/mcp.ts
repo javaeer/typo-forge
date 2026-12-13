@@ -4,6 +4,7 @@
 import * as readline from 'readline';
 import * as fs from 'fs';
 import * as path from 'path';
+import { assetDirs } from './paths';
 import { compileToPlan, compileAndRender, loadTheme } from './compiler';
 import { buildHTML } from './renderer';
 import { supportedPlatforms } from './adapters';
@@ -91,13 +92,16 @@ async function silent<T>(fn: () => Promise<T>): Promise<T> {
 async function callTool(name: string, args: Record<string, unknown>): Promise<{ text: string; isError?: boolean }> {
   switch (name) {
     case 'typoforge_themes': {
-      const dir = path.resolve(process.cwd(), 'themes');
-      const list = fs.existsSync(dir)
-        ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => {
-            const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8'));
-            return { id: t.id, name: t.name };
-          })
-        : [];
+      const seen = new Set<string>();
+      const list: { id: string; name: string }[] = [];
+      for (const d of assetDirs('themes')) {
+        for (const f of fs.readdirSync(d).filter((n) => n.endsWith('.json'))) {
+          if (seen.has(f)) continue;
+          seen.add(f);
+          const t = JSON.parse(fs.readFileSync(path.join(d, f), 'utf-8'));
+          list.push({ id: t.id, name: t.name });
+        }
+      }
       return { text: JSON.stringify(list, null, 2) };
     }
     case 'typoforge_preview': {

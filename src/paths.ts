@@ -1,0 +1,53 @@
+// 资源根解析：区分「用户的东西」和「包内置的东西」
+//
+// 为什么需要这一层：
+//   全局安装后 `npm i -g typoforge`，用户在任意目录运行，process.cwd() 是他的项目目录，
+//   而 themes/ brands/ plugins/ 跟着包一起装在 node_modules/typoforge 下面。
+//   只用 cwd 去找，结果是「装成功了但一套主题都没有」—— v1.0 实测就到了这个坑里：
+//     $ typoforge doctor
+//       ✗ 主题  设计模板 0 套，量产 0 套
+//     $ typoforge render a.md
+//       出错：找不到主题：editorial
+//
+// 优先级（顺序即语义）：
+//   1. 当前工作目录 —— 用户在自己项目里放同名目录，可以覆盖内置主题，这是既有能力
+//   2. 包安装根目录 —— 全局安装后唯一定位方式
+import * as fs from 'fs';
+import * as path from 'path';
+
+/**
+ * 包安装根目录：dist/ 的上一级。
+ * 源码运行时是仓库根，全局安装后是 node_modules/typoforge。
+ */
+export function packageRoot(): string {
+  return path.resolve(__dirname, '..');
+}
+
+/**
+ * 某类资源的候选目录，按优先级排列，已过滤掉不存在的。
+ * 调用方要按顺序遍历，先命中的优先。
+ */
+export function assetDirs(kind: 'themes' | 'brands' | 'plugins' | 'templates'): string[] {
+  const cwd = path.resolve(process.cwd(), kind);
+  const builtin = path.resolve(packageRoot(), kind);
+  const out: string[] = [];
+  if (fs.existsSync(cwd)) out.push(cwd);
+  if (builtin !== cwd && fs.existsSync(builtin)) out.push(builtin);
+  return out;
+}
+
+/** 在候选目录里找第一个存在的文件；都没有返回 undefined */
+export function resolveAsset(kind: 'themes' | 'brands' | 'plugins' | 'templates', rel: string): string | undefined {
+  for (const d of assetDirs(kind)) {
+    const p = path.join(d, rel);
+    if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
+  }
+  return undefined;
+}
+
+/** 找资源时到底看过哪些地方 —— 报错时列出，省得用户瞎猜 */
+export function searchedHint(kind: string, rel: string): string {
+  const dirs = assetDirs(kind as 'themes');
+  const list = dirs.length ? dirs.map((d) => path.join(d, rel)) : [path.resolve(process.cwd(), kind, rel), path.resolve(packageRoot(), kind, rel)];
+  return `  查找过：${list.join(' / ')}`;
+}

@@ -27,3 +27,5 @@ run1-*/
 run2-*/
 .showcase/
 .studio/
+typoforge-*.tgz
+.cache/

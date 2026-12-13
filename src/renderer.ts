@@ -1,6 +1,9 @@
 // ⑤ 渲染层：HTML 生成 + Playwright 截图 + 防溢出重试
 // 核心保证：同输入同输出、零乱码、零溢出。
-import { chromium, Page } from 'playwright';
+//
+// playwright 只在类型层静态引用；运行时走 bootstrap 的动态 import。
+// 原因：它在 optionalDependencies，受限网络下可能装不上，静态 import 会让整个模块加载期就崩。
+import type { Page } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
 import { LayoutSlot, DesignToken, LayoutRecipe, ListItem } from './types';
@@ -9,6 +12,7 @@ import { defaultRecipe, densityMultiplier } from './design/recipe';
 import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics } from './layout';
 import { paperCSS } from './design/paper';
 import { fontStack } from './design/fonts';
+import { ensureBrowser, loadPlaywright, BrowserUnavailableError } from './bootstrap';
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -412,51 +416,23 @@ async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: Desig
   console.warn(`  ⚠ 第 ${pageNo} 页在 ${max} 次降级后仍偏密，建议拆分内容`);
 }
 
-// 自动发现可用的 Chromium：环境变量 → Playwright 自带 → 缓存目录扫描（跨平台）
-function findChromium(): string | undefined {
-  if (process.env.PLAYWRIGHT_CHROMIUM_PATH && fs.existsSync(process.env.PLAYWRIGHT_CHROMIUM_PATH)) {
-    return process.env.PLAYWRIGHT_CHROMIUM_PATH;
-  }
-  // Playwright 期望的默认路径（标准 playwright install 后必然命中）
-  try {
-    const expected = chromium.executablePath();
-    if (fs.existsSync(expected)) return expected;
-  } catch { /* ignore */ }
-  // 扫描缓存里已安装的其他版本（应对版本错配）
-  const home = process.env.HOME || '/root';
-  const cache = process.platform === 'darwin'
-    ? path.join(home, 'Library', 'Caches', 'ms-playwright')
-    : path.join(home, '.cache', 'ms-playwright');
-  if (fs.existsSync(cache)) {
-    const dirs = fs.readdirSync(cache).sort().reverse();
-    // 每个平台的候选相对路径（headless shell 优先）
-    const rels = process.platform === 'darwin'
-      ? [
-          'chrome-headless-shell-mac-arm64/chrome-headless-shell',
-          'chrome-headless-shell-mac-x64/chrome-headless-shell',
-          'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
-        ]
-      : [
-          'chrome-headless-shell-linux64/chrome-headless-shell',
-          'chrome-linux/chrome',
-          'chrome-linux64/chrome',
-        ];
-    for (const d of dirs) {
-      if (!d.startsWith('chromium')) continue;
-      for (const r of rels) {
-        const c = path.join(cache, d, ...r.split('/'));
-        if (fs.existsSync(c)) return c;
-      }
-    }
-  }
-  return undefined;
-}
-
+/**
+ * 启动浏览器。缺引擎时由 bootstrap 负责「检测 → 引导 → 下载 → 重试」，
+ * 这里只做一件事：拿到一个可用的 browser。
+ *
+ * 注意：这个函数是**整个程序里唯一会触发自动下载**的地方，且只在真正要出图时被调用。
+ * `typoforge studio` 启动不会走到这里 —— 用户只是想看界面时，不该被迫等三分钟（施工图坑 21-b）。
+ */
 export async function launchBrowser() {
-  const execPath = findChromium();
-  return chromium.launch({
+  const status = await ensureBrowser();
+  if (!status.ok) throw new BrowserUnavailableError(status);
+
+  const pw = await loadPlaywright();
+  if (!pw) throw new BrowserUnavailableError({ ok: false, reason: 'no-module', message: 'playwright 不可用' });
+
+  return pw.chromium.launch({
     headless: true,
-    ...(execPath ? { executablePath: execPath } : {}),
+    ...(status.executablePath ? { executablePath: status.executablePath } : {}),
   });
 }
 

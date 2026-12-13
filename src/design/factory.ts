@@ -1,6 +1,7 @@
 // 主题工厂（施工图 §4.3 / §4.4）—— 一行配方派生一套主题，200 套 = 200 行配置
 import * as fs from 'fs';
 import * as path from 'path';
+import { resolveAsset, searchedHint } from '../paths';
 import { DesignToken, ThemeRecipe, LayoutRecipe } from '../types';
 import { deriveRecipe, defaultRecipe, validateRecipe, densityMultiplier } from './recipe';
 import { derivePalette, ensureContrast } from './color';
@@ -63,10 +64,10 @@ export function buildTheme(recipe: ThemeRecipe, base?: DesignToken): DesignToken
   return token;
 }
 
-// 加载母版（themes/base.json）
+// 加载母版（themes/base.json）—— 可能在用户项目里，也可能在包内置目录
 export function loadBase(): DesignToken {
-  const file = path.resolve(process.cwd(), 'themes', 'base.json');
-  if (!fs.existsSync(file)) throw new Error('找不到母版 themes/base.json');
+  const file = resolveAsset('themes', 'base.json');
+  if (!file) throw new Error(`找不到母版 themes/base.json\n${searchedHint('themes', 'base.json')}`);
   return JSON.parse(fs.readFileSync(file, 'utf-8')) as DesignToken;
 }
 

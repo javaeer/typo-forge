@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { DesignToken } from './types';
+import { assetDirs, resolveAsset, searchedHint } from './paths';
 
 const PACKAGE_VERSION = 1;
 
@@ -18,15 +19,22 @@ export function checksum(obj: unknown): string {
 }
 
 export function themesDir(): string {
-  return path.resolve(process.cwd(), 'themes');
+  // 单路径版本：给需要"一个目录"的老调用方用；多目录合成请用 assetDirs('themes')
+  return assetDirs('themes')[0] || path.resolve(process.cwd(), 'themes');
 }
 
 export function listThemes(): DesignToken[] {
-  const dir = themesDir();
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
-    .map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')) as DesignToken);
+  const seen = new Set<string>();
+  const out: DesignToken[] = [];
+  // 用户项目里的 themes/ 优先，同名文件覆盖内置的（assetDirs 已按优先级排序）
+  for (const dir of assetDirs('themes')) {
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.json'))) {
+      if (seen.has(f)) continue;
+      seen.add(f);
+      out.push(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')) as DesignToken);
+    }
+  }
+  return out;
 }
 
 // 校验主题契约完整性
@@ -97,20 +105,27 @@ export interface BrandAsset {
 }
 
 export function brandsDir(): string {
-  return path.resolve(process.cwd(), 'brands');
+  return assetDirs('brands')[0] || path.resolve(process.cwd(), 'brands');
 }
 
 export function listBrands(): BrandAsset[] {
-  const dir = brandsDir();
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
-    .map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')) as BrandAsset);
+  const seen = new Set<string>();
+  const out: BrandAsset[] = [];
+  for (const dir of assetDirs('brands')) {
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.json'))) {
+      if (seen.has(f)) continue;
+      seen.add(f);
+      out.push(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')) as BrandAsset);
+    }
+  }
+  return out;
 }
 
 export function loadBrand(id: string): BrandAsset {
-  const file = path.join(brandsDir(), `${id}.json`);
-  if (!fs.existsSync(file)) throw new Error(`找不到品牌资产：${id}`);
+  const file = resolveAsset('brands', `${id}.json`);
+  if (!file) {
+    throw new Error(`找不到品牌资产：${id}\n${searchedHint('brands', `${id}.json`)}`);
+  }
   return JSON.parse(fs.readFileSync(file, 'utf-8')) as BrandAsset;
 }
 
