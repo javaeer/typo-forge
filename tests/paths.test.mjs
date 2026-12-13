@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -101,10 +101,15 @@ test('资源根：CLI 在空 cwd 下能列出主题（端到端）', () => {
 test('资源根：doctor 在空 cwd 下主题一项为通过', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-doc-'));
   try {
-    const out = execFileSync(process.execPath, [path.join(ROOT, 'dist', 'cli.js'), 'doctor'], {
+    // 用 spawnSync 而不是 execFileSync：doctor 只要有**任何**一项异常（比如这台机器没装浏览器）
+    // 就以非零码退出，execFileSync 会直接抛——于是这条本该只验"主题"的用例，
+    // 变成了"必须装好了浏览器"，在 CI 与干净的机器上必挂。
+    // 这是 v0.6 起 13 次 CI 全红的直接原因（test job 故意不装浏览器）。
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'dist', 'cli.js'), 'doctor'], {
       cwd: tmp,
       encoding: 'utf-8',
     });
+    const out = r.stdout || '';
     const line = out.split('\n').find((l) => l.includes('主题')) || '';
     assert.match(line, /✓/, `主题一项应通过，实际：${line.trim()}`);
     assert.match(line, /设计模板 \d+ 套/, `应报出模板数量，实际：${line.trim()}`);
