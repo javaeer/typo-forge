@@ -90,6 +90,15 @@ jobs:
           echo "元数据就绪：$F"
           head -5 "$F"
 
+          # 元数据里的 url/path 必须与实际资产名逐字一致，否则更新器按名字下载会 404。
+          # 历史坑：默认 artifactName 含空格（"TypoForge Setup 2.1.0.exe"），
+          # 元数据写成连字符、GitHub 资产名变成点号，两边对不上，Windows 更新永久失效。
+          # 三个平台都校验，别等 mac/linux 也踩了才补。
+          for URL in $(grep -E '^  - url:|^path:' "$F" | awk '{print $NF}'); do
+            [ -f "release/$URL" ] || { echo "::error::元数据引用了不存在的资产 $URL（文件名标准化不一致？）"; exit 1; }
+            echo "  资产对得上：$URL"
+          done
+
   # 老系统专用包：Electron 32（Chromium 128）是最后一个支持 macOS 10.15 的大版本，
   # 33 起要求 macOS 11。主包继续用当前的 Electron，这条通道只为 10.15–11.x 的机器存在。
   # 版本号钉在 electron-builder.legacy.cjs 里，不在这里传参 —— 免得两处不一致。

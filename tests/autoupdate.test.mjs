@@ -68,6 +68,18 @@ test('主包配置：publish 指向 GitHub，且不含渠道标记', () => {
   assert.notEqual(pkg.typoForgeChannel, 'legacy', '源码 package.json 不该带 legacy 标记');
 });
 
+test('Windows 产物名不含空格——否则元数据与资产名对不上导致更新 404', () => {
+  const pkg = require(path.join(root, 'package.json'));
+  // electron-builder 把 artifactName 里的空格在 latest.yml 写成连字符、GitHub 资产名写成点号，
+  // 两边标准化不一致 → 更新器按 url 下载时 404。唯一解法就是产物名本身不含空格。
+  for (const key of ['win', 'nsis']) {
+    const name = pkg.build[key].artifactName;
+    assert.ok(name, `${key} 必须显式指定 artifactName`);
+    assert.equal(name.includes(' '), false, `${key} 的 artifactName 不能含空格：${name}`);
+  }
+  assert.match(pkg.build.nsis.artifactName, /TypoForge-Setup-\$\{version\}/);
+});
+
 test('legacy 配置：断源 + 渠道标记双保险', () => {
   const cfg = require(path.join(root, 'electron-builder.legacy.cjs'));
   assert.equal(cfg.publish, null, 'legacy 不该生成更新元数据');
