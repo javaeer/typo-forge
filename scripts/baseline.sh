@@ -43,7 +43,7 @@ for d in "${DOCS[@]}"; do
     echo "----- examples/$d.md 渲染输出 -----" >&2
     tail -n 40 "$log" >&2
     echo "----------------------------------" >&2
-    fail "渲染失败：examples/$d.md（平台 $PLATFORM / 主题 $THEME）"
+    fail "渲染失败：examples/${d}.md（平台 ${PLATFORM} / 主题 ${THEME}）"
   fi
   # 两个哈希脚本都可能失败；不用 `read <<<` 掩盖退出码
   hd=$(node scripts/hashdir.mjs "$dir") || fail "hashdir 失败：$d"
@@ -62,13 +62,13 @@ printf '%s\n' "$rows"
 
 case "${1:-}" in
   --check)
-    [ -f "$BASEFILE" ] || fail "缺少 $BASEFILE，先跑 --write"
+    [ -f "$BASEFILE" ] || fail "缺少 ${BASEFILE}，先跑 --write"
     # 结构层永远要比；像素层只在显式要求时比（同平台逐字节）
     cutf=1,2,3
     label="页数+结构"
     if [ "${2:-}" = "--pixels" ]; then cutf=1,2,3,4; label="页数+结构+像素"; fi
     if diff -u <(cut -d'|' -f"$cutf" "$BASEFILE") <(printf '%s' "$rows" | cut -d'|' -f"$cutf") >/tmp/baseline.diff 2>&1; then
-      echo "✓ 基线一致（${#DOCS[@]} 份文档 · $PLATFORM/$THEME · $label）"
+      echo "✓ 基线一致（${#DOCS[@]} 份文档 · ${PLATFORM}/${THEME} · ${label}）"
     else
       echo "✗ 基线不一致：" >&2
       cat /tmp/baseline.diff >&2

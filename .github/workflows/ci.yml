@@ -129,6 +129,9 @@ jobs:
           set -o pipefail
           node dist/cli.js doctor || true
           bash scripts/baseline.sh --check 2>&1 | tee /tmp/baseline.log
+          # 只看退出码不够：macOS 上脚本曾死在最后的 echo 上、退出码却传不出去，
+          # 于是 CI 绿着、比对其实没走完。断言输出里有"基线一致"，绿才算真的验过。
+          grep -q "基线一致" /tmp/baseline.log
 
       - name: 同平台双次渲染像素一致
         shell: bash

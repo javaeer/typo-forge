@@ -31,7 +31,7 @@ for q in "Noto Serif CJK SC" "Noto Sans CJK SC" "Noto Sans Mono"; do
   f=$(fc-match -f '%{file}' "$q" 2>/dev/null || true)
   case "$f" in
     *Noto*CJK*.ttc|*Noto*Mono*.ttf|*noto*CJK*) : ;;
-    *) echo "  ⚠ 未找到 $q（fc-match 得到：$f）"; MISSING=1 ;;
+    *) echo "  ⚠ 未找到 ${q}（fc-match 得到：${f}）"; MISSING=1 ;;
   esac
 done
 if [ "$MISSING" = "1" ]; then

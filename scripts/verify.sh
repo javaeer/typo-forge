@@ -364,9 +364,11 @@ echo "    $RT_OUT"
 info "16/16 跨平台基线（页数 + 结构哈希）"
 # 两把尺子（§28.3）：结构哈希跨平台必须一致，像素哈希只在同平台逐字节比。
 # 这里比的是「页数 + 结构」—— 分页决策变了要立刻知道，光栅化差异不该拦人。
-if bash scripts/baseline.sh --check >/dev/null 2>&1; then
+# 输出留下来断言内容：退出码可能被管道或脚本自身问题吞掉，绿着不等于验过
+if bl=$(bash scripts/baseline.sh --check 2>&1) && printf '%s' "$bl" | grep -q "基线一致"; then
   ok "6 份文档页数与结构哈希与基线一致（tests/baseline-v2.txt）"
 else
+  printf '%s\n' "${bl:-（无输出）}" | tail -20
   echo "  ✗ 基线不一致，跑 bash scripts/baseline.sh --check 看差异"; exit 1
 fi
 
