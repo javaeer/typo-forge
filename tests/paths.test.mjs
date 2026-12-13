@@ -45,7 +45,14 @@ test('资源根：cwd 优先于包内置（用户可覆盖）', () => {
     );
     process.chdir(tmp);
     const dirs = assetDirs('themes');
-    assert.equal(dirs[0], path.join(tmp, 'themes'), 'cwd 的 themes 必须排第一');
+    // 比 realpath 而不是比字符串：macOS 的 tmpdir 是 /var/folders/...，
+    // 而 process.cwd() 走 getcwd() 拿到的是物理路径 /private/var/folders/...，
+    // 同一个目录两种写法。这条用例要证明的是「cwd 排第一」，不是「字符串长什么样」。
+    assert.equal(
+      fs.realpathSync(dirs[0]),
+      fs.realpathSync(path.join(tmp, 'themes')),
+      'cwd 的 themes 必须排第一'
+    );
     assert.ok(resolveAsset('themes', 'mine.json'), '应命中用户自己的主题');
     // 同时内置主题仍然可达（第二个候选目录）
     assert.ok(resolveAsset('themes', 'editorial.json'), '内置主题不能被用户目录挡住');

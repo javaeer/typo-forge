@@ -137,6 +137,5 @@
   },
   "author": {
     "name": "javaeer"
-  },
-  "packageManager": "pnpm@12.16.1"
+  }
 }
