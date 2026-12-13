@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const { parseMarkdown } = require('../dist/parser');
 const { compileToPlan, loadTheme } = require('../dist/compiler');
 const { buildHTML } = require('../dist/renderer');
-const { estimateHeight, decideVariant, splitStat, statMetrics, quoteMetrics, stepsMetrics } = require('../dist/layout');
+const { estimateHeight, decideVariant, splitStat, statMetrics, quoteMetrics, stepsMetrics, slotGap, wrapLines } = require('../dist/layout');
 const { patchBlock, blockToEditable, editableBlocks } = require('../dist/binding');
 const { adaptWechat, adaptX } = require('../dist/adapters');
 
@@ -84,18 +84,17 @@ test('版式：变体由指令种类决定，不依赖语义标注', () => {
   assert.deepEqual(dirs.map((b) => decideVariant(b)), ['stat', 'quote-hero', 'steps']);
 });
 
-test('估算=实绘：高度由 metrics 推出，只多出半格底部留白', () => {
+test('估算=实绘：高度由 metrics 推出，末尾只加一个块间距', () => {
   const token = loadTheme('editorial');
-  const pad = token.space.cardPadding;
-  const cw = token.canvas.width - pad * 2;
   const [small, , body, , , title] = token.type.scale;
+  const gap = slotGap(token);
 
   const stat = { id: 'x', type: 'directive', text: '读者只给第一屏三秒', directive: { kind: 'stat', value: '87%', label: '读者只给第一屏三秒', note: '来源：n=1200', items: [] } };
   const m = statMetrics(token);
   assert.equal(m.numSize, Math.round(title * 1.35));
   const expect = m.padTop + m.numSize * m.numLH + m.gapTop
-    + Math.ceil(11 / Math.floor(cw / m.labelSize)) * m.labelSize * m.labelLH
-    + m.gapNote + m.noteSize * m.noteLH + pad * 0.5;
+    + wrapLines(stat.directive.label, m.labelSize, token.canvas.width - token.space.cardPadding * 2) * m.labelSize * m.labelLH
+    + m.gapNote + m.noteSize * m.noteLH + gap;
   assert.equal(estimateHeight({ block: stat, variant: 'stat' }, token), expect);
 
   const q = { id: 'y', type: 'directive', text: '设计是做减法', directive: { kind: 'quote', value: '保罗·兰德', label: '', note: '', items: [] } };
@@ -103,14 +102,14 @@ test('估算=实绘：高度由 metrics 推出，只多出半格底部留白', (
   assert.equal(qm.size, Math.round(body * 1.55));
   assert.equal(
     estimateHeight({ block: q, variant: 'quote-hero' }, token),
-    qm.padTop + qm.size * qm.lh + qm.citeGap + qm.citeSize * 1.5 + pad * 0.5
+    qm.padTop + qm.size * qm.lh + qm.citeGap + qm.citeSize * 1.5 + gap
   );
 
   const s = { id: 'z', type: 'directive', text: '', directive: { kind: 'steps', value: '', label: '', note: '', items: ['写标题', '删一半'] } };
   const sm = stepsMetrics(token);
   assert.equal(
     estimateHeight({ block: s, variant: 'steps' }, token),
-    Math.max(sm.marker, sm.size * sm.lh) + sm.gap + Math.max(sm.marker, sm.size * sm.lh) + pad * 0.5
+    Math.max(sm.marker, sm.size * sm.lh) + sm.gap + Math.max(sm.marker, sm.size * sm.lh) + gap
   );
   assert.equal(small, token.type.scale[0], '小字号仍参与页眉页脚，未被指令块改动');
 });

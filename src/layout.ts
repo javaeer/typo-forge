@@ -1,5 +1,5 @@
 // ③+④ 设计层 + 排版引擎：版式决策、高度估算、分页
-import { Block, DesignToken, LayoutPlan, LayoutSlot, StatParts } from './types';
+import { Block, DesignToken, LayoutPlan, LayoutSlot, StatParts, ListItem } from './types';
 import { Plugin, applyVariantPlugins } from './plugin';
 import { chartHeight } from './chart/render';
 
@@ -8,8 +8,9 @@ const DIRECTIVE_VARIANT = { stat: 'stat', quote: 'quote-hero', steps: 'steps' } 
 export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   const a = block.annotate;
   let variant: string;
-  // 图片 / 图表 / 指令的版式由自身结构决定，不依赖语义标注（没标注也绝不能退化成正文）
+  // 图片 / 图表 / 表格 / 指令的版式由自身结构决定，不依赖语义标注（没标注也绝不能退化成正文）
   if (block.type === 'image') variant = 'image';
+  else if (block.type === 'table' && block.table) variant = 'table';
   else if (block.type === 'chart' && block.chart) variant = 'chart-' + block.chart.type;
   else if (block.type === 'directive' && block.directive) variant = DIRECTIVE_VARIANT[block.directive.kind];
   else if (!a) variant = 'prose';
@@ -19,6 +20,7 @@ export function decideVariant(block: Block, plugins: Plugin[] = []): string {
       case 'list': variant = a.intent === 'sequence' ? 'numbered-list' : 'bullet-list'; break;
       case 'quote': variant = 'pull-quote'; break;
       case 'code': variant = 'code-block'; break;
+      case 'table': variant = 'table'; break;
       case 'chart': variant = 'chart-' + (block.chart?.type || 'bar'); break;
       case 'divider': variant = 'divider'; break;
       case 'paragraph': variant = a.intent === 'evidence' ? 'callout' : 'prose'; break;
@@ -63,11 +65,36 @@ export function stepsMetrics(token: DesignToken) {
   };
 }
 
-// 估算用：把带标签的 IR 文本折成行数（CJK 一字≈一字号，宁多不少）
-function wrapLines(text: string, size: number, contentW: number): number {
+// 表格度量：估算与实绘的唯一真源（renderer 按此写 CSS，这里按此累加高度）
+export function tableMetrics(token: DesignToken) {
+  const [small, , body] = token.type.scale;
+  return {
+    size: Math.round(body * 0.86),      // 表格字号比正文略小：表格本来就密
+    headSize: Math.round(small * 1.05),
+    padX: 14, padY: 12, lh: 1.5,
+    borderW: 1,
+  };
+}
+
+// 列表缩进：估算与实绘同源（渲染层每层缩进 40px，估算按同一数字折行）
+export const LIST_INDENT = 40;
+
+// 估算用：把带标签的 IR 文本折成行数
+//
+// 按**像素宽度**算，不按字符数：一个汉字占一个字号的宽，一个拉丁字母约占 0.55 个。
+// 用字符数算会让「Setext 标题」这种混排文本被当成 9 个汉字宽，白白多算一行 ——
+// 每块多算一行，一页就少装一块，最后就是满屏半空的卡片。
+const CJK_CH = /[\u2e80-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]/;
+
+export function textWidth(text: string, size: number): number {
   const plain = text.replace(/<[^>]+>/g, '');
-  const per = Math.max(1, Math.floor(contentW / size));
-  return Math.max(1, Math.ceil(plain.length / per));
+  let w = 0;
+  for (const ch of plain) w += CJK_CH.test(ch) ? size : size * 0.55;
+  return w;
+}
+
+export function wrapLines(text: string, size: number, contentW: number): number {
+  return Math.max(1, Math.ceil(textWidth(text, size) / Math.max(1, contentW)));
 }
 
 /**
@@ -81,75 +108,191 @@ export function imageBox(img: { width: number; height: number }, token: DesignTo
   return { width: w, height: Math.min(Math.round(w * ratio), maxH) };
 }
 
-// 确定性高度估算：基于字符数与字阶，无随机、无测量波动
+/** 块与块之间的固定间距（与 .slot 的 margin-bottom 同源） */
+export function slotGap(token: DesignToken): number {
+  return Math.round(token.space.unit * 3.5);
+}
+
+/**
+ * 确定性高度估算：基于字符数与字阶，无随机、无测量波动。
+ *
+ * v1.0 修正的重点在这里：以前每个分支都在末尾 `+ pad`，而 pad 是 cardPadding（90px）——
+ * 那是**画布内边距**，不是块高。结果每个块白送 90px，一屏两次误判就挤掉一整页，
+ * 「页面空一半」的真凶就是它。现在各分支只算块自身高度，末尾统一加 slotGap（28px）。
+ */
 export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: DesignToken): number {
   const { block, variant } = slot;
   const [small, , body, heading, title] = token.type.scale;
   const pad = token.space.cardPadding;
+  const cw = token.canvas.width - pad * 2;
+  const gap = slotGap(token);
+  const lines = (t: string, size: number) => wrapLines(t, size, cw);
+
   // 图表块：与渲染共用同一高度公式，保证估算=实绘
   if (variant.startsWith('chart-') && block.chart) {
-    return chartHeight(block.chart, token) + pad * 0.5;
+    return chartHeight(block.chart, token) + gap;
   }
   // 图片块：同样与渲染共用 imageBox()，估算偏差为 0
   if (variant === 'image' && block.image) {
     const box = imageBox(block.image, token);
-    const cap = block.text ? body * token.type.lineHeight + 10 : 0;
-    return box.height + cap + pad * 0.5;
+    const cap = block.text ? small * 1.6 + 16 : 0;
+    return box.height + cap + gap;
   }
   // 指令块：三处高度全部由 metrics 推出，改字号只改一处
   if (variant === 'stat' && block.directive) {
     const m = statMetrics(token);
-    const cw = token.canvas.width - pad * 2;
     const d = block.directive;
-    const labelLines = wrapLines(d.label, m.labelSize, cw);
     return m.padTop + m.numSize * m.numLH + m.gapTop
-      + labelLines * m.labelSize * m.labelLH
+      + lines(d.label, m.labelSize) * m.labelSize * m.labelLH
       + (d.note ? m.gapNote + m.noteSize * m.noteLH : 0)
-      + pad * 0.5;
+      + gap;
   }
   if (variant === 'quote-hero' && block.directive) {
     const m = quoteMetrics(token);
-    const cw = token.canvas.width - pad * 2;
-    const lines = block.text.split('\n').reduce((s, l) => s + wrapLines(l, m.size, cw), 0);
-    return m.padTop + Math.max(1, lines) * m.size * m.lh
+    const n = block.text.split('\n').reduce((s2, l) => s2 + lines(l, m.size), 0);
+    return m.padTop + Math.max(1, n) * m.size * m.lh
       + (block.directive.value ? m.citeGap + m.citeSize * 1.5 : 0)
-      + pad * 0.5;
+      + gap;
   }
   if (variant === 'steps' && block.directive) {
     const m = stepsMetrics(token);
-    const cw = token.canvas.width - pad * 2 - m.marker - 20;
+    const innerW = cw - m.marker - 20;
     const d = block.directive;
-    const title = d.value ? m.titleSize * 1.5 + m.titleGap : 0;
-    const items = d.items.reduce((s, it, idx) => {
-      const h = Math.max(m.marker, wrapLines(it, m.size, cw) * m.size * m.lh);
-      return s + h + (idx < d.items.length - 1 ? m.gap : 0);
+    const head = d.value ? m.titleSize * 1.5 + m.titleGap : 0;
+    const items = d.items.reduce((s2, it, idx) => {
+      const h = Math.max(m.marker, wrapLines(it, m.size, innerW) * m.size * m.lh);
+      return s2 + h + (idx < d.items.length - 1 ? m.gap : 0);
     }, 0);
-    return title + items + pad * 0.5;
+    return head + items + gap;
   }
   switch (variant) {
-    case 'cover':
-      return 420;
+    case 'cover': {
+      // kicker（正文长 + 28 下边距）+ 标题 + 装饰块（上边距 48 + 6 高）
+      const kicker = body * 1.4 + 28;
+      const rule = 48 + 6;
+      return kicker + lines(block.text, title) * title * 1.35 + rule + gap;
+    }
     case 'section':
-      return 150;
+      // h2 行高 1.4，无内外边距（装饰线用 border-left，不占高度）
+      return lines(block.text, heading) * heading * 1.4 + gap;
+    case 'table': {
+      // 表格高度：表头 + 各行；每行按「该行最挤的格子折成几行」算
+      if (!block.table) return 120;
+      const m = tableMetrics(token);
+      const cols = Math.max(1, block.table.head.length);
+      const cellW = Math.max(40, cw / cols) - m.padX * 2;
+      const rowH = (cells: string[]) => {
+        const n = cells.reduce((mx, c) => Math.max(mx, wrapLines(c, m.size, cellW)), 1);
+        return n * m.size * m.lh + m.padY * 2;
+      };
+      const head = rowH(block.table.head) + 2;                          // 表头下 2px 强调线
+      const rest = block.table.rows.reduce((s2, r) => s2 + rowH(r) + 1, 0); // 每行一条 1px 分隔
+      return head + rest + gap;
+    }
     case 'numbered-list':
-    case 'bullet-list':
-      return (block.items?.length || 1) * (body * token.type.lineHeight + 14) + pad;
-    case 'pull-quote':
-      return Math.max(180, (block.text.length / 22) * body * token.type.lineHeight + pad);
+    case 'bullet-list': {
+      // 嵌套列表：每层缩进吃掉 40px 可用宽度，折行数要跟着变，否则深层长条目会溢出
+      const list = block.listTree;
+      if (list && list.length) {
+        // 与 splitBlock 共用 listItemHeight：拆页时切在哪里，估算就得算到哪
+        return list.reduce((s2, it) => s2 + listItemHeight(it, token), 0) + gap;
+      }
+      return (block.items?.length || 1) * (body * token.type.lineHeight + 18) + gap;
+    }
+    case 'pull-quote': {
+      // blockquote：字号 body+2、行高 1.9、上下各 16 padding
+      const n = block.text.split('\n').reduce((s2, l) => s2 + wrapLines(l, body + 2, cw - 36), 0);
+      return Math.max(1, n) * (body + 2) * 1.9 + 32 + gap;
+    }
     case 'code-block': {
-      const lines = block.text.split('\n').length;
-      return lines * small * 1.55 + pad * 1.5;
+      // pre：上下各 36 内边距，标签字号 × 1.6 行高
+      const n = block.text.split('\n').length;
+      return n * small * 1.6 + 72 + gap;
     }
     case 'divider':
-      return 80;
-    case 'callout':
-      return Math.max(160, (block.text.length / 24) * body * token.type.lineHeight + pad);
+      // 一条 2px 线 + 上下各 24 外边距
+      return 2 + 48 + gap;
+    case 'callout': {
+      // 32 内边距 ×2 + 6 顶部强调线
+      const n = lines(block.text, body);
+      return n * body * token.type.lineHeight + 64 + 6 + gap;
+    }
     default: {
-      const charsPerLine = Math.floor((token.canvas.width - pad * 2) / body);
-      const lines = Math.max(1, Math.ceil(block.text.replace(/<[^>]+>/g, '').length / charsPerLine));
-      return lines * body * token.type.lineHeight + pad;
+      // 正文：行数按像素宽折，只用行数 × 行高，不再预扣任何画布内边距
+      return Math.max(1, Math.ceil(textWidth(block.text, body) / cw)) * body * token.type.lineHeight + gap;
     }
   }
+}
+
+/** 单项列表高度（估算与跨页拆分共用同一把尺） */
+export function listItemHeight(it: ListItem, token: DesignToken): number {
+  const [, , body] = token.type.scale;
+  const cw = token.canvas.width - token.space.cardPadding * 2;
+  const w = cw - LIST_INDENT * it.depth - 64;
+  const size = it.depth > 0 ? body * 0.94 : body;
+  return Math.max(1, wrapLines(it.text, size, w)) * size * token.type.lineHeight + 18;
+}
+
+/**
+ * 把一个块拆成「这页放得下的」和「剩下的」。
+ *
+ * 为什么必须能做这件事：列表和表格是长文档里最大的块，整块不可拆时，
+ * 放不下就整块换页 —— 上一页底部会留下四五百像素的空白。
+ * 只拆 list / table，且要求「每边至少两项（行）」，宁可不拆也不拆出碎片。
+ */
+export function splitBlock(block: Block, token: DesignToken, maxH: number): { head: Block; tail: Block } | null {
+  const gap = slotGap(token);
+  const cw = token.canvas.width - token.space.cardPadding * 2;
+
+  if (block.type === 'list' && block.listTree && block.listTree.length >= 4) {
+    const list = block.listTree;
+    const heights = list.map((it) => listItemHeight(it, token));
+    // 合法切点只有「父项的开头」：切在子项前面会让子项失去父项。
+    // 而且两边各留至少两项，不许拆出孤零零一条。
+    const cuts: number[] = [];
+    for (let i = 2; i <= list.length - 2; i++) if (list[i].depth <= list[0].depth) cuts.push(i);
+    // 从大往小试：先试「能装下的最多项」，装不下再退一项往下走
+    for (const cut of cuts.slice().reverse()) {
+      const need = gap + heights.slice(0, cut).reduce((a, b) => a + b, 0);
+      if (need > maxH) continue;
+      const headTree = list.slice(0, cut);
+      const tailTree = list.slice(cut);
+      const base = Math.min(...tailTree.map((t) => t.depth));
+      return {
+        head: { ...block, id: `${block.id}a`, listTree: headTree, items: headTree.map((t) => t.text) },
+        tail: {
+          ...block,
+          id: `${block.id}b`,
+          listTree: tailTree.map((t) => ({ ...t, depth: t.depth - base })),
+          items: tailTree.map((t) => t.text),
+          listStart: (block.listStart ?? 1) + cut,
+        },
+      };
+    }
+    return null;
+  }
+
+  if (block.type === 'table' && block.table && block.table.rows.length >= 4) {
+    const m = tableMetrics(token);
+    const cols = Math.max(1, block.table.head.length);
+    const cellW = Math.max(40, cw / cols) - m.padX * 2;
+    const rowH = (cells: string[]) =>
+      Math.max(1, ...cells.map((c) => wrapLines(c, m.size, cellW))) * m.size * m.lh + m.padY * 2 + 1;
+    const headH = rowH(block.table.head) + 2 + gap;
+    const heights = block.table.rows.map(rowH);
+    for (let cut = block.table.rows.length - 2; cut >= 2; cut--) {
+      const need = headH + heights.slice(0, cut).reduce((a, b) => a + b, 0);
+      if (need > maxH) continue;
+      return {
+        head: { ...block, id: `${block.id}a`, table: { ...block.table, rows: block.table.rows.slice(0, cut) } },
+        // 续页必须重复表头：没有表头的半个表格，读者不知道每列是什么
+        tail: { ...block, id: `${block.id}b`, table: { ...block.table, rows: block.table.rows.slice(cut) } },
+      };
+    }
+    return null;
+  }
+
+  return null;
 }
 
 export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[] = []): LayoutPlan {
@@ -159,33 +302,42 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
     return { ...base, estimated: estimateHeight(base, token) };
   });
 
-  // 分页：可用高度 = 画布高 - 上下安全区 - 页眉页脚
-  const usable = token.canvas.height - token.space.cardPadding * 2 - 150;
+  // 分页可用高度 = 画布高 - 上下安全区 - 页脚区 - 40 余量。
+  // 对齐 .content 的 min-height（canvas - 2*padding - 90），再留一点不压到页脚。
+  const usable = token.canvas.height - token.space.cardPadding * 2 - 130;
   const pages: LayoutSlot[][] = [];
   let page: LayoutSlot[] = [];
   let used = 0;
 
   for (let i = 0; i < slots.length; i++) {
-    const slot = slots[i];
+    let slot = slots[i];
     const next = slots[i + 1];
-    // 标题不能跟它的图表/图片/指令块分家：图最丑的错法，就是翻页后只剩一张没有标题的图。
-    // 只在「本节标题 + 紧跟图表/图片/指令」这一种组合上预留高度，保证默认纯文文档分页不变。
-    const atomic = next && (next.variant === 'image' || next.variant.startsWith('chart-')
-      || next.variant === 'code-block' || !!next.block.directive);
-    const reserve = next && slot.variant === 'section' && atomic ? next.estimated : 0;
-    // 封面写死 420，实际渲染只有 kicker + 标题 + 装饰（约 330）。这 90px 的保守误差，
-    // 会让「标题 + 封面图」这种最常见的组合白白换页、留下一整页空白。
-    // 只在这一种组合上按实际高度计，纯文文档的分页与字节一律不受影响。
-    const eff = slot.variant === 'cover' && next && next.variant === 'image'
-      ? Math.min(slot.estimated, 330)
-      : slot.estimated;
-    if (page.length && used + eff + reserve > usable) {
+    // 标题不许落在页底：孤零零一行标题，翻页后才见到它的内容，是最典型的排版事故。
+    // 上限取 0.6 页，避免下一块本身就占满一页时，把标题推到前一页造成更大的空洞。
+    const reserve = next && slot.variant === 'section'
+      ? Math.min(next.estimated, Math.round(usable * 0.6))
+      : 0;
+
+    // 放不下时先试拆：列表/表格可以按项跨页，比整块换页留下半页空白体面得多
+    while (page.length && used + slot.estimated + reserve > usable) {
+      const room = usable - used - reserve;
+      const parts = room > usable * 0.28 ? splitBlock(slot.block, token, room) : null;
+      if (parts) {
+        const headSlot: LayoutSlot = { block: parts.head, variant: slot.variant, estimated: estimateHeight({ block: parts.head, variant: slot.variant }, token) };
+        page.push(headSlot);
+        pages.push(page);
+        page = [];
+        used = 0;
+        slot = { block: parts.tail, variant: slot.variant, estimated: estimateHeight({ block: parts.tail, variant: slot.variant }, token) };
+        // 续块不再享受标题预留（它前面没有标题了）
+        break;
+      }
       pages.push(page);
       page = [];
       used = 0;
     }
     page.push(slot);
-    used += slot.variant === 'cover' ? eff : slot.estimated;
+    used += slot.estimated;
   }
   if (page.length) pages.push(page);
   // 保证至少一页

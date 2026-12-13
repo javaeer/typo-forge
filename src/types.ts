@@ -8,6 +8,7 @@ export type BlockType =
   | 'quote'
   | 'code'
   | 'divider'
+  | 'table'
   | 'chart'
   | 'image'
   | 'directive';
@@ -31,14 +32,33 @@ export interface Block {
   type: BlockType;
   text: string;
   level?: number;          // heading 层级
-  items?: string[];        // list 条目
+  items?: string[];        // list 条目（扁平，兼容旧消费方）
+  listTree?: ListItem[];   // list 条目（带层级与勾选态，渲染以它为准）
   ordered?: boolean;       // 是否有序列表
+  listStart?: number;      // 有序列表的起始序号（跨页续排时用，让第二页从 11 接着数）
   lang?: string;           // code 语言
   annotate?: Annotation;
   src?: SourceRange;       // 回溯源码位置（双向绑定用）
+  table?: TableSpec;       // 表格块（type==='table' 时存在）
   chart?: ChartSpec;       // 图表块的结构化数据（type==='chart' 时存在）
   image?: ImageAsset;      // 图片块（type==='image' 时存在）
   directive?: Directive;   // 指令块（type==='directive' 时存在）
+}
+
+// 列表条目：depth=0 是顶层，checked 只在任务列表（- [ ]）里有值
+export interface ListItem {
+  text: string;            // 已转行内 HTML
+  depth: number;
+  checked?: boolean;
+}
+
+// 表格：GFM 风格。align 由分隔行的 :--- / :---: / ---: 决定
+export type TableAlign = 'left' | 'center' | 'right';
+
+export interface TableSpec {
+  head: string[];          // 已转行内 HTML
+  rows: string[][];
+  align: TableAlign[];
 }
 
 // 指令块：Markdown 里的 :::stat / :::quote / :::steps —— 语义化版式，不是普通段落

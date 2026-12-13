@@ -11,7 +11,7 @@ const { probeImage, inlineImage, assertLocalImage } = require('../dist/assets');
 const { parseMarkdown } = require('../dist/parser');
 const { compileToPlan, loadTheme } = require('../dist/compiler');
 const { buildHTML } = require('../dist/renderer');
-const { imageBox, estimateHeight, decideVariant } = require('../dist/layout');
+const { imageBox, estimateHeight, decideVariant, slotGap } = require('../dist/layout');
 
 const ROOT = path.resolve(process.cwd());
 
@@ -130,9 +130,10 @@ test('版式：图片高度 = imageBox（估算与实绘同源），且不超过
   const block = { id: 'b1', type: 'image', text: '题注', image: { src: 'a.png', alt: '题注', width: 800, height: 600, uri: 'data:,' } };
   assert.equal(decideVariant(block), 'image');
   const est = estimateHeight({ block, variant: 'image' }, token);
-  const [small, , body] = token.type.scale;
-  const capH = block.text ? body * token.type.lineHeight + 10 : 0;
-  assert.equal(est, box.height + capH + token.space.cardPadding * 0.5);
+  const [small] = token.type.scale;
+  // 题注：小字号 × 1.6 行高 + 16 上边距；末尾只加一个块间距（不再白扣画布内边距）
+  const capH = block.text ? small * 1.6 + 16 : 0;
+  assert.equal(est, box.height + capH + slotGap(token));
 });
 
 test('默认路径不受影响：纯文文档不含图片样式，HTML 与基线一致', () => {

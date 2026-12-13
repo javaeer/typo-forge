@@ -30,6 +30,22 @@ export function annotate(block: Block, plugins: Plugin[] = []): Annotation {
     return applyAnnotatePlugins(block, { intent, density, depth: 0, features }, plugins);
   }
 
+  // 表格块：结构即语义（对比/速查），不靠文本猜测
+  if (block.type === 'table' && block.table) {
+    features.push('has-table');
+    // 数值占比越高，越像「数据表」而不是「文字表」
+    const cells = block.table.rows.flat();
+    const numRatio = cells.length ? cells.filter((c) => /\d/.test(c)).length / cells.length : 0;
+    if (numRatio > 0.5) features.push('numeric-table');
+    const intent: Intent = numRatio > 0.5 ? 'compare' : 'define';
+    return applyAnnotatePlugins(block, {
+      intent,
+      density: Math.min(1, block.table.rows.length / 12),
+      depth: 0,
+      features,
+    }, plugins);
+  }
+
   // 指令块：语义由指令类型直接给出，不靠文本猜测
   if (block.type === 'directive' && block.directive) {
     const kind = block.directive.kind;

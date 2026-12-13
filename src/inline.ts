@@ -1,0 +1,188 @@
+// ①a 行内引擎：Markdown 行内语法的唯一实现
+//
+// 这一段是整个解析器最容易写错的地方，因为它有**严格的顺序依赖**：
+//   code span 必须最先切出来，否则 `**not bold**` 会被当成粗体；
+//   autolink 必须在转义之前，否则 <https://x> 里的 < 已经变成 &lt;；
+//   转义保护的 \* 必须晚于 code span，否则 code 里的反斜杠会被当成转义符。
+// 上面每一条都是先写错过一次才定下来的（见施工图 §15.3）。
+
+// 占位符：用私用区字符，正文里不可能出现，避免和用户内容撞车
+const PH_OPEN = '\uE000';
+const PH_CLOSE = '\uE001';
+
+class Store {
+  private items: string[] = [];
+  put(html: string): string {
+    this.items.push(html);
+    return `${PH_OPEN}${this.items.length - 1}${PH_CLOSE}`;
+  }
+  restore(s: string): string {
+    // 占位符不会嵌套产生新占位符，一轮替换足够
+    return s.replace(new RegExp(`${PH_OPEN}(\\d+)${PH_CLOSE}`, 'g'), (_, i) => this.items[Number(i)]);
+  }
+}
+
+export function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// 已有实体不二次转义：AT&amp;T 不能变成 AT&amp;amp;T
+function escapeKeepEntities(s: string): string {
+  return s
+    .replace(/&(?!#\d+;|#x[0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]{1,31};)/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function escapeAttr(s: string): string {
+  return escapeHtml(s).replace(/"/g, '&quot;');
+}
+
+// 行内代码：`x` 或 `` x ` y ``（反引号数量必须成对）
+function takeCodeSpans(src: string, store: Store): string {
+  return src.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, _ticks: string, body: string) => {
+    // CommonMark：首尾各去掉一个空格（如果都有且不全为空格），让 `` ` `` 能表示一个反引号
+    let t = body;
+    if (/^ .* $/.test(t) && t.trim() !== '') t = t.slice(1, -1);
+    return store.put(`<code class="inline">${escapeHtml(t)}</code>`);
+  });
+}
+
+// 链接与行内图：共用一套「方括号 + 圆括号」扫描
+// 不用一条巨型正则，是因为要正确处理 alt/文字里嵌套的方括号
+function findClose(s: string, from: number, open: string, close: string): number {
+  let depth = 1;
+  for (let i = from; i < s.length; i++) {
+    if (s[i] === '\\') { i++; continue; }
+    if (s[i] === open) depth++;
+    else if (s[i] === close) { depth--; if (depth === 0) return i; }
+  }
+  return -1;
+}
+
+// 拆 "[文字](目标 "标题")" → 三段
+function splitTarget(raw: string): { url: string; title?: string } {
+  const t = raw.trim();
+  const m = t.match(/^(\S+)\s+"([^"]*)"$/);
+  if (m) return { url: m[1].replace(/^<|>$/g, ''), title: m[2] };
+  return { url: t.replace(/^<|>$/g, '') };
+}
+
+function takeLinks(src: string, store: Store): string {
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\\') { out += src.slice(i, i + 2); i += 2; continue; }
+    const isImg = ch === '!' && src[i + 1] === '[';
+    if (ch !== '[' && !isImg) { out += ch; i++; continue; }
+    const openIdx = isImg ? i + 1 : i;
+    const labelEnd = findClose(src, openIdx + 1, '[', ']');
+    if (labelEnd < 0 || src[labelEnd + 1] !== '(') { out += ch; i++; continue; }
+    // 从 "(" 之后开始扫：从 "(" 本身开始会把深度先加到 2，永远配不平
+    const targetEnd = findClose(src, labelEnd + 2, '(', ')');
+    if (targetEnd < 0) { out += ch; i++; continue; }
+    const label = src.slice(openIdx + 1, labelEnd);
+    const { url, title } = splitTarget(src.slice(labelEnd + 2, targetEnd));
+    if (!url) { out += ch; i++; continue; }
+    // 标签自身还要走一遍行内规则（链接文字里的粗体/代码是合法的）
+    const inner = renderInline(label, { skipLinks: true });
+    if (isImg) {
+      // 行内图：先落 data-src 占位，编译期由 resolveImages 换成 data URI，
+      // 这样渲染层仍是纯函数，不会在出图时才去摸磁盘
+      out += store.put(
+        `<img class="inline-img" data-src="${escapeAttr(url)}" src="${escapeAttr(url)}" alt="${escapeAttr(label)}"${title ? ` title="${escapeAttr(title)}"` : ''}>`,
+      );
+    } else {
+      out += store.put(
+        `<a href="${escapeAttr(url)}"${title ? ` title="${escapeAttr(title)}"` : ''}>${inner}</a>`,
+      );
+    }
+    i = targetEnd + 1;
+  }
+  return out;
+}
+
+// <https://x> / <mailto:a@b> —— 必须在 HTML 转义之前抓
+function takeAutolinks(src: string, store: Store): string {
+  return src.replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/g, (_, url: string) =>
+    store.put(`<a href="${escapeAttr(url)}">${escapeHtml(url.replace(/^mailto:/, ''))}</a>`),
+  );
+}
+
+interface InlineOpts {
+  skipLinks?: boolean;
+  skipEmphasis?: boolean;
+}
+
+export function renderInline(source: string, opts: InlineOpts = {}): string {
+  const store = new Store();
+  let s = source;
+
+  // 1. 行内代码 —— 最高优先级，里面的东西一律不解释
+  s = takeCodeSpans(s, store);
+
+  // 2. autolink
+  s = takeAutolinks(s, store);
+
+  // 3. 反斜杠转义：把 \* 这类先藏起来，免得被当成语法
+  s = s.replace(/\\([\\`*_{}[\]()#+\-.!>~|"'])/g, (_, c: string) => store.put(escapeHtml(c)));
+
+  // 4. 转义 HTML（已有实体不再转义）
+  s = escapeKeepEntities(s);
+
+  // 5. 链接与行内图
+  if (!opts.skipLinks) s = takeLinks(s, store);
+
+  // 6. 强调：粗斜 → 粗 → 斜 → 删除线
+  if (!opts.skipEmphasis) {
+    s = s
+      .replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, '<strong><em>$1</em></strong>')
+      .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*(?=\S)([\s\S]*?\S)\*/g, '<em>$1</em>')
+      // _ 与 __ 在词内不生效：snake_case_name 不能被吃成斜体
+      .replace(/(^|[^\w])___(?=\S)([\s\S]*?\S)___(?!\w)/g, '$1<strong><em>$2</em></strong>')
+      .replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, '$1<strong>$2</strong>')
+      .replace(/(^|[^\w])_(?=\S)([\s\S]*?\S)_(?!\w)/g, '$1<em>$2</em>')
+      .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
+  }
+
+  return store.restore(s);
+}
+
+// 段落拼接：中文之间直接接（软换行不该留空格），中英之间补一个空格
+// —— 这一条是修 hello\nworld → helloworld 那个硬伤：
+//    只判断「两边都是 CJK」才直连，中文接英文、英文接中文都要空格，
+//    否则「中文English」这种粘连在卡片上比换行还难看。
+const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
+export function joinSoftLines(lines: string[]): string {
+  const out: string[] = [];
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, '');
+    if (!out.length) { out.push(line); continue; }
+    const prev = out[out.length - 1];
+    if (!line) continue;
+    const bothCjk = CJK.test(prev.slice(-1)) && CJK.test(line.slice(0, 1));
+    const needsSpace = !bothCjk && !/\s$/.test(prev);
+    out[out.length - 1] = needsSpace ? `${prev} ${line}` : prev + line;
+  }
+  return out.join('');
+}
+
+// 硬换行：行尾两个空格或反斜杠 → <br>
+export function hasHardBreak(line: string): boolean {
+  return /( {2,}|\\)$/.test(line);
+}
+
+// 块级文本 → 可编辑纯文本（回写/大纲用）：把行内标记还原成源码的样子
+export function htmlToPlain(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/g, '\n')
+    .replace(/<\/(p|li|h\d)>/g, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .trim();
+}

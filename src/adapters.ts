@@ -1,7 +1,7 @@
 // ⑥ 分发层：平台适配（真实产出，非占位）
 import * as path from 'path';
 import { VERSION } from './version';
-import { ContentIR, DesignToken, LayoutPlan, RenderManifest, AdaptResult } from './types';
+import { ContentIR, DesignToken, LayoutPlan, RenderManifest, AdaptResult, ListItem } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
 import { splitStat } from './layout';
 
@@ -18,6 +18,34 @@ export function supportedPlatforms(): string[] {
 }
 
 // ---------- 公众号：全内联样式 HTML，粘贴不丢格式 ----------
+
+// 嵌套列表：公众号里 ul/ol 能正确嵌套，直接生成真结构（比扁平缩进可靠）
+function wechatList(tree: ListItem[] | undefined, flat: string[] | undefined, liStyle: string, accent = ''): string {
+  if (!tree || !tree.length) return (flat || []).map((it) => `<li style="${liStyle}">${it}</li>`).join('');
+  const build = (from: number, depth: number): { html: string; next: number } => {
+    let s = '';
+    let open: string | null = null;
+    let k = from;
+    while (k < tree.length) {
+      const it = tree[k];
+      if (it.depth !== depth) break;
+      if (open !== null) s += `${open}</li>`;
+      // 任务列表：公众号不认 input[type=checkbox]，用字符代替
+      const box = it.checked === undefined ? '' : `<span style="color:${accent};font-weight:700;">${it.checked ? '☑' : '☐'}</span> `;
+      open = `<li style="${liStyle}">${box}${it.text}`;
+      k++;
+      if (k < tree.length && tree[k].depth > depth) {
+        const sub = build(k, tree[k].depth);
+        open += `<ul style="padding-left:24px;">${sub.html}</ul>`;
+        k = sub.next;
+      }
+    }
+    if (open !== null) s += `${open}</li>`;
+    return { html: s, next: k };
+  };
+  const top = Math.min(...tree.map((t) => t.depth));
+  return build(0, top).html;
+}
 
 export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken): { html: string; text: string } {
   const [s, , b] = token.type.scale;
@@ -49,11 +77,22 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
         parts.push(`<h2 style="${style.h2}">${safe}</h2>`);
         break;
       case 'numbered-list':
-        parts.push(`<ol style="padding-left:24px;">${(block.items || []).map((it) => `<li style="${style.li}">${it}</li>`).join('')}</ol>`);
+        parts.push(`<ol style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent)}</ol>`);
         break;
       case 'bullet-list':
-        parts.push(`<ul style="padding-left:24px;">${(block.items || []).map((it) => `<li style="${style.li}">${it}</li>`).join('')}</ul>`);
+        parts.push(`<ul style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent)}</ul>`);
         break;
+      case 'table': {
+        if (block.table) {
+          const t = block.table;
+          const cell = `padding:12px 14px;vertical-align:top;`;
+          const th = t.head.map((c, k) => `<th style="${cell}text-align:${t.align[k] || 'left'};font-weight:700;border-bottom:2px solid ${token.color.accent};font-size:${Math.round(s * 1.05)}px;letter-spacing:1px;">${c}</th>`).join('');
+          const tb = t.rows.map((r) => `<tr>${r.map((c, k) => `<td style="${cell}text-align:${t.align[k] || 'left'};border-bottom:1px solid ${token.color.border};font-size:${Math.round(b * 0.86)}px;">${c}</td>`).join('')}</tr>`).join('');
+          // 公众号里 table 是最稳的表格方案（flex 网格在部分客户端会被拍平）
+          parts.push(`<section style="margin:0 0 28px;overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:${Math.round(b * 0.86)}px;line-height:1.5;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section>`);
+        }
+        break;
+      }
       case 'pull-quote':
         parts.push(`<blockquote style="${style.quote}">${safe}</blockquote>`);
         break;
@@ -117,6 +156,14 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
         if (d.kind === 'stat') return [d.value + ' ' + plain(d.label), d.note].filter(Boolean).join('\n');
         if (d.kind === 'quote') return ['「' + plain(bk.text) + '」', d.value ? '—— ' + d.value : ''].filter(Boolean).join('\n');
         return [d.value, ...d.items.map((x, i) => `${i + 1}. ${plain(x)}`)].filter(Boolean).join('\n');
+      }
+      if (bk.type === 'table' && bk.table) {
+        // 纯文本没有表格，就按「列 | 列」逐行还原 —— 至少保住行列关系
+        const row = (cells: string[]) => cells.map(plain).join(' | ');
+        return [row(bk.table.head), ...bk.table.rows.map(row)].join('\n');
+      }
+      if (bk.listTree && bk.listTree.length) {
+        return bk.listTree.map((it) => `${'  '.repeat(it.depth)}${bk.ordered ? '' : '· '}${plain(it.text)}`).join('\n');
       }
       return bk.items ? bk.items.map((x, i) => `${i + 1}. ${x.replace(/<[^>]+>/g, '')}`).join('\n') : plain(bk.text);
     })

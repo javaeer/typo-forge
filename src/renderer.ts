@@ -3,10 +3,10 @@
 import { chromium, Page } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
-import { LayoutSlot, DesignToken, LayoutRecipe } from './types';
+import { LayoutSlot, DesignToken, LayoutRecipe, ListItem } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
 import { defaultRecipe, densityMultiplier } from './design/recipe';
-import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics } from './layout';
+import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics } from './layout';
 import { paperCSS } from './design/paper';
 import { fontStack } from './design/fonts';
 
@@ -29,6 +29,48 @@ function coverMark(mark: LayoutRecipe['ornament']['coverMark']): string {
     case 'number': return '<div class="cover-num">01</div>';
     case 'none': return '';
   }
+}
+
+/**
+ * 列表：按 depth 递归成嵌套 <ol>/<ul>。
+ * 为什么不用「扁平 + 缩进」：有序列表的子级必须重新从 01 数起，
+ * 而 CSS 计数器只能靠新的 <ol> 边界重置 —— 扁平结构做不出这件事。
+ */
+function nestList(tree: ListItem[], from: number, depth: number, tag: 'ol' | 'ul', cls: string): { html: string; next: number } {
+  let out = '';
+  let li: string | null = null;
+  let i = from;
+  while (i < tree.length) {
+    const it = tree[i];
+    if (it.depth < depth) break;
+    if (it.depth > depth) break;
+    if (li !== null) out += `${li}</li>`;
+    const box = it.checked === undefined ? '' : `<span class="task">${it.checked ? '☑' : '☐'}</span>`;
+    li = `<li>${box}${it.text}`;
+    i++;
+    if (i < tree.length && tree[i].depth > depth) {
+      const sub = nestList(tree, i, tree[i].depth, tag, cls);
+      li += sub.html;
+      i = sub.next;
+    }
+  }
+  if (li !== null) out += `${li}</li>`;
+  return { html: `<${tag} class="${cls}">${out}</${tag}>`, next: i };
+}
+
+function renderListBlock(block: LayoutSlot['block'], cls: string): string {
+  const tag = block.ordered ? 'ol' : 'ul';
+  // 跨页续排：CSS 计数器不认 HTML 的 start 属性，只能靠 counter-reset 把起点往前推
+  const start = block.listStart && block.listStart > 1 ? ` style="counter-reset:n ${block.listStart - 1}"` : '';
+  const tree = block.listTree;
+  if (tree && tree.length) {
+    const top = Math.min(...tree.map((t) => t.depth));
+    const inner = nestList(tree, 0, top, tag, cls).html;
+    // 只在真正的顶层标签上挂 counter-reset
+    return start ? inner.replace(new RegExp(`^<${tag} class="${cls}">`), `<${tag} class="${cls}"${start}>`) : inner;
+  }
+  // 兼容没有 listTree 的旧 IR（插件/外部构造的块）
+  return `<${tag} class="${cls}"${start}>${(block.items || []).map((it) => `<li>${it}</li>`).join('')}</${tag}>`;
 }
 
 export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): string {
@@ -67,6 +109,17 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     const items = block.directive.items.map((it) => `<li>${safeHtml(it)}</li>`).join('');
     return `<div class="slot steps-slot">${title}<ol class="steps">${items}</ol></div>`;
   }
+  // 表格块：结构决定版式（和图片/图表一样，没语义标注也绝不能退化成段落）
+  if (variant === 'table' && block.table && token) {
+    const t = block.table;
+    const th = t.head
+      .map((c, k) => `<th style="text-align:${t.align[k] || 'left'}">${c}</th>`)
+      .join('');
+    const rows = t.rows
+      .map((r) => `<tr>${r.map((c, k) => `<td style="text-align:${t.align[k] || 'left'}">${c}</td>`).join('')}</tr>`)
+      .join('');
+    return `<div class="slot table-slot"><table><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
   const mark = token ? (token.recipe || defaultRecipe()).ornament.coverMark : 'solid-bar';
   switch (variant) {
     case 'cover':
@@ -74,11 +127,16 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     case 'section':
       return `<div class="slot section"><span class="sec-num"></span><h2>${safeHtml(block.text)}</h2></div>`;
     case 'numbered-list':
-      return `<div class="slot"><ol class="num-list">${(block.items || []).map((it) => `<li>${safeHtml(it)}</li>`).join('')}</ol></div>`;
+      return `<div class="slot">${renderListBlock(block, 'num-list')}</div>`;
     case 'bullet-list':
-      return `<div class="slot"><ul class="bul-list">${(block.items || []).map((it) => `<li>${safeHtml(it)}</li>`).join('')}</ul></div>`;
-    case 'pull-quote':
-      return `<div class="slot"><blockquote>${safeHtml(block.text)}</blockquote></div>`;
+      return `<div class="slot">${renderListBlock(block, 'bul-list')}</div>`;
+    case 'pull-quote': {
+      // 引用里的多个段落必须各自成段：text 里的 \n 在 HTML 里只是一片空白，
+      // 两段会粘成一句，读起来像是换了个人写的
+      const paras = block.text.split('\n');
+      const inner = paras.length === 1 ? safeHtml(block.text) : paras.map((p) => `<p>${p}</p>`).join('');
+      return `<div class="slot"><blockquote>${inner}</blockquote></div>`;
+    }
     case 'code-block':
       return `<div class="slot"><pre><code>${esc(block.text)}</code></pre></div>`;
     case 'divider':
@@ -231,6 +289,49 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   const serifStack = token.type.family === 'Noto Serif CJK SC' ? '"Noto Serif CJK SC","Noto Serif CJK SC",serif' : fontStack(token.type.family, 'serif');
   const monoStack = `"${token.type.monoFamily}",monospace`;
   const dirCSS = directiveCSS(slots, token, scale, sansStack);
+  // 新增的 Markdown 元素（表格/链接/删除线/嵌套列表/行内图/任务框）样式**按需注入**：
+  // 没有这些元素的文档，一个字节都不能变（默认路径字节不变的第五次守线）
+  const dense = slots.map((x) => (x.block.table ? JSON.stringify(x.block.table) : x.block.text || '') + (x.block.items || []).join('')).join('');
+  const hasTable = slots.some((x) => x.variant === 'table');
+  const hasLink = dense.includes('<a ');
+  const hasDel = dense.includes('<del>');
+  const hasNested = slots.some((x) => (x.block.listTree || []).some((it) => it.depth > 0 || it.checked !== undefined));
+  const hasInlineImg = dense.includes('inline-img');
+  const mdBits: string[] = [];
+  const px = (n: number) => Math.round(n * scale);
+  if (hasTable) {
+    const m = tableMetrics(token);
+    mdBits.push(`
+    .table-slot table { width:100%; border-collapse:collapse; font-size:${px(m.size)}px; line-height:${m.lh};
+      table-layout:fixed; word-break:break-word; }
+    .table-slot th { font-family:${sansStack}; font-size:${px(m.headSize)}px; font-weight:700; color:${token.color.fg};
+      text-align:left; letter-spacing:1px; padding:${px(m.padY)}px ${px(m.padX)}px;
+      border-bottom:2px solid ${token.color.accent}; }
+    .table-slot td { padding:${px(m.padY)}px ${px(m.padX)}px; vertical-align:top;
+      border-bottom:1px solid ${token.color.border}; }
+    .table-slot tbody tr:last-child td { border-bottom:none; }`);
+  }
+  if (hasLink) mdBits.push(`
+    .content a { color:${token.color.accent}; text-decoration:none;
+      border-bottom:1px solid ${token.color.accent}; padding-bottom:1px; }`);
+  if (hasDel) mdBits.push(`
+    .content del { color:${token.color.muted}; text-decoration:line-through; }`);
+  if (hasNested) mdBits.push(`
+    .num-list .num-list, .bul-list .bul-list, .num-list .bul-list, .bul-list .num-list { margin-top:${Math.round(10 * scale)}px; }
+    .num-list li .num-list, .num-list li .bul-list,
+    .bul-list li .num-list, .bul-list li .bul-list { padding-left:${Math.round(40 * scale)}px; }
+    /* 子级字号收一档：只靠缩进区分层级在卡片上太弱 */
+    .num-list li .num-list li, .bul-list li .bul-list li,
+    .num-list li .bul-list li, .bul-list li .num-list li { font-size:${Math.round(b * 0.94)}px; }
+    .task { display:inline-block; width:1.4em; color:${token.color.accent}; font-family:${sansStack}; }`);
+  // 多段引用：段间要有呼吸，否则两段挤成一块
+  if (slots.some((x) => x.variant === 'pull-quote' && x.block.text.includes('\n'))) mdBits.push(`
+    .content blockquote p + p { margin-top:${Math.round(b * 0.9)}px; }`);
+  if (hasInlineImg) mdBits.push(`
+    .inline-img { display:inline-block; vertical-align:-0.18em; max-height:1.5em; max-width:6em;
+      border-radius:${Math.max(2, token.radius - 4)}px; }
+    p:has(.inline-img), li:has(.inline-img) { line-height:${token.type.lineHeight}; }`);
+  const mdCSS = mdBits.join('');
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${fontFace}
     * { margin:0; padding:0; box-sizing:border-box; }
     html,body { width:${token.canvas.width}px; background:${token.color.bg}; }
@@ -276,7 +377,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
     .img-slot img { display:block; max-width:100%; height:auto; border-radius:${token.radius}px;
       background:${token.color.surface}; object-fit:contain; }
     .img-slot figcaption { margin-top:${Math.round(16 * scale)}px; font-size:${s}px; line-height:1.6;
-      color:${token.color.muted}; letter-spacing:.3px; border-left:3px solid ${token.color.accent}; padding-left:12px; }` : ''}${dirCSS}
+      color:${token.color.muted}; letter-spacing:.3px; border-left:3px solid ${token.color.accent}; padding-left:12px; }` : ''}${dirCSS}${mdCSS}
     .footer { position:absolute; bottom:${footerBottom}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}
@@ -296,7 +397,13 @@ async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: Desig
     await page.evaluate(() => document.fonts.ready);
     const dims = await page.evaluate(() => {
       const c = document.querySelector('.content') as HTMLElement;
-      return { h: c.scrollHeight, avail: c.clientHeight };
+      // 不能用 scrollHeight：.content 有 min-height，内容再少 scrollHeight 也等于 clientHeight，
+      // 这个判断会永远通过 —— 等于防溢出从来没生效过。用「最后一个块的底边」量真实内容高。
+      const slots = Array.from(c.querySelectorAll(':scope > .slot')) as HTMLElement[];
+      const top = c.getBoundingClientRect().top;
+      const last = slots[slots.length - 1];
+      const used = last ? Math.ceil(last.getBoundingClientRect().bottom - top) : 0;
+      return { h: used, avail: c.clientHeight };
     });
     if (dims.h <= dims.avail + 4) return; // 通过
     scale = Math.max(0.62, scale * 0.94);  // 降级：整体缩小字号

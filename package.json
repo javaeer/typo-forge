@@ -1,6 +1,6 @@
 {
   "name": "typoforge",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "description": "确定性图文排版引擎 —— 零 AI、纯规则、可复现，一次创作输出多平台图文卡片",
   "license": "MIT",
   "bin": {
@@ -15,6 +15,7 @@
     "studio": "node dist/cli.js studio",
     "chart": "node dist/cli.js render examples/chart-demo.md --platform xhs -o out-chart",
     "directive": "node dist/cli.js render examples/directive-demo.md --platform xhs -o out-directive",
+    "md": "node dist/cli.js render examples/markdown-demo.md --platform xhs -o out-md",
     "test:all": "node --test tests/*.test.mjs && node dist/cli.js selftest",
     "verify": "bash scripts/verify.sh",
     "paper": "node dist/cli.js paper",
