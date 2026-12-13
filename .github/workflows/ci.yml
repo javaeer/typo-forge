@@ -138,7 +138,15 @@ jobs:
           node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o run-b
           a=$(node scripts/hashdir.mjs run-a | cut -d' ' -f1)
           b=$(node scripts/hashdir.mjs run-b | cut -d' ' -f1)
-          [ "$a" = "$b" ] && echo "✓ 同平台双次渲染字节一致（$a）" || { echo "✗ 双次渲染不一致"; exit 1; }
+          # 变量必须写 ${a}：macOS 上 LANG 未设、locale 退化为 C 时，
+          # bash 会把紧跟其后的全角括号字节当成变量名的一部分，
+          # 于是 set -u 报 "a?: unbound variable" —— 在 Linux 上永远复现不了。
+          if [ "${a}" = "${b}" ]; then
+            echo "✓ 同平台双次渲染字节一致: ${a}"
+          else
+            echo "✗ 双次渲染不一致: ${a} vs ${b}"
+            exit 1
+          fi
 
       - name: 失败时保存渲染现场
         if: failure()
@@ -220,16 +228,33 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y xvfb
           timeout 180 xvfb-run -a env TYPEFORGE_SMOKE="$PWD/smoke.png" \
-            ./release/linux-unpacked/typoforge --no-sandbox | tee smoke.log
+            ./release/linux-unpacked/typoforge --no-sandbox > smoke.log 2>&1 || true
+          cat smoke.log
           grep -q "SMOKE_OK" smoke.log
 
       - name: 冒烟启动（macOS）
         if: runner.os == 'macOS'
         run: |
+          # macOS 自带 bash 环境里没有 coreutils 的 timeout（Linux/Windows 有），
+          # 直接调会得到 "timeout: command not found" —— 首跑就是这么红的。
+          # 改成"后台启动 + 轮询 + 到点强杀"，三平台通用，且 stderr 一并收进日志：
+          # 之前只 tee stdout，应用崩在 stderr 上时日志是空的，等于没日志。
+          set -uo pipefail
           APP=$(find release -maxdepth 3 -name "TypoForge.app" | head -1)
           echo "APP=$APP"
-          timeout 180 env TYPEFORGE_SMOKE="$PWD/smoke.png" "$APP/Contents/MacOS/TypoForge" | tee smoke.log
-          grep -q "SMOKE_OK" smoke.log
+          [ -x "$APP/Contents/MacOS/TypoForge" ] || { echo "✗ 找不到可执行文件"; ls -R release | head -50; exit 1; }
+          env TYPEFORGE_SMOKE="$PWD/smoke.png" "$APP/Contents/MacOS/TypoForge" > smoke.log 2>&1 &
+          pid=$!
+          for _ in $(seq 1 180); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          kill -9 "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          echo "----- smoke.log -----"
+          cat smoke.log
+          echo "--------------------"
+          grep -q "SMOKE_OK" smoke.log || { echo "✗ 未见 SMOKE_OK"; exit 1; }
 
       - name: 冒烟启动（Windows）
         if: runner.os == 'Windows'
