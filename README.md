@@ -20,7 +20,17 @@ pnpm chart       # 图表引擎样稿出图 → out-chart/
 bash scripts/verify.sh
 ```
 
-**macOS 测试机**见 [macOS-测试指南.md](macOS-测试指南.md)：Playwright 浏览器缓存路径、思源 CJK 字体安装、确定性的跨机边界、`PLAYWRIGHT_CHROMIUM_PATH` 复用系统 Chrome，都写在里面。引擎已支持 macOS 平台自动发现 Chromium。
+**macOS 测试机**见 [docs/macOS-测试指南.md](docs/macOS-测试指南.md)：Playwright 浏览器缓存路径、思源 CJK 字体安装、确定性的跨机边界、`PLAYWRIGHT_CHROMIUM_PATH` 复用系统 Chrome，都写在里面。引擎已支持 macOS 平台自动发现 Chromium。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [README.md](README.md) | 本文件：安装、CLI、参数台、Markdown 语法、平台适配 |
+| [docs/施工图.md](docs/施工图.md) | **施工图合订本**：立项总纲 · 图表引擎 · 设计系统（含 v0.5→v1.0），决策依据、关键算法与验收记录 |
+| [docs/macOS-测试指南.md](docs/macOS-测试指南.md) | macOS 测试机环境、CJK 字体、确定性边界、Studio 交互清单 |
+| [examples/](examples/) | 可直接渲染的样稿：`demo` `markdown-demo` `chart-demo` `image-demo` `directive-demo` |
+| [deliverables/](deliverables/) | 各版本效果实拍（`archive/` 为 v0.3–v0.4 历史截图） |
 
 ## 可视化 Studio（参数台：所有能力都收进下拉框）
 
@@ -164,7 +174,7 @@ Q2,158,51
 - **Nice Ticks**：Heckbert 1-2-5 算法，刻度落在 0/50/100 这类整数上；标签自动避让、中文宽度估算
 - **四端通吃**：小红书/PDF 矢量随页、公众号内联 SVG、X 转成真实数据文字摘要
 
-详见 [图表引擎施工图](./ChartEngine-施工图.md)。
+详见 [施工图 · 第二部分 · 图表引擎](docs/施工图.md#part-2)。
 
 ## 图片块（图文才算完整）
 
@@ -278,7 +288,7 @@ typoforge render a.md --platform weibo -o out     # 任意注册平台直接可�
 - **平台注册表**：`PlatformAdapter` 接口 + `registerPlatform()`，`dispatch` 主逻辑**零 case 分支**；运行时注入新平台无需改主代码。6 个完整适配（`xhs`/`wechat`/`x`/`pdf`/`md`/`html`）+ 10 个通用适配。
 - **确定性不退化**：默认配方走 editorial/normal 等价路径，v0.4 四端哈希逐字节不变；200 套抽样 10/10 双次渲染一致。
 
-详见 [DesignSystem 施工图](./DesignSystem-施工图.md)。
+详见 [施工图 · 第三部分 · 设计系统](docs/施工图.md#part-3)。
 
 ## MCP Server
 
@@ -312,7 +322,7 @@ TypoForge 升维：不做模板工具，做**排版引擎 + 设计系统**。
 ⑦ 应用层   Studio：零构建 Web 编辑器
 ```
 
-核心四层（①②③④）纯函数、无 IO，层间只通过数据契约通信。详见 [施工图](./TypoForge-施工图.md)。
+核心四层（①②③④）纯函数、无 IO，层间只通过数据契约通信。详见 [施工图 · 第一部分 · 总纲](docs/施工图.md#part-1)。
 
 ## 保证
 
