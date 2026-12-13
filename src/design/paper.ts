@@ -34,9 +34,20 @@ function svgToUri(svg: string): string {
 }
 
 // 加载本地图片 → data URI（内嵌，保证离线与确定性；同文件同字节）
+//
+// 桌面版的工作根（文稿/TypoForge）不等于 process.cwd()，而 Studio 上传接口按契约
+// 返回的是相对工作根的路径。没有额外搜索根时 path.resolve 会去安装目录找，
+// 于是「上传一张背景图」在桌面版上 100% 失败。CLI 不用设，保持原行为。
+let searchRoots: string[] = [];
+export function setPaperRoots(roots: string[]): void {
+  searchRoots = roots.map((r) => path.resolve(r));
+}
+
 export function imageToDataUri(file: string): string {
-  const p = path.resolve(file);
-  if (!fs.existsSync(p)) throw new Error(`纸张图片不存在：${file}`);
+  const candidates = [...searchRoots.map((r) => path.resolve(r, file)), path.resolve(file)];
+  const hit = candidates.find((f) => fs.existsSync(f));
+  if (!hit) throw new Error(`纸张图片不存在：${file}\n  查找过：${candidates.join(' / ')}`);
+  const p = hit;
   const ext = path.extname(p).toLowerCase().replace('.', '');
   const mime =
     ext === 'svg' ? 'image/svg+xml'

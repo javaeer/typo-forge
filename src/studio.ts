@@ -10,6 +10,7 @@ import { platformInfo } from './platforms/registry';
 import { editableBlocks } from './binding';
 import { rewriteBlock } from './rewrite';
 import { applyOverrides } from './design/override';
+import { setPaperRoots } from './design/paper';
 import { listHostFonts } from './design/fonts';
 import { RATIO_PRESETS, PAPER_PRESETS, COLOR_SLOTS, ARCHETYPE_LABELS, DENSITY_LABELS } from './design/catalog';
 import { ARCHETYPE_IDS, DENSITY_IDS } from './design/recipe';
@@ -35,7 +36,9 @@ const outRoot = () => path.join(ROOT, 'output');
 export function setStudioRoot(dir: string): string {
   ROOT = path.resolve(dir);
   fs.mkdirSync(outRoot(), { recursive: true });
-  fs.mkdirSync(path.join(ROOT, '.studio', 'uploads'), { recursive: true });
+  fs.mkdirSync(uploadDir(), { recursive: true });
+  // 上传接口返回相对路径，纸张背景图得知道该拿哪个目录当基准
+  setPaperRoots([ROOT]);
   return ROOT;
 }
 
@@ -44,7 +47,10 @@ function sourceOf(file?: string): { source: string; baseDir?: string } {
   if (!file) return { source: 'studio.md' };
   return { source: path.basename(file), baseDir: path.dirname(file) };
 }
-const UPLOAD_DIR = path.join(ROOT, '.studio', 'uploads');
+// 必须是函数，不能是模块加载时算好的常量：桌面版启动时 setStudioRoot() 会把
+// 工作根切到「文稿/TypoForge」，那时写死的旧路径已经失效 —— 上传的图会落到
+// 安装目录（常常只读），而 Markdown 在工作根里永远找不到它。
+const uploadDir = () => path.join(ROOT, '.studio', 'uploads');
 
 function json(res: http.ServerResponse, code: number, data: unknown): void {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -1137,7 +1143,7 @@ export function createStudioServer(): StudioServer {
         const st = normalizeState(body.state);
         const { token, notes, baseColors } = buildToken(st);
         const sc = sourceOf(st.file);
-        const { ir, plan } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir });
+        const { ir, plan } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir, roots: [ROOT] });
         const total = plan.pages.length;
         // 预览是**浏览器**渲染的，拿不到 playwright 的 route —— 假域名在这里必然 404，
         // 结果就是"预览用系统字体、导出用内置字集"，所见非所得。
@@ -1173,7 +1179,7 @@ export function createStudioServer(): StudioServer {
         const st = normalizeState(body.state);
         const { token } = buildToken(st);
         const sc = sourceOf(st.file);
-        const { ir } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir });
+        const { ir } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir, roots: [ROOT] });
         const find = (bs: any[]): any => {
           for (const b of bs) {
             if (b.id === body.id) return b;
@@ -1196,7 +1202,7 @@ export function createStudioServer(): StudioServer {
         const { token } = buildToken(st);
         const sc = sourceOf(st.file);
         const markdown = String(body.markdown ?? '');
-        const { ir } = compileToPlan(markdown, token, sc.source, { baseDir: sc.baseDir });
+        const { ir } = compileToPlan(markdown, token, sc.source, { baseDir: sc.baseDir, roots: [ROOT] });
         const find = (id: string): any => {
           const walk = (bs: any[]): any => {
             for (const b of bs) {
@@ -1247,6 +1253,7 @@ export function createStudioServer(): StudioServer {
           outDir,
           source: sc.source,
           baseDir: sc.baseDir,
+          roots: [ROOT],
           ...stateToOptions(st),
         });
         const outputs = manifest.outputs.map((o) => ({
@@ -1299,9 +1306,13 @@ export function createStudioServer(): StudioServer {
         const name = safeBase(url.searchParams.get('name') || 'upload.bin');
         const buf = await readRaw(req);
         if (!buf.length) return json(res, 400, { error: '空文件' });
-        fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-        const target = path.join(UPLOAD_DIR, name);
+        const dir = uploadDir();
+        fs.mkdirSync(dir, { recursive: true });
+        const target = path.join(dir, name);
         fs.writeFileSync(target, buf);
+        // 必须返回相对工作根的路径：normalizeState / stateToCli 的契约只认这种形式，
+        // 绝对路径会被判为不合法并悄悄回退到 examples/demo.md —— 这正是
+        // 「上传了文件却每次都渲染成示例」的根因。
         return json(res, 200, { path: path.relative(ROOT, target) });
       }
 

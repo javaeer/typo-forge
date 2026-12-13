@@ -61,10 +61,18 @@ export function withSubsetFonts(token: DesignToken): DesignToken {
 /**
  * 图片资产内联：把 IR 里 image 块的 src 读成 data URI + 真实像素尺寸。
  * 只吃本地文件 —— 远端图会让同一份源在任何时刻产出不同字节。
- * 查找基准：源文件所在目录 → 当前工作目录（先源、后 cwd，避免同名文件抢跑）
+ * 查找基准：额外根（Studio 工作根）→ 源文件所在目录 → 当前工作目录（先源、后 cwd，避免同名文件抢跑）
+ *
+ * extraBases 为什么必须有：Studio 的工作根是 setStudioRoot() 在运行期切过去的，
+ * 不等于 process.cwd()。桌面版里 cwd 是安装目录，上传的图和 Markdown 都在文稿目录，
+ * 少了这条基准，「上传图片 → 写进 MD → 出图」在桌面版上是 100% 失败。
  */
-export function resolveImages(blocks: ContentIR['blocks'], source?: string, baseDir?: string): void {
+export function resolveImages(blocks: ContentIR['blocks'], source?: string, baseDir?: string, extraBases: string[] = []): void {
   const bases: string[] = [];
+  for (const d of extraBases) {
+    const abs = path.resolve(d);
+    if (!bases.includes(abs)) bases.push(abs);
+  }
   if (baseDir) bases.push(path.resolve(baseDir));            // CLI 显式给的源文件目录（最优先）
   if (source && source !== 'input.md') {
     const abs = path.resolve(source);
@@ -104,14 +112,14 @@ export function compileToPlan(
   md: string,
   token: DesignToken,
   source?: string,
-  opts?: { plugins?: boolean; baseDir?: string }
+  opts?: { plugins?: boolean; baseDir?: string; roots?: string[] }
 ): { ir: ContentIR; plan: LayoutPlan } {
   // 插件（默认关闭，显式开启才加载，保证默认路径的确定性）
   const plugins = opts?.plugins ? loadPlugins() : [];
   if (plugins.length) console.log(`  插件：已加载 ${plugins.length} 个 [${plugins.map((p) => p.name).join(', ')}]`);
 
   const ir = parseMarkdown(md, source);
-  resolveImages(ir.blocks, source, opts?.baseDir);
+  resolveImages(ir.blocks, source, opts?.baseDir, opts?.roots);
   const blocks = annotateAll(ir.blocks, plugins);
   const plan = buildPlan(blocks, token, plugins);
   return { ir: { ...ir, blocks }, plan };
@@ -121,11 +129,11 @@ export async function compileAndRender(
   md: string,
   opts: {
     theme: string; platform: string; outDir: string; source?: string; brand?: string; plugins?: boolean;
-    baseDir?: string;
+    baseDir?: string; roots?: string[];
   } & ApplyOptions
 ): Promise<RenderManifest> {
   const token = resolveToken(opts);
-  const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins, baseDir: opts.baseDir });
+  const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins, baseDir: opts.baseDir, roots: opts.roots });
   console.log(`  解析：${ir.blocks.length} 个块 / 主题 ${token.name} / 平台 ${opts.platform}`);
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);
 
