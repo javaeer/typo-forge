@@ -7,11 +7,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 
 const require = createRequire(import.meta.url);
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+// fileURLToPath 而不是 URL.pathname：后者在 Windows 上是 /D:/...，
+// 再经 path.resolve 会拼成 D:\D:\...（CI windows job 踩过）
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const { decideUpdatePolicy, RELEASE_URL } = require(path.join(root, 'electron/updater.js'));
 
