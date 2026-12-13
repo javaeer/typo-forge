@@ -17,6 +17,12 @@ import { zipDir } from './zip';
 
 const ROOT = process.cwd();
 const OUT_ROOT = path.join(ROOT, 'output');
+
+/** Markdown 来源：文件名 + 所在目录。目录用来解析相对图片路径，缺了它图片就只在 cwd 下找 */
+function sourceOf(file?: string): { source: string; baseDir?: string } {
+  if (!file) return { source: 'studio.md' };
+  return { source: path.basename(file), baseDir: path.dirname(file) };
+}
 const UPLOAD_DIR = path.join(ROOT, '.studio', 'uploads');
 
 function json(res: http.ServerResponse, code: number, data: unknown): void {
@@ -813,7 +819,8 @@ export function createStudioServer(): StudioServer {
         const body = JSON.parse(await readBody(req));
         const st = normalizeState(body.state);
         const { token, notes, baseColors } = buildToken(st);
-        const { ir, plan } = compileToPlan(body.markdown || '', token, st.file ? path.basename(st.file) : 'studio.md');
+        const sc = sourceOf(st.file);
+        const { ir, plan } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir });
         const total = plan.pages.length;
         const pages = plan.pages.map((slots, i) => buildHTML(slots, token, i + 1, total, 1));
         return json(res, 200, {
@@ -842,7 +849,8 @@ export function createStudioServer(): StudioServer {
         const body = JSON.parse(await readBody(req));
         const st = normalizeState(body.state);
         const { token } = buildToken(st);
-        const { ir } = compileToPlan(body.markdown || '', token, st.file ? path.basename(st.file) : 'studio.md');
+        const sc = sourceOf(st.file);
+        const { ir } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir });
         const block = ir.blocks.find((b) => b.id === body.id);
         if (!block) return json(res, 404, { error: `块不存在：${body.id}` });
         return json(res, 200, { markdown: patchBlock(body.markdown || '', block, String(body.text ?? '')) });
@@ -854,12 +862,14 @@ export function createStudioServer(): StudioServer {
         const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
         const dirName = `studio-${stamp}`;
         const outDir = path.join(OUT_ROOT, dirName);
+        const sc = sourceOf(st.file);
         const manifest = await compileAndRender(body.markdown || '', {
           theme: st.theme,
           platform: st.platform,
           brand: st.brand || undefined,
           outDir,
-          source: st.file ? path.basename(st.file) : 'studio.md',
+          source: sc.source,
+          baseDir: sc.baseDir,
           ...stateToOptions(st),
         });
         const outputs = manifest.outputs.map((o) => ({

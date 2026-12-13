@@ -48,7 +48,14 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
     const abs = path.resolve(source);
     if (fs.existsSync(abs)) bases.push(path.dirname(abs));
   }
-  if (!bases.includes(process.cwd())) bases.push(process.cwd());   // 兜底：cwd
+  const cwd = process.cwd();
+  if (!bases.includes(cwd)) bases.push(cwd);                 // 兜底：cwd
+
+  // 第二轮的兜底目录：Studio 里「打开 MD」是浏览器上传，服务端只拿到文件名，
+  // 原目录在浏览器侧就丢了（拿不到绝对路径）。此时相对图片不可能命中，
+  // 按项目常见布局再找一轮，让 examples/all.md 这类自带图片的样稿仍能预览。
+  const fallback = [path.join(cwd, 'examples'), path.join(cwd, 'examples', 'assets'), path.join(cwd, 'assets')]
+    .filter((d, i, a) => a.indexOf(d) === i && !bases.includes(d));
 
   for (const b of blocks) {
     if (b.type !== 'image' || !b.image) continue;
@@ -56,13 +63,14 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
     assertLocalImage(src);
     const candidate = path.isAbsolute(src)
       ? [src]
-      : bases.map((d) => path.resolve(d, src));
+      : [...bases, ...fallback].map((d) => path.resolve(d, src));
     const hit = candidate.find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
     if (!hit) {
       throw new Error(
         `找不到图片：${src}\n` +
         `  查找过：${candidate.join(' / ')}\n` +
-        `  图片需与 Markdown 同目录，或写绝对路径`
+        `  图片需与 Markdown 同目录，或写绝对路径；` +
+        `Studio 里通过「打开 MD」上传的文件拿不到原目录，可改用 CLI 渲染（pnpm render <file>）`
       );
     }
     const inl = inlineImage(hit);

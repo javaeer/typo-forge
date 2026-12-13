@@ -144,3 +144,26 @@ test('默认路径不受影响：纯文文档不含图片样式，HTML 与基线
   assert.equal(html.includes('.img-slot'), false, '没图就不该出现图片样式');
   assert.equal(html.includes('data:image/'), false);
 });
+
+test('Studio 场景：source 只给文件名、没有 baseDir，仍能按项目布局找到图片', () => {
+  // Studio 的「打开 MD」是浏览器上传，服务端只拿到文件名，原目录在浏览器侧就丢了。
+  // 这里锁住兜底：examples/ 与 examples/assets/ 会被补进候选目录。
+  const token = loadTheme('editorial');
+  const md = fs.readFileSync(path.join(ROOT, 'examples', 'image-demo.md'), 'utf-8');
+  const { ir } = compileToPlan(md, token, 'image-demo.md');
+  const imgs = ir.blocks.filter((b) => b.type === 'image');
+  assert.ok(imgs.length > 0, '样稿里应当有图片块');
+  assert.ok(
+    imgs.every((b) => b.image.uri && b.image.uri.startsWith('data:image/')),
+    '兜底找到的图也要内嵌成 data URI'
+  );
+});
+
+test('真找不到的图片仍然报错，且报错列出全部尝试路径', () => {
+  const token = loadTheme('editorial');
+  const md = '![x](./assets/definitely-missing-xyz.svg)\n';
+  assert.throws(
+    () => compileToPlan(md, token, 'nope.md'),
+    (err) => err.message.includes('找不到图片') && err.message.includes('查找过：')
+  );
+});
