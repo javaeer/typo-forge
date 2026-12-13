@@ -41,7 +41,8 @@
     "playwright": "^1.49.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "pnpm": ">=10"
   },
   "keywords": [
     "typography",
@@ -136,5 +137,6 @@
   },
   "author": {
     "name": "javaeer"
-  }
+  },
+  "packageManager": "pnpm@12.16.1"
 }

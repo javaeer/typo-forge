@@ -10,8 +10,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# 日志策略：每个关键步骤都把输出 `tee` 进 .ci-logs/，失败时整包上传。
+# 起因：v0.6 起的 13 次运行全部失败，但 Actions 的日志匿名读不到、也不需要本机登录才能看，
+# 于是"失败"这件事本身不可诊断。凡是不能定位的失败，都等于没失败——只会被忽略。
+env:
+  CI_LOG_DIR: .ci-logs
+  PNPM_VERSION: 12.16.1
+
 jobs:
-  # ── 1. 单元测试：三平台都跑。任何平台上的 JS 行为差异都在这里暴露 ──────────
+  # ── 1. 单元测试：三平台都跑 ────────────────────────────────────────────────
   test:
     name: 测试 · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -24,26 +31,62 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: ${{ env.PNPM_VERSION }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
 
+      - name: 环境快照
+        shell: bash
+        run: |
+          mkdir -p "$CI_LOG_DIR"
+          {
+            echo "os: $RUNNER_OS / $RUNNER_ARCH"
+            echo "node: $(node -v)"
+            echo "npm: $(npm -v)"
+            echo "pnpm: $(pnpm -v)"
+            echo "tz: ${TZ:-<unset>} / $(date +%Z) / $(date -u +%FT%TZ)"
+            echo "locale: ${LANG:-<unset>} ${LC_ALL:-<unset>}"
+            echo "cores: $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo '?')"
+            if command -v fc-list >/dev/null 2>&1; then
+              echo "fonts: $(fc-list 2>/dev/null | wc -l) 条"
+            else
+              echo "fonts: <无 fontconfig>"
+            fi
+            echo "git: $(git rev-parse --short HEAD)"
+          } | tee "$CI_LOG_DIR/env.txt"
+
       - name: 安装依赖
-        run: pnpm install --frozen-lockfile
+        shell: bash
+        run: pnpm install --frozen-lockfile 2>&1 | tee "$CI_LOG_DIR/install.log"
 
       - name: 编译
-        run: pnpm build
+        shell: bash
+        run: pnpm build 2>&1 | tee "$CI_LOG_DIR/build.log"
 
+      # spec reporter：失败时把"哪个文件、哪条断言、期望 vs 实际"直接写进日志。
+      # 默认的 TAP 输出在 Actions 里被折叠成一行 `exit code 1`，等于什么都没说。
       - name: 单元测试
-        run: node --test tests/*.test.mjs
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test --test-reporter=spec tests/*.test.mjs 2>&1 | tee "$CI_LOG_DIR/test.log"
 
       - name: CLI 自检
-        run: node dist/cli.js selftest
+        shell: bash
+        run: node dist/cli.js selftest 2>&1 | tee "$CI_LOG_DIR/selftest.log"
 
-  # ── 2. 跨平台哈希：结构层必须逐字节一致（施工图 §30 的核心验收） ──────────
+      - name: 上传诊断日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-test-${{ matrix.os }}
+          path: .ci-logs/
+          if-no-files-found: warn
+
+  # ── 2. 跨平台哈希：结构层必须逐字节一致（§30 的核心验收） ──────────────────
   determinism:
     name: 结构哈希 · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -56,7 +99,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: ${{ env.PNPM_VERSION }}
 
       - uses: actions/setup-node@v4
         with:
@@ -64,36 +107,51 @@ jobs:
           cache: pnpm
 
       - name: 安装依赖
-        run: pnpm install --frozen-lockfile
+        shell: bash
+        run: pnpm install --frozen-lockfile 2>&1 | tee /tmp/install.log
 
       - name: 安装 Chromium
-        run: pnpm exec playwright install chromium
+        shell: bash
+        run: pnpm exec playwright install chromium 2>&1 | tee /tmp/pw.log
 
       - name: Linux 补齐 Chromium 系统依赖
         if: runner.os == 'Linux'
         run: pnpm exec playwright install-deps chromium
 
       - name: 编译
-        run: pnpm build
+        shell: bash
+        run: pnpm build 2>&1 | tee /tmp/build.log
 
-      # 比对页数 + 结构哈希。像素哈希只在同平台有意义，这里刻意不比 ——
-      # Skia 在 macOS / Windows / Linux 上的抗锯齿后端不同，把像素差异当回归只会让 CI 常年变红。
-      # 结构一致 + 同平台像素一致（见下一步）才是引擎真正承诺的东西。
+      # 比对页数 + 结构哈希。像素哈希只在同平台有意义，这里刻意不比。
       - name: 基线比对（页数 + 结构哈希）
         shell: bash
-        run: bash scripts/baseline.sh --check
+        run: |
+          set -o pipefail
+          node dist/cli.js doctor || true
+          bash scripts/baseline.sh --check 2>&1 | tee /tmp/baseline.log
 
       - name: 同平台双次渲染像素一致
         shell: bash
         run: |
           set -euo pipefail
-          node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o run-a >/dev/null
-          node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o run-b >/dev/null
+          node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o run-a
+          node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o run-b
           a=$(node scripts/hashdir.mjs run-a | cut -d' ' -f1)
           b=$(node scripts/hashdir.mjs run-b | cut -d' ' -f1)
           [ "$a" = "$b" ] && echo "✓ 同平台双次渲染字节一致（$a）" || { echo "✗ 双次渲染不一致"; exit 1; }
 
-  # ── 3. 全量验证：只在 Linux 跑（含字体屏蔽、干净安装、块编辑保真） ────────
+      - name: 失败时保存渲染现场
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-${{ matrix.os }}
+          path: |
+            run-a/
+            run-b/
+            .baseline/
+          if-no-files-found: ignore
+
+  # ── 3. 全量验证：只在 Linux 跑 16 步 ──────────────────────────────────────
   verify:
     name: 全量验证 · ubuntu
     runs-on: ubuntu-latest
@@ -102,7 +160,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: ${{ env.PNPM_VERSION }}
 
       - uses: actions/setup-node@v4
         with:
@@ -113,9 +171,19 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: 全量验证
-        run: bash scripts/verify.sh
+        run: bash scripts/verify.sh 2>&1 | tee verify.log
 
-  # ── 4. Electron 打包冒烟：三平台各打一次 dir，能在真机上起得来才算数 ──────
+      - name: 上传日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-verify
+          path: |
+            verify.log
+            .verify/
+          if-no-files-found: warn
+
+  # ── 4. Electron 打包冒烟：三平台各打一次 dir ──────────────────────────────
   electron:
     name: 打包冒烟 · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -128,7 +196,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: ${{ env.PNPM_VERSION }}
 
       - uses: actions/setup-node@v4
         with:
@@ -136,13 +204,16 @@ jobs:
           cache: pnpm
 
       - name: 安装依赖
+        shell: bash
         run: pnpm install --frozen-lockfile
 
       - name: 编译
+        shell: bash
         run: pnpm build
 
-      - name: 打包（dir，不出安装包，只验证能装得起来）
-        run: pnpm exec electron-builder --dir --publish never
+      - name: 打包（dir，只验证装得起来）
+        shell: bash
+        run: pnpm exec electron-builder --dir --publish never 2>&1 | tee build-electron.log
 
       - name: 冒烟启动（Linux / xvfb）
         if: runner.os == 'Linux'
@@ -171,10 +242,13 @@ jobs:
           Get-Content smoke.log
           if (-not (Select-String -Path smoke.log -Pattern "SMOKE_OK")) { throw "未见 SMOKE_OK" }
 
-      - name: 上传冒烟截图
+      - name: 上传冒烟产物
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: smoke-${{ matrix.os }}
-          path: smoke.png
+          path: |
+            smoke.png
+            smoke.log
+            build-electron.log
           if-no-files-found: ignore
