@@ -235,6 +235,23 @@ jobs:
           cat smoke.log
           grep -q "SMOKE_OK" smoke.log
 
+      # 用户问「10.15 能不能装」时，答案不该来自回忆，而该来自产物本身：
+      # LSMinimumSystemVersion 是系统真正会读的那一行，lipo 说明这张包能喂给哪些 CPU。
+      # 顺便在这里打一次 x64，证明交叉架构打包是可行的（Intel Mac 才有 x64 包可用）。
+      - name: 系统要求核查（macOS：架构 + 最低系统版本）
+        if: runner.os == 'macOS'
+        run: |
+          set -uo pipefail
+          pnpm exec electron-builder --mac --x64 --dir --publish never 2>&1 | tail -5
+          for app in release/mac*/TypoForge.app; do
+            [ -d "$app" ] || continue
+            echo "== $app"
+            echo -n "   LSMinimumSystemVersion: "
+            /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist" || echo "(未设置)"
+            echo -n "   archs: "
+            lipo -archs "$app/Contents/MacOS/TypoForge"
+          done
+
       - name: 冒烟启动（macOS）
         if: runner.os == 'macOS'
         run: |
@@ -243,7 +260,8 @@ jobs:
           # 改成"后台启动 + 轮询 + 到点强杀"，三平台通用，且 stderr 一并收进日志：
           # 之前只 tee stdout，应用崩在 stderr 上时日志是空的，等于没日志。
           set -uo pipefail
-          APP=$(find release -maxdepth 3 -name "TypoForge.app" | head -1)
+          # 上面还打了一份 x64，这里明确挑本机架构那份
+          APP=$(ls -d release/mac-arm64/TypoForge.app 2>/dev/null || find release -maxdepth 3 -name "TypoForge.app" | head -1)
           echo "APP=$APP"
           [ -x "$APP/Contents/MacOS/TypoForge" ] || { echo "✗ 找不到可执行文件"; ls -R release | head -50; exit 1; }
           env TYPEFORGE_SMOKE="$PWD/smoke.png" "$APP/Contents/MacOS/TypoForge" > smoke.log 2>&1 &

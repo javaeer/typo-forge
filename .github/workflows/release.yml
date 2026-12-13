@@ -27,7 +27,8 @@ jobs:
           - os: ubuntu-latest
             target: --linux
           - os: macos-latest
-            target: --mac
+            # 两个架构都出：Intel Mac 装不了 arm64 包，而 arm64 机器能跑 x64（Rosetta）
+            target: --mac --x64 --arm64
           - os: windows-latest
             target: --win
     steps:
