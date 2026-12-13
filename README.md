@@ -28,6 +28,8 @@ bash scripts/verify.sh
 | 文档 | 内容 |
 |---|---|
 | [README.md](README.md) | 本文件：安装、CLI、参数台、Markdown 语法、平台适配 |
+| [docs/规划-v1.1-v2.0.md](docs/规划-v1.1-v2.0.md) | **目标定义**：v1.1→v2.0 每个版本一条硬验收、四条永远不做的边界、三条不变量 |
+| [docs/施工图-v2.md](docs/施工图-v2.md) | **实施方案**：分发自举 · 字体内嵌（子集化实测 125:1）· 引用内子块递归 · 三模式界面 · 块编辑器 |
 | [docs/施工图.md](docs/施工图.md) | **施工图合订本**：立项总纲 · 图表引擎 · 设计系统（含 v0.5→v1.0），决策依据、关键算法与验收记录 |
 | [docs/macOS-测试指南.md](docs/macOS-测试指南.md) | macOS 测试机环境、CJK 字体、确定性边界、Studio 交互清单 |
 | [examples/all.md](examples/all.md) | **全能力样张**：一份文件装下五个部分（基础排版 · Markdown 全语法 · 图片块 · 图表引擎 · 内容指令块），`pnpm demo:all` 一次出 22 页 |
