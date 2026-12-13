@@ -259,6 +259,26 @@ jobs:
             lipo -archs "$app/Contents/MacOS/TypoForge"
           done
 
+      # 老系统包（Electron 32）不能等到打 tag 才发现配置错了 —— 那时 release 已经发了。
+      # 这里每次 CI 都打一份 dir 包，并从 Info.plist 里读它自己声明的最低系统版本。
+      - name: 老系统包核查（Legacy = Electron 32）
+        if: runner.os == 'macOS'
+        run: |
+          set -uo pipefail
+          pnpm exec electron-builder --config electron-builder.legacy.cjs --mac --x64 --dir --publish never 2>&1 | tail -5
+          APP=$(ls -d release-legacy/mac*/TypoForge.app | head -1)
+          [ -d "$APP" ] || { echo "::error::找不到 legacy 产物 —— 构建没成功"; exit 1; }
+          echo "== $APP"
+          MIN=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")
+          [ -n "$MIN" ] || { echo "::error::Info.plist 里没有 LSMinimumSystemVersion"; exit 1; }
+          echo "   LSMinimumSystemVersion: $MIN"
+          echo -n "   archs: "; lipo -archs "$APP/Contents/MacOS/TypoForge"
+          MAJ=${MIN%%.*}
+          if [ "$MAJ" -ge 11 ]; then
+            echo "::error::Legacy 包最低系统版本是 ${MIN}，不支持 macOS 10.15 —— 检查 electron-builder.legacy.cjs"
+            exit 1
+          fi
+
       - name: 冒烟启动（macOS）
         if: runner.os == 'macOS'
         run: |

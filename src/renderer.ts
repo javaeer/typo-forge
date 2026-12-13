@@ -13,7 +13,7 @@ import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetr
 import { paperCSS } from './design/paper';
 import { fontStack } from './design/fonts';
 import { FONT_URL_GLOB, faceFileFromUrl } from './design/subsets';
-import { ensureBrowser, loadPlaywright, BrowserUnavailableError } from './bootstrap';
+import { ensureBrowser, loadPlaywright, BrowserUnavailableError, findSystemBrowser } from './bootstrap';
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -529,12 +529,19 @@ async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: Desig
   return status;
 }
 
+/** 降级到系统浏览器后记住它：一页一次 launch 的话，每页都会先撞一次同一堵墙 */
+let systemFallback: string | undefined;
+
 /**
  * 启动浏览器。缺引擎时由 bootstrap 负责「检测 → 引导 → 下载 → 重试」，
  * 这里只做一件事：拿到一个可用的 browser。
  *
  * 注意：这个函数是**整个程序里唯一会触发自动下载**的地方，且只在真正要出图时被调用。
  * `typoforge studio` 启动不会走到这里 —— 用户只是想看界面时，不该被迫等三分钟（施工图坑 21-b）。
+ *
+ * 第二层兜底：playwright 自带的 chromium 二进制有「最低系统版本」，在 macOS 10.15
+ * 这类老系统上**装了也加载不了**（Chromium 141 要 macOS 14+）。此时不是报错退出，
+ * 而是换用用户机器上已装的 Chrome / Edge —— 老系统上它往往是唯一能跑的那个。
  */
 export async function launchBrowser() {
   const status = await ensureBrowser();
@@ -543,10 +550,19 @@ export async function launchBrowser() {
   const pw = await loadPlaywright();
   if (!pw) throw new BrowserUnavailableError({ ok: false, reason: 'no-module', message: 'playwright 不可用' });
 
-  return pw.chromium.launch({
-    headless: true,
-    ...(status.executablePath ? { executablePath: status.executablePath } : {}),
-  });
+  const target = systemFallback || status.executablePath;
+  const launch = (exe?: string) => pw.chromium.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+
+  try {
+    return await launch(target);
+  } catch (e) {
+    const sys = findSystemBrowser();
+    if (!sys || sys.path === target) throw e;
+    console.warn(`[typoforge] ⚠ 自带 Chromium 起不来，改用系统 ${sys.name}：${sys.path}`);
+    console.warn('[typoforge] ⚠ 老系统兼容通道：渲染结果可能与标准包有像素级差异');
+    systemFallback = sys.path;
+    return launch(sys.path);
+  }
 }
 
 /**

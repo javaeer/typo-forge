@@ -30,6 +30,7 @@ run2-*/
 typoforge-*.tgz
 .cache/
 release/
+release-legacy/
 .baseline/
 
 # 打包图标必须进仓库（上面 *.png 忽略会把 build/ 一起吞掉，electron-builder 就找不到图标）

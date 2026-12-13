@@ -18,6 +18,10 @@ export interface BrowserOk {
   ok: true;
   /** 命中路径；undefined 表示交给 playwright 按默认位置启动 */
   executablePath?: string;
+  /** 引擎来源：system 表示用的是用户机器上已装的 Chrome / Edge */
+  source?: 'env' | 'playwright' | 'cache' | 'system';
+  /** 人类可读的来源名（system 时是 "Google Chrome" 这类） */
+  sourceName?: string;
 }
 
 export interface BrowserFail {
@@ -70,22 +74,99 @@ export async function loadPlaywright(): Promise<PlaywrightModule | null> {
   }
 }
 
+/** 系统上已装的浏览器。老系统兼容通道的唯一出路（见 findSystemBrowser）。 */
+export interface SystemBrowser {
+  path: string;
+  name: string;
+}
+
+/**
+ * 找系统里已经装好的 Chrome / Edge / Chromium。
+ *
+ * 为什么需要在 playwright 之外再找一遍：
+ *   playwright 自带的 chromium 是它自己编译的，二进制的最低系统版本跟着当时的
+ *   Chromium 走 —— 例如 Chromium 141 要求 macOS 14+，在 10.15 上**根本加载不了**，
+ *   而用户机器上的 Chrome 128 却能正常跑。此时「有浏览器」不等于「能用浏览器」，
+ *   所以这条通路只在 playwright 那条真的起不来时才会被用到（renderer.launchBrowser）。
+ *
+ * 顺序即口径：Chrome 优先（用户最可能装、版本最新），Edge 次之，Chromium 最后。
+ */
+export function findSystemBrowser(): SystemBrowser | undefined {
+  const home = process.env.HOME || process.env.USERPROFILE || '';
+  const winProg = [
+    process.env['PROGRAMFILES'],
+    process.env['PROGRAMFILES(X86)'],
+    process.env['LOCALAPPDATA'],
+  ].filter(Boolean) as string[];
+
+  const cands: SystemBrowser[] =
+    process.platform === 'darwin'
+      ? [
+          { path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', name: 'Google Chrome' },
+          { path: path.join(home, 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), name: 'Google Chrome' },
+          { path: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', name: 'Microsoft Edge' },
+          { path: '/Applications/Chromium.app/Contents/MacOS/Chromium', name: 'Chromium' },
+        ]
+      : process.platform === 'win32'
+        ? [
+            ...winProg.flatMap((d) => [
+              { path: path.join(d, 'Google/Chrome/Application/chrome.exe'), name: 'Google Chrome' },
+              { path: path.join(d, 'Microsoft/Edge/Application/msedge.exe'), name: 'Microsoft Edge' },
+            ]),
+          ]
+        : [
+            ...fromPath(['google-chrome', 'google-chrome-stable'], 'Google Chrome'),
+            ...fromPath(['microsoft-edge', 'microsoft-edge-stable'], 'Microsoft Edge'),
+            ...fromPath(['chromium', 'chromium-browser'], 'Chromium'),
+          ];
+
+  for (const c of cands) {
+    if (c.path && fs.existsSync(c.path)) return c;
+  }
+  return undefined;
+}
+
+/** 在 PATH 里找可执行文件（Linux 用；macOS / Windows 走固定安装路径） */
+function fromPath(bins: string[], name: string): SystemBrowser[] {
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const out: SystemBrowser[] = [];
+  for (const b of bins) {
+    for (const d of dirs) {
+      const p = path.join(d, b);
+      if (fs.existsSync(p)) out.push({ path: p, name });
+    }
+  }
+  return out;
+}
+
 /**
  * 自动发现可用的 Chromium，优先级：
- *   环境变量 → playwright 认定的默认路径 → 缓存目录扫描（跨平台，应对版本错配）
+ *   环境变量 → playwright 认定的默认路径 → 缓存目录扫描（跨平台，应对版本错配）→ 系统浏览器
  * 从 renderer.ts 迁入，作为单一真源。
  */
-export function findChromium(pw: PlaywrightModule): string | undefined {
+function resolveBrowser(pw: PlaywrightModule): { path: string; source: NonNullable<BrowserOk['source']>; name: string } | undefined {
   const envPath = process.env.PLAYWRIGHT_CHROMIUM_PATH;
-  if (envPath && fs.existsSync(envPath)) return envPath;
+  if (envPath && fs.existsSync(envPath)) return { path: envPath, source: 'env', name: 'PLAYWRIGHT_CHROMIUM_PATH' };
 
   try {
     const expected = pw.chromium.executablePath();
-    if (fs.existsSync(expected)) return expected;
+    if (fs.existsSync(expected)) return { path: expected, source: 'playwright', name: 'playwright 默认位置' };
   } catch {
     /* 静默：版本错配时 executablePath() 可能抛错，这里只是探测，继续扫缓存 */
   }
 
+  const cached = scanCache();
+  if (cached) return { path: cached, source: 'cache', name: 'playwright 缓存目录' };
+
+  // 最后才退到系统浏览器：它的版本不受我们控制，能启动是运气，但老系统上这是唯一的运气
+  const sys = findSystemBrowser();
+  if (sys) return { path: sys.path, source: 'system', name: sys.name };
+
+  return undefined;
+}
+
+/** 扫 playwright 缓存目录里残留的任意版本 chromium */
+function scanCache(): string | undefined {
   const home = process.env.HOME || process.env.USERPROFILE || '';
   if (!home) return undefined;
   const cache =
@@ -123,6 +204,11 @@ export function findChromium(pw: PlaywrightModule): string | undefined {
     }
   }
   return undefined;
+}
+
+/** 只要路径，不要来源 —— 旧签名，保留给调用方与测试 */
+export function findChromium(pw: PlaywrightModule): string | undefined {
+  return resolveBrowser(pw)?.path;
 }
 
 /** playwright CLI 入口：优先包内 cli.js，退回 PATH 上的 playwright */
@@ -228,9 +314,9 @@ export async function ensureBrowser(autoInstall = true): Promise<BrowserStatus> 
     return status;
   }
 
-  const found = findChromium(pw);
+  const found = resolveBrowser(pw);
   if (found) {
-    resolved = { ok: true, executablePath: found };
+    resolved = { ok: true, executablePath: found.path, source: found.source, sourceName: found.name };
     return resolved;
   }
 
@@ -254,9 +340,9 @@ export async function ensureBrowser(autoInstall = true): Promise<BrowserStatus> 
 
   // 下载后重新探测：playwright 可能装到默认路径，也可能装到缓存目录
   const pw2 = (await loadPlaywright()) || pw;
-  const after = r === 'ok' ? findChromium(pw2) : undefined;
+  const after = r === 'ok' ? resolveBrowser(pw2) : undefined;
   if (after) {
-    resolved = { ok: true, executablePath: after };
+    resolved = { ok: true, executablePath: after.path, source: after.source, sourceName: after.name };
     log('[typoforge] 渲染引擎就绪。');
     return resolved;
   }

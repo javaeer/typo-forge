@@ -63,7 +63,13 @@ test('自举：缺引擎且禁止下载时给出中文出路，不去下载', as
   __resetBrowserCache();
   try {
     const st = await ensureBrowser(false);
-    assert.equal(st.ok, false, '这个环境不该检出浏览器');
+    // HOME 被挪走只挡得住 playwright 的缓存目录；机器上真装过 Chrome 的话，
+    // 「系统浏览器」这条兜底仍然会命中 —— 这正是 v2.0 想要的行为
+    if (st.ok) {
+      assert.equal(st.source, 'system', '缓存与 env 都被排除后，只可能来自系统浏览器');
+      assert.equal(fs.existsSync(st.executablePath), true);
+      return;
+    }
     assert.equal(st.reason, 'download-failed');
     // 文案必须给出可执行动作，而不是英文堆栈
     assert.match(st.message, /playwright install chromium/, '应给出下载命令');
@@ -101,7 +107,9 @@ test('体检：doctor 是纯诊断，不在检测阶段触发下载', async () =
   const t0 = Date.now();
   try {
     const st = await ensureBrowser(false);
-    assert.equal(st.ok, false);
+    // 有系统浏览器时 ok 是正常结果，但来源必须是 system —— 缓存和 env 都已经被屏蔽
+    if (st.ok) assert.equal(st.source, 'system');
+    else assert.equal(st.reason, 'download-failed');
     // 若它偷偷下载，这一步会远超 2 秒（150MB）
     assert.ok(Date.now() - t0 < 2000, 'ensureBrowser(false) 不应触发下载');
   } finally {

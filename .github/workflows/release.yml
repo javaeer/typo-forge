@@ -75,9 +75,69 @@ jobs:
             release/*.deb
           if-no-files-found: error
 
+  # 老系统专用包：Electron 32（Chromium 128）是最后一个支持 macOS 10.15 的大版本，
+  # 33 起要求 macOS 11。主包继续用当前的 Electron，这条通道只为 10.15–11.x 的机器存在。
+  # 版本号钉在 electron-builder.legacy.cjs 里，不在这里传参 —— 免得两处不一致。
+  build-legacy:
+    name: 构建 · macOS 10.15+（Legacy）
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 编译
+        run: pnpm build
+
+      # 这里刻意不跑 setup-electron：legacy 要的是 32.3.3，electron-builder 会自己去下，
+      # 先下 38 的 100MB 纯属浪费。
+      - name: 构建安装包
+        run: pnpm exec electron-builder --config electron-builder.legacy.cjs --mac --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+
+      # 不许「应该能装」：从产物里读最低系统版本，主版本 ≤ 10 才算真的支持 10.15
+      - name: 验证最低系统版本
+        run: |
+          set -euo pipefail
+          APP=$(ls -d release-legacy/mac/*.app | head -1)
+          MIN=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$APP/Contents/Info.plist")
+          [ -n "$MIN" ] || { echo "::error::Info.plist 里没有 LSMinimumSystemVersion"; exit 1; }
+          BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
+          echo "产物：$APP"
+          echo "版本：$BUNDLE"
+          echo "LSMinimumSystemVersion=$MIN"
+          MAJ=${MIN%%.*}
+          if [ "$MAJ" -ge 11 ]; then
+            echo "::error::legacy 包最低系统版本是 ${MIN}，不支持 macOS 10.15 —— 检查 electronVersion 是否被改回去了"
+            exit 1
+          fi
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos-legacy
+          path: |
+            release-legacy/*.dmg
+            release-legacy/*.zip
+          if-no-files-found: error
+
   publish:
     name: 发布
-    needs: build
+    needs: [build, build-legacy]
     if: startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run
     runs-on: ubuntu-latest
     steps:

@@ -12,14 +12,16 @@
 
 | 平台 | 文件 | 最低系统要求 | 说明 |
 |---|---|---|---|
-| macOS | `.dmg` / `.zip`（arm64 + x64 各一份） | **macOS 14 Sonoma**（包内硬门槛 12.0） | 首次打开需右键 →「打开」（未做代码签名） |
+| macOS 12+ | `TypoForge-<版本>-<arch>.dmg` / `.zip`（arm64 + x64） | **macOS 12 Monterey**（实机验证 14） | 首次打开需右键 →「打开」（未做代码签名） |
+| macOS 10.15–11 | `TypoForge-Legacy-<版本>-x64.dmg` | **macOS 10.15 Catalina** | 老系统专用包，见下 |
 | Windows | `.exe`（NSIS 安装版 / portable 免安装） | **Windows 10 (1809)+** | 未签名，SmartScreen 会拦一次，选「仍要运行」 |
 | Linux | `.AppImage` / `.deb` | **glibc 2.31+**（Ubuntu 20.04+） | AppImage 记得 `chmod +x` |
 
-> **macOS 10.15 Catalina / 11 Big Sur 不支持。** 产物自己的 `Info.plist` 写着
-> `LSMinimumSystemVersion = 12.0`，10.15 上双击会被系统直接拒绝（"需要 macOS 12.0 或更高"）。
-> 12 / 13 能启动，但渲染引擎（Playwright 1.66）官方只保证 14+，出图不保证；
-> 我们在 14 上验证过。Intel 机器请用 x64 包。细节与出处见 `docs/施工图-v2.md` §30.4。
+> **macOS 10.15 / 11 请下 `Legacy` 包。** 主包内 `Info.plist` 写着 `LSMinimumSystemVersion = 12.0`，
+> 10.15 上双击会被系统直接拒绝；Legacy 包把 Electron 钉在 32.3.3（Chromium 128）——
+> 那是最后一个支持 10.15 的大版本，33 起要求 macOS 11、44 起要求 13。
+> 代价是 Chromium 停在 128，界面与渲染都比主包旧一代；能力上无差别（排版引擎不依赖浏览器新特性）。
+> 完整矩阵与验证方法见 [docs/低版本兼容.md](docs/低版本兼容.md)。
 
 双击即用，不需要装 Node。首次出图需联网准备渲染引擎（约 150MB，只需一次），之后完全离线——引擎不联网、不调 API、不上传任何内容。
 
@@ -47,18 +49,27 @@ export PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome
 | 桌面版 | 什么都不用装，双击安装包。系统下限见上表 |
 | 从源码打包 | Node ≥ 20 + pnpm ≥ 10 + Electron 二进制（`pnpm setup:electron`） |
 
-> **机器只能停在 macOS 10.15 / 11 的话**：桌面版装不了（Electron 38 要求 12+），
-> 但**命令行与浏览器界面仍然可用** —— 它们只要 Node 和一个 Chrome：
+> **机器只能停在 macOS 10.15 / 11 的话**，有三条路，按省事程度排：
+>
+> 1. **装 Legacy 桌面版**（`TypoForge-Legacy-*.dmg`）—— 双击即用，跟主包一样。
+> 2. **纯浏览器界面**，不装桌面版：
 >
 > ```bash
 > npm i -g typoforge
-> export PLAYWRIGHT_CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-> typoforge doctor    # 先确认这一项是 ✓
+> typoforge doctor    # 先确认「渲染引擎」是 ✓
 > typoforge studio
 > ```
 >
-> 条件是系统里那个 Chrome 本身能在 10.15 上跑（Chrome 109 是最后一个支持的版本）。
-> 这条路径没有 10.15 实机，属于“机制上可行、未实测”，`doctor` 会如实告诉你渲染引擎有没有找到。
+> 3. **浏览器界面 + 网页版导出**：界面开会话，导出仍要一个 Chromium。
+>    系统里已装的 Chrome 会被自动发现（Chrome 128 是最后一个支持 10.15 的版本，
+>    129 起要求 macOS 11），也可以显式指定：
+>
+> ```bash
+> export PLAYWRIGHT_CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+> ```
+>
+> 旧版 playwright 自带的 Chromium 在老系统上可能**装得上但加载不了**（Chromium 141 要 macOS 14+）——
+> 这种情况下 TypoForge 会自动改用系统 Chrome 并打印一行提示，而不是报错退出。
 
 拿到新机器不确定能不能用，先体检：
 
@@ -126,6 +137,7 @@ pnpm baseline:write    # 有意重定基线时用（会改 tests/baseline-v2.txt
 | [docs/施工图-v2.md](docs/施工图-v2.md) | **实施方案**：分发自举 · 字体内嵌（子集化实测 125:1）· 引用内子块递归 · 三模式界面 · 块编辑器 |
 | [docs/施工图.md](docs/施工图.md) | **施工图合订本**：立项总纲 · 图表引擎 · 设计系统（含 v0.5→v1.0），决策依据、关键算法与验收记录 |
 | [docs/macOS-测试指南.md](docs/macOS-测试指南.md) | macOS 测试机环境、CJK 字体、确定性边界、Studio 交互清单 |
+| [docs/低版本兼容.md](docs/低版本兼容.md) | **老系统**：三层卡点拆解、Chromium 128 同代方案、Legacy 包构建与 CI 断言 |
 | [examples/all.md](examples/all.md) | **全能力样张**：一份文件装下五个部分（基础排版 · Markdown 全语法 · 图片块 · 图表引擎 · 内容指令块），`pnpm demo:all` 一次出 22 页 |
 | [examples/](examples/) | 各能力专项样稿，同时是验收夹具：`demo`（纯文本基线）`markdown-demo` `chart-demo` `image-demo` `directive-demo` |
 | [deliverables/](deliverables/) | 各版本效果实拍（`archive/` 为 v0.3–v0.4 历史截图） |

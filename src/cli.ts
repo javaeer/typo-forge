@@ -152,7 +152,9 @@ async function main() {
       name: '渲染引擎',
       ok: b.ok,
       detail: b.ok
-        ? (b.executablePath || 'playwright 默认位置')
+        ? (b.executablePath
+            ? `${b.executablePath}${b.source === 'system' ? `（系统 ${b.sourceName || '浏览器'} · 老系统兼容通道）` : ''}`
+            : 'playwright 默认位置')
         : b.reason === 'no-module'
           ? 'playwright 未安装 —— 执行 npm install -g playwright'
           : '浏览器未下载 —— 执行 npx playwright install chromium',
