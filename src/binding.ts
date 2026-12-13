@@ -22,7 +22,7 @@ function tableToMarkdown(head: string[], rows: string[][]): string[] {
 }
 
 // 把块内容还原成 Markdown 语法
-function blockToMarkdown(block: Block, text: string): string[] {
+export function blockToMarkdown(block: Block, text: string): string[] {
   switch (block.type) {
     case 'heading': {
       const level = '#'.repeat(block.level || 1);
@@ -83,26 +83,52 @@ export function blockToEditable(block: Block): string {
 // 编辑块：返回新的完整 Markdown
 export function patchBlock(markdown: string, block: Block, newText: string): string {
   if (!block.src) throw new Error('块缺少源码位置信息，无法回写');
+  // 容器块（引用里还有表格/列表/代码）不能整块改写成一段文字 —— 那样等于把子块删了。
+  // 宁可报错让用户逐个编辑，也不做一件"看起来成功"的破坏性操作。
+  if (block.children?.length) {
+    throw new Error(
+      `这个引用里还有 ${block.children.length} 个子块（${block.children.map((c) => c.type).join('、')}），` +
+      `不能整块改写\n  请逐个编辑子块，否则表格/列表会被压成一段文字`
+    );
+  }
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const { start, end } = block.src;
   if (start < 0 || end >= lines.length || start > end) {
     throw new Error(`源码位置越界：${start}-${end} / 共 ${lines.length} 行`);
   }
-  const replacement = blockToMarkdown(block, newText);
+  // 引用内的块：源码那几行都带 `> ` 前缀，回写必须补回去，
+  // 否则改一个字就把表格从引用里搬了出来（坑 23-b 的第二种表现）
+  const depth = block.quoteDepth || 0;
+  const raw = blockToMarkdown(block, newText);
+  const replacement = depth
+    ? raw.map((l) => (l.trim() === '' ? '>'.repeat(depth) : `${'> '.repeat(depth)}${l}`))
+    : raw;
   const result = [...lines.slice(0, start), ...replacement, ...lines.slice(end + 1)];
   return result.join('\n');
 }
 
 // 给定 markdown，返回每个块的可编辑信息（供 Studio 展示）
-export function editableBlocks(blocks: Block[]): { id: string; type: string; text: string; start: number; end: number }[] {
-  return blocks
-    .filter((b) => b.src)
-    .map((b) => ({
+export function editableBlocks(
+  blocks: Block[],
+  depth = 0,
+): { id: string; type: string; text: string; start: number; end: number; depth: number }[] {
+  const out: { id: string; type: string; text: string; start: number; end: number; depth: number }[] = [];
+  for (const b of blocks) {
+    // 容器块自己不列出来（它的 text 是空的，改它没有意义），只列它里面的子块
+    if (b.children?.length) {
+      out.push(...editableBlocks(b.children, depth + 1));
+      continue;
+    }
+    if (!b.src) continue;
+    out.push({
       id: b.id,
       // 大纲标签：指令块显示具体种类（stat/quote/steps），比一个笼统的 directive 有用
       type: b.directive ? b.directive.kind : b.type,
       text: blockToEditable(b),
-      start: b.src!.start,
-      end: b.src!.end,
-    }));
+      start: b.src.start,
+      end: b.src.end,
+      depth,
+    });
+  }
+  return out;
 }

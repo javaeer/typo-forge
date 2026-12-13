@@ -120,7 +120,8 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
   // ④ 字体
   if (o.fontFiles && o.fontFiles.length) {
     const r = fontFaceFromFiles(o.fontFiles, o.fontFamily);
-    token.fontFace = r.css;
+    // 追加而不是替换：子集字面（sans/mono）仍要被引用，用户字体只是又多一族
+    token.fontFace = token.fontFace ? `${token.fontFace}\n${r.css}` : r.css;
     token.type.family = r.family;
     token.type.sansFamily = o.fontFamily || r.family;
     notes.push(`字体：内嵌 ${o.fontFiles.length} 个文件 → "${r.family}"`);
@@ -129,7 +130,7 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
     const files = findFontFiles(o.font, listHostFonts());
     if (files.length) {
       const r = fontFaceFromFiles(files, o.font);
-      token.fontFace = r.css;
+      token.fontFace = token.fontFace ? `${token.fontFace}\n${r.css}` : r.css;
       notes.push(`字体："${o.font}"，宿主机内嵌 ${files.length} 个文件`);
     } else {
       notes.push(`字体："${o.font}"（宿主机未找到字体文件，依赖系统已安装该族）`);

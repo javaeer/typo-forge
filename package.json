@@ -1,6 +1,6 @@
 {
   "name": "typoforge",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "确定性图文排版引擎 —— 零 AI、纯规则、可复现，一次创作输出多平台图文卡片",
   "license": "MIT",
   "bin": {
@@ -20,7 +20,8 @@
     "test:all": "node --test tests/*.test.mjs && node dist/cli.js selftest",
     "verify": "bash scripts/verify.sh",
     "paper": "node dist/cli.js paper",
-    "fonts": "node dist/cli.js fonts --cjk"
+    "fonts": "node dist/cli.js fonts --cjk",
+    "fonts:build": "bash scripts/build-fonts.sh"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -56,6 +57,7 @@
   "files": [
     "dist",
     "themes",
+    "assets",
     "brands",
     "plugins",
     "examples",

@@ -43,6 +43,17 @@ export interface Block {
   chart?: ChartSpec;       // 图表块的结构化数据（type==='chart' 时存在）
   image?: ImageAsset;      // 图片块（type==='image' 时存在）
   directive?: Directive;   // 指令块（type==='directive' 时存在）
+  /**
+   * 引用内的子块（v1.2 §23）：引用里出现表格/图片/列表/代码/嵌套引用时才有值。
+   * 为空表示纯文本引用，走老的 text 路径 —— 这条「默认路径不变」是字节基线的守线。
+   * 子块的 src 永远是**原文件绝对行号**（坑 23-b），回写才不会切错行。
+   */
+  children?: Block[];
+  /**
+   * 这个块被几层 `>` 包着（0/undefined = 正文）。
+   * 回写时要把前缀补回去，否则 patchBlock 会把引用里的表格改成裸表格 —— 静默破坏结构。
+   */
+  quoteDepth?: number;
 }
 
 // 列表条目：depth=0 是顶层，checked 只在任务列表（- [ ]）里有值

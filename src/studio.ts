@@ -12,6 +12,8 @@ import { applyOverrides } from './design/override';
 import { listHostFonts } from './design/fonts';
 import { RATIO_PRESETS, PAPER_PRESETS, COLOR_SLOTS, ARCHETYPE_LABELS, DENSITY_LABELS } from './design/catalog';
 import { ARCHETYPE_IDS, DENSITY_IDS } from './design/recipe';
+import { SUPPORT, supportSummary } from './support';
+import { FONT_URL_BASE, faceFileFromUrl } from './design/subsets';
 import { listBrands, validateTheme } from './ecosystem';
 import { normalizeState, stateToOptions, stateToCli, summarize, StudioState, MD_SNIPPETS } from './studio-options';
 import { zipDir } from './zip';
@@ -281,6 +283,17 @@ function pageHTML(cfg: StudioConfig): string {
     body.no-panel main{grid-template-columns:minmax(260px,34%) 1fr}}
   @media(max-width:1040px){main{grid-template-columns:1fr}.source-pane{display:none}.panel{position:fixed;right:0;top:56px;bottom:0;width:316px;z-index:20;box-shadow:-8px 0 30px rgba(0,0,0,.6)}
     body.no-panel main{grid-template-columns:1fr}}
+  .support-pop{position:fixed;right:16px;top:54px;width:min(560px,92vw);max-height:72vh;overflow:auto;
+    background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.18);
+    padding:14px 16px;display:none;z-index:60;font-size:12px;line-height:1.7}
+  .support-pop.on{display:block}
+  .support-pop h4{margin:0 0 8px;font-size:12px;letter-spacing:1px;color:var(--muted)}
+  .support-pop table{width:100%;border-collapse:collapse}
+  .support-pop th,.support-pop td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+  .support-pop th{font-weight:600;color:var(--muted);font-size:11px;letter-spacing:.5px}
+  .support-pop .st{white-space:nowrap;font-weight:600}
+  .support-pop .st.full{color:#1a7f4b}.support-pop .st.partial{color:#a86b00}.support-pop .st.none{color:#b3261e}
+  .support-pop .tip{margin-top:10px;color:var(--muted)}
 </style></head><body>
 <header>
   <div class="logo">TYPO<span>FORGE</span> STUDIO</div>
@@ -291,8 +304,16 @@ function pageHTML(cfg: StudioConfig): string {
   <span class="status" id="status">就绪</span>
   <button id="btnPanel" title="显示/隐藏参数台">参数台</button>
   <button id="btnLink" title="复制当前配置的分享链接">链接</button>
+  <button id="btnSupport" title="这个引擎支持哪些 Markdown 语法">支持</button>
   <button class="primary" id="btnExport">导出产物</button>
 </header>
+<div class="support-pop" id="supportPop">
+  <h4>语法支持 · ${(() => { const x = supportSummary(); return `${x.total} 项（完整 ${x.full} / 有限制 ${x.partial} / 不支持 ${x.none}）`; })()}</h4>
+  <table><thead><tr><th>语法</th><th>支持</th><th>说明</th><th>起始</th></tr></thead><tbody>
+  ${SUPPORT.map((r) => `<tr><td>${r.syntax}</td><td class="st ${r.status}">${r.status === 'full' ? '完整' : r.status === 'partial' ? '有限制' : '不支持'}</td><td>${r.note || ''}</td><td>${r.since || ''}</td></tr>`).join('')}
+  </tbody></table>
+  <p class="tip">这份表格与 README、<code>typoforge check</code> 的输出同源（src/support.ts），不会出现"文档说支持、代码不支持"。</p>
+</div>
 <main>
   <section class="pane source-pane">
     <div class="pane-title"><span>MARKDOWN 源码</span>
@@ -688,6 +709,7 @@ function syncPanel() {
 }
 function togglePanel() { S.panel = S.panel === false; syncPanel(); saveHash(); }
 $('btnPanel').onclick = togglePanel;
+$('btnSupport').onclick = () => $('supportPop').classList.toggle('on');
 $('btnLink').onclick = async () => {
   saveHash();
   try { await navigator.clipboard.writeText(location.href); toast('链接已复制（含当前全部参数）'); }
@@ -843,6 +865,15 @@ export function createStudioServer(): StudioServer {
         return;
       }
 
+      // 预览用字体字节：只暴露清单里的文件名（白名单，防穿越）
+      if (p.startsWith('/fonts/')) {
+        const file = faceFileFromUrl(`http://x${p}`);
+        if (!file) { res.writeHead(404); res.end('font not found'); return; }
+        res.writeHead(200, { 'Content-Type': 'font/woff2', 'Cache-Control': 'public, max-age=86400' });
+        res.end(fs.readFileSync(file));
+        return;
+      }
+
       if (p === '/api/config') return json(res, 200, readConfig());
       if (p === '/api/themes') return json(res, 200, themeList());
 
@@ -860,7 +891,13 @@ export function createStudioServer(): StudioServer {
         const sc = sourceOf(st.file);
         const { ir, plan } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir });
         const total = plan.pages.length;
-        const pages = plan.pages.map((slots, i) => buildHTML(slots, token, i + 1, total, 1));
+        // 预览是**浏览器**渲染的，拿不到 playwright 的 route —— 假域名在这里必然 404，
+        // 结果就是"预览用系统字体、导出用内置字集"，所见非所得。
+        // 所以把字体 URL 指到本服务自己的 /fonts/ 上（下面有对应路由）。
+        // 端口从请求的 Host 头拿：listen(0) 时真实端口只有这里知道
+        const fontBase = `http://${req.headers.host || '127.0.0.1'}/fonts/`;
+        const pages = plan.pages.map((slots, i) =>
+          buildHTML(slots, token, i + 1, total, 1).split(FONT_URL_BASE).join(fontBase));
         return json(res, 200, {
           blocks: ir.blocks.length,
           pages: total,

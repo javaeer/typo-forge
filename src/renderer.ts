@@ -9,9 +9,10 @@ import * as path from 'path';
 import { LayoutSlot, DesignToken, LayoutRecipe, ListItem } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
 import { defaultRecipe, densityMultiplier } from './design/recipe';
-import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics } from './layout';
+import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, decideVariant } from './layout';
 import { paperCSS } from './design/paper';
 import { fontStack } from './design/fonts';
+import { FONT_URL_GLOB, faceFileFromUrl } from './design/subsets';
 import { ensureBrowser, loadPlaywright, BrowserUnavailableError } from './bootstrap';
 
 function esc(s: string): string {
@@ -112,6 +113,13 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     const title = block.directive.value ? `<div class="steps-title">${safeHtml(block.directive.value)}</div>` : '';
     const items = block.directive.items.map((it) => `<li>${safeHtml(it)}</li>`).join('');
     return `<div class="slot steps-slot">${title}<ol class="steps">${items}</ol></div>`;
+  }
+  // 引用容器：内部逐块渲染（v1.2 §23）。嵌套层级靠 data-depth 递减左边条宽度
+  if (variant === 'quote-nest' && block.children && token) {
+    const inner = block.children
+      .map((c) => renderSlot({ block: c, variant: decideVariant(c), estimated: 0 }, token, scale))
+      .join('');
+    return `<div class="slot quote-nest"><blockquote>${inner}</blockquote></div>`;
   }
   // 表格块：结构决定版式（和图片/图表一样，没语义标注也绝不能退化成段落）
   if (variant === 'table' && block.table && token) {
@@ -277,7 +285,19 @@ function directiveCSS(slots: LayoutSlot[], token: DesignToken, scale: number, sa
 
 export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
   const body = slots.map((s) => renderSlot(s, token, scale)).join('\n');
-  const hasImage = slots.some((x) => x.variant === 'image');
+  // 引用内子块也算「这页出现的元素」：不然引用里的表格拿不到 .table-slot 的样式，
+  // 会掉成一张没边框没表头线的裸表（这正是"静默降级"的典型长相）
+  const flat: LayoutSlot[] = [];
+  const flatten = (list: LayoutSlot[]) => {
+    for (const s of list) {
+      flat.push(s);
+      if (s.block.children?.length) {
+        flatten(s.block.children.map((c) => ({ block: c, variant: decideVariant(c), estimated: 0 })));
+      }
+    }
+  };
+  flatten(slots);
+  const hasImage = flat.some((x) => x.variant === 'image');
   const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
   // 页眉/页脚跟着安全区走：默认 cardPadding=90 时恰好是 44 / 40（老基线逐字节不变），
   // 换窄画幅时自动收进，避免页眉压在正文上。
@@ -291,15 +311,22 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   const fontFace = token.fontFace ? `\n    ${token.fontFace}` : '';
   const sansStack = token.type.sansFamily ? fontStack(token.type.sansFamily, 'sans') : '"Noto Sans CJK SC",sans-serif';
   const serifStack = token.type.family === 'Noto Serif CJK SC' ? '"Noto Serif CJK SC","Noto Serif CJK SC",serif' : fontStack(token.type.family, 'serif');
-  const monoStack = `"${token.type.monoFamily}",monospace`;
-  const dirCSS = directiveCSS(slots, token, scale, sansStack);
+  // 等宽：内置子集排在最前，字形来源才与机器无关（系统里有没有同名族都不影响）。
+  // 用户显式 --mono 时让位给他的选择，我们的字面退到第二顺位当兜底。
+  // 注意不能把 "Noto Sans Mono CJK SC" 留在栈里：本机没有这个族时 fontconfig 会把它
+  // 替换成别的 CJK 字体，落到系统字形上——屏蔽系统 CJK 后同一份文档的字形就变了。
+  // 拉丁走内置等宽、中文走内置黑体，两级都是自带的，才叫自包含。
+  const monoStack = token.type.monoFamily === 'Noto Sans Mono CJK SC'
+    ? '"TypoForge Mono","Noto Sans CJK SC",monospace'
+    : `"${token.type.monoFamily}","TypoForge Mono","Noto Sans CJK SC",monospace`;
+  const dirCSS = directiveCSS(flat, token, scale, sansStack);
   // 新增的 Markdown 元素（表格/链接/删除线/嵌套列表/行内图/任务框）样式**按需注入**：
   // 没有这些元素的文档，一个字节都不能变（默认路径字节不变的第五次守线）
-  const dense = slots.map((x) => (x.block.table ? JSON.stringify(x.block.table) : x.block.text || '') + (x.block.items || []).join('')).join('');
-  const hasTable = slots.some((x) => x.variant === 'table');
+  const dense = flat.map((x) => (x.block.table ? JSON.stringify(x.block.table) : x.block.text || '') + (x.block.items || []).join('')).join('');
+  const hasTable = flat.some((x) => x.variant === 'table');
   const hasLink = dense.includes('<a ');
   const hasDel = dense.includes('<del>');
-  const hasNested = slots.some((x) => (x.block.listTree || []).some((it) => it.depth > 0 || it.checked !== undefined));
+  const hasNested = flat.some((x) => (x.block.listTree || []).some((it) => it.depth > 0 || it.checked !== undefined));
   const hasInlineImg = dense.includes('inline-img');
   const mdBits: string[] = [];
   const px = (n: number) => Math.round(n * scale);
@@ -329,12 +356,25 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
     .num-list li .bul-list li, .bul-list li .num-list li { font-size:${Math.round(b * 0.94)}px; }
     .task { display:inline-block; width:1.4em; color:${token.color.accent}; font-family:${sansStack}; }`);
   // 多段引用：段间要有呼吸，否则两段挤成一块
-  if (slots.some((x) => x.variant === 'pull-quote' && x.block.text.includes('\n'))) mdBits.push(`
+  if (flat.some((x) => x.variant === 'pull-quote' && x.block.text.includes('\n'))) mdBits.push(`
     .content blockquote p + p { margin-top:${Math.round(b * 0.9)}px; }`);
   if (hasInlineImg) mdBits.push(`
     .inline-img { display:inline-block; vertical-align:-0.18em; max-height:1.5em; max-width:6em;
       border-radius:${Math.max(2, token.radius - 4)}px; }
     p:has(.inline-img), li:has(.inline-img) { line-height:${token.type.lineHeight}; }`);
+  // 引用容器：只在真出现时注入，默认路径一个字节不多
+  if (flat.some((x) => x.variant === 'quote-nest')) {
+    mdBits.push(`
+    .quote-nest blockquote { border-left:${Math.round(8 * scale)}px solid ${token.color.accent};
+      padding:${Math.round(16 * scale)}px 0 ${Math.round(16 * scale)}px ${Math.round(36 * scale)}px;
+      font-style:normal; }
+    .quote-nest blockquote > .slot { margin-bottom:${Math.round(token.space.unit * 3.5 * scale)}px; }
+    /* 嵌套层级：左边条变细、字号收一档、去掉上下内边距 —— 只靠缩进分不出内外层 */
+    .quote-nest blockquote blockquote { border-left-width:${Math.round(5 * scale)}px;
+      padding:0 0 0 ${Math.round(28 * scale)}px; font-size:0.94em; }
+    .quote-nest blockquote blockquote blockquote { border-left-width:${Math.round(3 * scale)}px;
+      padding-left:${Math.round(22 * scale)}px; font-size:0.9em; }`);
+  }
   const mdCSS = mdBits.join('');
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${fontFace}
     * { margin:0; padding:0; box-sizing:border-box; }
@@ -358,7 +398,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       border-left:8px solid ${token.color.accent}; }
     p { font-size:${b}px; line-height:${token.type.lineHeight}; color:${token.color.fg}; }
     strong { color:${token.color.accent}; font-weight:700; }
-    code.inline { font-family:"${token.type.monoFamily}",monospace; font-size:${b - 3}px;
+    code.inline { font-family:${monoStack}; font-size:${b - 3}px;
       background:${token.color.surface}; padding:2px 8px; border-radius:${token.radius}px; }
     .num-list,.bul-list { list-style:none; counter-reset:n; }
     .num-list li, .bul-list li { font-size:${b}px; line-height:${token.type.lineHeight};
@@ -371,7 +411,10 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       border-left:8px solid ${token.color.accent}; padding:16px 0 16px 36px; font-style:italic; }
     pre { background:${token.color.fg}; color:${token.color.bg}; padding:${Math.round(36 * scale)}px;
       border-radius:${token.radius}px; font-size:${s}px; line-height:1.6; overflow:hidden;
-      font-family:"${token.type.monoFamily}",monospace; white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere; }
+      font-family:${monoStack}; white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere; }
+    /* UA 样式表给 code 单独写了 font-family:monospace，会盖掉 pre 上的字体栈，
+       于是代码块里的中文换成系统字体 —— 屏蔽 CJK 后直接变豆腐块。必须显式继承。 */
+    pre code { font-family:inherit; }
     .callout { background:${token.color.surface}; border:1px solid ${token.color.border};
       border-top:6px solid ${token.color.accent}; padding:${Math.round(32 * scale)}px;
       font-size:${b}px; line-height:${token.type.lineHeight}; border-radius:${token.radius}px; }
@@ -393,12 +436,14 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
 }
 
 // 防溢出重试：测量真实内容高度，超限则按比例降级重排
-async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number): Promise<void> {
+async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number): Promise<FontStatus> {
   const max = 6;
   let scale = 1;
+  let status: FontStatus = { loaded: [], failed: [], declared: 0 };
   for (let attempt = 0; attempt < max; attempt++) {
     await page.setContent(buildHTML(slots, token, pageNo, total, scale), { waitUntil: 'load' });
-    await page.evaluate(() => document.fonts.ready);
+    // 字形必须在这一步就位，否则测量的行宽和截图的字形来自两套字体
+    status = await settleFonts(page);
     const dims = await page.evaluate(() => {
       const c = document.querySelector('.content') as HTMLElement;
       // 不能用 scrollHeight：.content 有 min-height，内容再少 scrollHeight 也等于 clientHeight，
@@ -409,11 +454,12 @@ async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: Desig
       const used = last ? Math.ceil(last.getBoundingClientRect().bottom - top) : 0;
       return { h: used, avail: c.clientHeight };
     });
-    if (dims.h <= dims.avail + 4) return; // 通过
+    if (dims.h <= dims.avail + 4) return status; // 通过
     scale = Math.max(0.62, scale * 0.94);  // 降级：整体缩小字号
   }
   // 到达这里说明内容过密，仍输出（分页阶段应尽量规避）
   console.warn(`  ⚠ 第 ${pageNo} 页在 ${max} 次降级后仍偏密，建议拆分内容`);
+  return status;
 }
 
 /**
@@ -437,6 +483,91 @@ export async function launchBrowser() {
 }
 
 /**
+ * 注册字体路由：把 https://typoforge.local/fonts/x.woff2 的请求换成磁盘上的子集字节。
+ *
+ * 为什么不用 file:// 或相对路径：setContent 的页面在 about:blank，两者都被安全策略拦掉（§22.7）。
+ * route 走网络栈拦截，不受同源限制 —— 但**必须按 page 注册**（坑 22-f）：
+ * 少注册一个 page，那一页就静默掉字体，字形变了却不报错，是最难查的一类 bug。
+ */
+async function installFontRoutes(page: Page): Promise<void> {
+  // 字节读一次留在内存：一页一次 setContent 会把 @font-face 重新请求一遍，
+  // 22 页就是 22×8.8MB 的盘上读，没必要
+  const cache = new Map<string, Buffer>();
+  await page.route(FONT_URL_GLOB, async (route) => {
+    const file = faceFileFromUrl(route.request().url());
+    if (!file) {
+      await route.fulfill({ status: 404, contentType: 'text/plain', body: 'font not found' });
+      return;
+    }
+    let buf = cache.get(file);
+    if (!buf) { buf = fs.readFileSync(file); cache.set(file, buf); }
+    await route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'font/woff2', 'access-control-allow-origin': '*', 'cache-control': 'no-store' },
+      body: buf,
+    });
+  });
+}
+
+/**
+ * 把声明的每一个字面都**显式加载**一遍，再等 fonts.ready。
+ *
+ * 为什么必须显式：@font-face 是懒加载的 —— 只有某个字真正用到该字面时才会去拉。
+ * 于是「代码块里的中文」这种**二级回落**（mono 缺字 → 回落到 sans）会在排版中途才发起请求，
+ * fonts.ready 早已 resolve，截图却可能落在字形到位之前：同一份输入两次出图不一样。
+ * 实测就是这里漏的（第 6 页代码块里的中文变豆腐块）。
+ */
+async function settleFonts(page: Page): Promise<FontStatus> {
+  await page.evaluate(async () => {
+    const sample = 'AaBb0123 中文测试，。「」';
+    const jobs: Promise<unknown>[] = [];
+    for (const f of Array.from(document.fonts)) {
+      const fam = f.family.replace(/"/g, '');
+      jobs.push(document.fonts.load(`${f.weight} 16px "${fam}"`, sample).catch(() => null));
+    }
+    await Promise.all(jobs);
+    await document.fonts.ready;
+  });
+  return probeFonts(page);
+}
+
+/**
+ * 字形加载体检：@font-face 写了不等于加载成功（URL 404、格式不认、route 漏注册都长一个样）。
+ * 只在真正出图时跑一次，失败必须发声 —— 静默掉字体等于静默破坏跨机一致性。
+ */
+export interface FontStatus { loaded: string[]; failed: string[]; declared: number }
+
+export async function probeFonts(page: Page): Promise<FontStatus> {
+  return page.evaluate(() => {
+    const all = Array.from(document.fonts);
+    const tag = (f: FontFace) => `${f.family.replace(/"/g, '')}@${f.weight}`;
+    return {
+      declared: all.length,
+      loaded: all.filter((f) => f.status === 'loaded').map(tag),
+      failed: all.filter((f) => f.status === 'error').map(tag),
+    };
+  });
+}
+
+/** 一页渲染完之后核对字形，只警告一次（22 页的文档不该刷 22 条同样的警告） */
+let fontWarned = false;
+function checkFontStatus(status: FontStatus): void {
+  if (fontWarned) return;
+  if (status.declared === 0) return;
+  if (status.failed.length) {
+    fontWarned = true;
+    console.warn(
+      `  ⚠ 字体加载失败：${status.failed.join(', ')}\n` +
+      `    已回退到系统字体 —— 这台机器出的图与别人的不同，跨机哈希会不一致\n` +
+      `    排查：pnpm fonts:build 重建子集，或 typoforge doctor 看第五项`
+    );
+  } else if (!status.loaded.length) {
+    fontWarned = true;
+    console.warn('  ⚠ @font-face 已声明但一个字面都没加载上，正在用系统字体');
+  }
+}
+
+/**
  * PDF 页面尺寸：默认 3:4（1080×1440）沿用 A4，保证老产物逐字节不变；
  * 显式改过画幅时按画幅出页 —— 否则「选了 16:9 却打出一张 A4」等于参数没生效。
  */
@@ -457,12 +588,13 @@ export async function renderPDF(
   const browser = await launchBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: token.canvas.width, height: token.canvas.height } });
+    await installFontRoutes(page);
     const total = plan.pages.length;
     const html = plan.pages
       .map((slots, i) => buildHTML(slots, token, i + 1, total, 1))
       .join('<div style="page-break-after:always"></div>');
     await page.setContent(html, { waitUntil: 'load' });
-    await page.evaluate(() => document.fonts.ready);
+    checkFontStatus(await settleFonts(page));
     await page.pdf({ path: outFile, ...pdfPageSize(token), printBackground: true, preferCSSPageSize: false });
     // 归一化 PDF 元数据日期：Chromium 会嵌入当前时间，破坏确定性。
     // 替换的字符串长度完全一致，不改变 xref 字节偏移。
@@ -490,9 +622,11 @@ export async function renderPages(
       viewport: { width: token.canvas.width, height: token.canvas.height },
       deviceScaleFactor: 1,
     });
+    await installFontRoutes(page);
     const total = plan.pages.length;
     for (let i = 0; i < total; i++) {
-      await renderPageWithRetry(page, plan.pages[i], token, i + 1, total);
+      const status = await renderPageWithRetry(page, plan.pages[i], token, i + 1, total);
+      if (i === 0) checkFontStatus(status);
       const file = path.join(outDir, `${prefix}-${String(i + 1).padStart(2, '0')}.png`);
       await page.screenshot({ path: file, fullPage: false, animations: 'disabled' });
       outputs.push({ file, width: token.canvas.width, height: token.canvas.height });

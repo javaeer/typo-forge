@@ -1,9 +1,9 @@
 // ⑥ 分发层：平台适配（真实产出，非占位）
 import * as path from 'path';
 import { VERSION } from './version';
-import { ContentIR, DesignToken, LayoutPlan, RenderManifest, AdaptResult, ListItem } from './types';
+import { ContentIR, DesignToken, LayoutPlan, RenderManifest, AdaptResult, ListItem, Block } from './types';
 import { chartToSVG, chartHeight } from './chart/render';
-import { splitStat } from './layout';
+import { splitStat, decideVariant } from './layout';
 
 // 平台 id：核心 4 个 + 注册表扩展的 16 个（类型层面用 string 兼容动态注册）
 export type Platform = 'xhs' | 'wechat' | 'x' | 'pdf' | string;
@@ -47,6 +47,37 @@ function wechatList(tree: ListItem[] | undefined, flat: string[] | undefined, li
   return build(0, top).html;
 }
 
+const stripTags = (t: string): string => t.replace(/<[^>]+>/g, '');
+
+/**
+ * 块 → 纯文本。
+ *
+ * 引用容器必须按子块摊平：不摊平就等于把引用里的表格、列表、代码整段丢掉 ——
+ * 公众号纯文本备份和推文串都吃这条路径，丢内容是"看起来成功"的那种失败。
+ */
+export function blockPlain(bk: Block): string {
+  if (bk.children?.length) return bk.children.map(blockPlain).join('\n\n');
+  // 指令块：纯文本也要保留「数值 / 署名」这些结构，否则复制出去就只剩半句话
+  if (bk.type === 'directive' && bk.directive) {
+    const d = bk.directive;
+    if (d.kind === 'stat') return [d.value + ' ' + stripTags(d.label), d.note].filter(Boolean).join('\n');
+    if (d.kind === 'quote') return ['「' + stripTags(bk.text) + '」', d.value ? '—— ' + d.value : ''].filter(Boolean).join('\n');
+    return [d.value, ...d.items.map((x, i) => `${i + 1}. ${stripTags(x)}`)].filter(Boolean).join('\n');
+  }
+  if (bk.type === 'table' && bk.table) {
+    // 纯文本没有表格，就按「列 | 列」逐行还原 —— 至少保住行列关系
+    const row = (cells: string[]) => cells.map(stripTags).join(' | ');
+    return [row(bk.table.head), ...bk.table.rows.map(row)].join('\n');
+  }
+  if (bk.listTree && bk.listTree.length) {
+    return bk.listTree.map((it) => `${'  '.repeat(it.depth)}${bk.ordered ? '' : '· '}${stripTags(it.text)}`).join('\n');
+  }
+  if (bk.type === 'code') return bk.text;
+  return bk.items
+    ? bk.items.map((x, i) => `${i + 1}. ${stripTags(x)}`).join('\n')
+    : stripTags(bk.text);
+}
+
 export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken): { html: string; text: string } {
   const [s, , b] = token.type.scale;
   const style = {
@@ -66,21 +97,22 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
     .replace(/&lt;strong&gt;(.+?)&lt;\/strong&gt;/g, `<strong style="${style.strong}">$1</strong>`)
     .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, `<code style="${style.code}">$1</code>`)
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  for (const slot of plan.pages.flat()) {
-    const { variant, block } = slot;
-    const safe = dec(block.text);
+  // 单块渲染器：引用容器的子块要递归调用同一份实现。
+  // 另写一套「引用里的表格怎么排」必然与这里漂移，最后就是一个平台两种长相。
+  const emit = (variant: string, block: Block, safe: string): string => {
+    const out: string[] = [];
     switch (variant) {
       case 'cover':
-        parts.push(`<section><h1 style="${style.h1}">${safe}</h1><hr style="border:none;border-top:6px solid ${token.color.accent};width:120px;margin:0 0 40px;"></section>`);
+        out.push(`<section><h1 style="${style.h1}">${safe}</h1><hr style="border:none;border-top:6px solid ${token.color.accent};width:120px;margin:0 0 40px;"></section>`);
         break;
       case 'section':
-        parts.push(`<h2 style="${style.h2}">${safe}</h2>`);
+        out.push(`<h2 style="${style.h2}">${safe}</h2>`);
         break;
       case 'numbered-list':
-        parts.push(`<ol style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent)}</ol>`);
+        out.push(`<ol style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent)}</ol>`);
         break;
       case 'bullet-list':
-        parts.push(`<ul style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent)}</ul>`);
+        out.push(`<ul style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent)}</ul>`);
         break;
       case 'table': {
         if (block.table) {
@@ -89,18 +121,18 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
           const th = t.head.map((c, k) => `<th style="${cell}text-align:${t.align[k] || 'left'};font-weight:700;border-bottom:2px solid ${token.color.accent};font-size:${Math.round(s * 1.05)}px;letter-spacing:1px;">${c}</th>`).join('');
           const tb = t.rows.map((r) => `<tr>${r.map((c, k) => `<td style="${cell}text-align:${t.align[k] || 'left'};border-bottom:1px solid ${token.color.border};font-size:${Math.round(b * 0.86)}px;">${c}</td>`).join('')}</tr>`).join('');
           // 公众号里 table 是最稳的表格方案（flex 网格在部分客户端会被拍平）
-          parts.push(`<section style="margin:0 0 28px;overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:${Math.round(b * 0.86)}px;line-height:1.5;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section>`);
+          out.push(`<section style="margin:0 0 28px;overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:${Math.round(b * 0.86)}px;line-height:1.5;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section>`);
         }
         break;
       }
       case 'pull-quote':
-        parts.push(`<blockquote style="${style.quote}">${safe}</blockquote>`);
+        out.push(`<blockquote style="${style.quote}">${safe}</blockquote>`);
         break;
       case 'code-block':
-        parts.push(`<pre style="${style.pre}"><code>${block.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</code></pre>`);
+        out.push(`<pre style="${style.pre}"><code>${block.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</code></pre>`);
         break;
       case 'divider':
-        parts.push(`<hr style="${style.hr}">`);
+        out.push(`<hr style="${style.hr}">`);
         break;
       case 'chart-bar': case 'chart-line': case 'chart-timeline': case 'chart-pie': case 'chart-stacked-bar': {
         if (block.chart) {
@@ -108,12 +140,12 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
           const h = chartHeight(block.chart, token);
           const svg = chartToSVG(block.chart, token, w, h);
           // 公众号内联 SVG；外容器固定宽度保证缩放
-          parts.push(`<section style="margin:0 0 28px;overflow:hidden;">${svg}<p style="font-size:${b - 4}px;color:${token.color.muted};text-align:center;margin:8px 0 0;">图：${esc(block.chart.options.title || block.chart.series.map((s) => s.name).join(' / '))}</p></section>`);
+          out.push(`<section style="margin:0 0 28px;overflow:hidden;">${svg}<p style="font-size:${b - 4}px;color:${token.color.muted};text-align:center;margin:8px 0 0;">图：${esc(block.chart.options.title || block.chart.series.map((s) => s.name).join(' / '))}</p></section>`);
         }
         break;
       }
       case 'callout':
-        parts.push(`<blockquote style="background:${token.color.surface};border:1px solid ${token.color.border};border-top:6px solid ${token.color.accent};padding:32px;border-radius:${token.radius}px;font-size:${b}px;line-height:${token.type.lineHeight};margin:0 0 28px;">${safe}</blockquote>`);
+        out.push(`<blockquote style="background:${token.color.surface};border:1px solid ${token.color.border};border-top:6px solid ${token.color.accent};padding:32px;border-radius:${token.radius}px;font-size:${b}px;line-height:${token.type.lineHeight};margin:0 0 28px;">${safe}</blockquote>`);
         break;
       // 指令块：公众号不认 CSS 计数器与 ::before，所以序号/单位全部写成真元素
       case 'stat': {
@@ -121,7 +153,7 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
         const { num, unit } = splitStat(d.value);
         const unitHtml = unit ? `<span style="font-size:${Math.round(token.type.scale[5] * 0.55)}px;color:${token.color.accent};margin-left:6px;">${esc(unit)}</span>` : '';
         const note = d.note ? `<p style="font-size:${s}px;color:${token.color.muted};margin:10px 0 0;">${dec(d.note)}</p>` : '';
-        parts.push(`<section style="padding-top:20px;margin:0 0 32px;">`
+        out.push(`<section style="padding-top:20px;margin:0 0 32px;">`
           + `<p style="font-size:${Math.round(token.type.scale[5] * 1.35)}px;font-weight:700;line-height:1.05;color:${token.color.fg};margin:0;">${esc(num)}${unitHtml}</p>`
           + `<p style="font-size:${b}px;font-weight:700;line-height:1.55;color:${token.color.fg};margin:20px 0 0;">${dec(d.label)}</p>${note}</section>`);
         break;
@@ -129,7 +161,7 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
       case 'quote-hero': {
         const d = block.directive!;
         const cite = d.value ? `<p style="font-size:${b}px;line-height:1.5;color:${token.color.muted};margin:28px 0 0;">—— ${dec(d.value)}</p>` : '';
-        parts.push(`<section style="margin:0 0 32px;"><p style="font-size:${Math.round(b * 1.55)}px;line-height:1.5;font-weight:700;color:${token.color.fg};margin:0;">${safe}</p>${cite}</section>`);
+        out.push(`<section style="margin:0 0 32px;"><p style="font-size:${Math.round(b * 1.55)}px;line-height:1.5;font-weight:700;color:${token.color.fg};margin:0;">${safe}</p>${cite}</section>`);
         break;
       }
       case 'steps': {
@@ -138,35 +170,28 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
         const lis = d.items.map((it, i) => `<li style="position:relative;list-style:none;padding-left:56px;margin:0 0 26px;">`
           + `<span style="position:absolute;left:0;top:2px;width:36px;height:36px;border-radius:50%;background:${token.color.accent};color:${token.color.bg};font-size:${s}px;line-height:36px;text-align:center;font-weight:700;">${String(i + 1).padStart(2, '0')}</span>`
           + `<span style="font-size:${b}px;line-height:${token.type.lineHeight};">${dec(it)}</span></li>`).join('');
-        parts.push(`<section style="margin:0 0 32px;">${title}<ol style="list-style:none;padding:0;margin:0;">${lis}</ol></section>`);
+        out.push(`<section style="margin:0 0 32px;">${title}<ol style="list-style:none;padding:0;margin:0;">${lis}</ol></section>`);
         break;
       }
       default:
-        parts.push(`<p style="${style.p}">${safe}</p>`);
+        out.push(`<p style="${style.p}">${safe}</p>`);
     }
+    return out.join('\n');
+  };
+
+  for (const slot of plan.pages.flat()) {
+    const { variant, block } = slot;
+    if (variant === 'quote-nest' && block.children?.length) {
+      const inner = block.children.map((c) => emit(decideVariant(c), c, dec(c.text))).join('');
+      parts.push(`<blockquote style="${style.quote}font-style:normal;">${inner}</blockquote>`);
+      continue;
+    }
+    parts.push(emit(variant, block, dec(block.text)));
   }
 
   const html = parts.join('\n');
-  const plain = (t: string) => t.replace(/<[^>]+>/g, '');
   const text = ir.blocks
-    .map((bk) => {
-      // 指令块：纯文本也要保留「数值 / 署名」这些结构，否则复制出去就只剩半句话
-      if (bk.type === 'directive' && bk.directive) {
-        const d = bk.directive;
-        if (d.kind === 'stat') return [d.value + ' ' + plain(d.label), d.note].filter(Boolean).join('\n');
-        if (d.kind === 'quote') return ['「' + plain(bk.text) + '」', d.value ? '—— ' + d.value : ''].filter(Boolean).join('\n');
-        return [d.value, ...d.items.map((x, i) => `${i + 1}. ${plain(x)}`)].filter(Boolean).join('\n');
-      }
-      if (bk.type === 'table' && bk.table) {
-        // 纯文本没有表格，就按「列 | 列」逐行还原 —— 至少保住行列关系
-        const row = (cells: string[]) => cells.map(plain).join(' | ');
-        return [row(bk.table.head), ...bk.table.rows.map(row)].join('\n');
-      }
-      if (bk.listTree && bk.listTree.length) {
-        return bk.listTree.map((it) => `${'  '.repeat(it.depth)}${bk.ordered ? '' : '· '}${plain(it.text)}`).join('\n');
-      }
-      return bk.items ? bk.items.map((x, i) => `${i + 1}. ${x.replace(/<[^>]+>/g, '')}`).join('\n') : plain(bk.text);
-    })
+    .map(blockPlain)
     .filter(Boolean)
     .join('\n\n');
   return { html, text };
@@ -214,7 +239,8 @@ export function adaptX(ir: ContentIR, maxWeight = 280): Tweet[] {
       }
       continue;
     }
-    const plain = b.text.replace(/<[^>]+>/g, '');
+    // 引用容器没有 text，只能摊平子块 —— 否则引用里的内容在推文串里整段消失
+    const plain = b.children?.length ? blockPlain(b) : b.text.replace(/<[^>]+>/g, '');
     if (b.items) {
       b.items.forEach((it, i) => units.push(`${b.ordered ? `${i + 1}.` : '•'} ${it.replace(/<[^>]+>/g, '')}`));
     } else if (plain) {

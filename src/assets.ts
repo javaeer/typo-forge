@@ -91,6 +91,16 @@ export function inlineImage(file: string): InlineResult {
   const probe = probeImage(buf, ext);
   if (!probe) throw new Error(`无法识别的图片格式：${file}（支持 png/jpg/gif/webp/svg）`);
   const mime = probe.mime || MIME[ext.toLowerCase()] || 'application/octet-stream';
+  // SVG 里的 <text> 是本引擎管不到的字形：<img> 内的 SVG 是独立文档，
+  // 拿不到页面的 @font-face，只能落到系统字体上 —— 换台机器就换字形，屏蔽系统 CJK 就是豆腐块。
+  // 这条不修（要修等于自己写 SVG 文本转路径），但必须说出来（不变量三：失败必须可见）
+  if (mime === 'image/svg+xml' && /<text[\s>]/i.test(buf.toString('utf-8'))) {
+    console.warn(
+      `  ⚠ 图片内含文字：${path.basename(file)}\n` +
+      `    <img> 里的 SVG 用不到页面内嵌字体，字形来自系统字体 —— 换台机器可能不一致；\n` +
+      `    要跨机一致，请把文字转成轮廓（Illustrator/Figma 导出时选 outline），或用 PNG`
+    );
+  }
   return {
     uri: `data:${mime};base64,${buf.toString('base64')}`,
     width: probe.width,

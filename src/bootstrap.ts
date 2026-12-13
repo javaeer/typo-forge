@@ -174,7 +174,7 @@ function installChromium(): Promise<'ok' | 'failed' | 'timeout'> {
       try {
         child.kill('SIGKILL');
       } catch {
-        /* 已退出 */
+        /* 进程已自行退出：这里杀不掉不算异常，超时结论已经记在 finish('timeout') 里 */
       }
       finish('timeout');
     }, DOWNLOAD_TIMEOUT_MS);

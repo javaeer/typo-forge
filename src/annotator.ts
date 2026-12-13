@@ -68,5 +68,11 @@ export function annotate(block: Block, plugins: Plugin[] = []): Annotation {
 }
 
 export function annotateAll(blocks: Block[], plugins: Plugin[] = []): Block[] {
-  return blocks.map((b) => ({ ...b, annotate: annotate(b, plugins) }));
+  // 引用内的子块也要标注：不标注的块 decideVariant 一律退化成 prose，
+  // 于是"引用里的列表"会渲染成一段带减号的正文、嵌套引用会丢掉左边条（v1.2 实测踩到）
+  return blocks.map((b) => ({
+    ...b,
+    annotate: annotate(b, plugins),
+    ...(b.children?.length ? { children: annotateAll(b.children, plugins) } : {}),
+  }));
 }

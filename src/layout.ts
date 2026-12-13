@@ -13,6 +13,8 @@ export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   else if (block.type === 'table' && block.table) variant = 'table';
   else if (block.type === 'chart' && block.chart) variant = 'chart-' + block.chart.type;
   else if (block.type === 'directive' && block.directive) variant = DIRECTIVE_VARIANT[block.directive.kind];
+  // 引用内含块级元素（表格/列表/代码/嵌套引用）：走容器版式，内部逐块渲染（§23）
+  else if (block.type === 'quote' && block.children?.length) variant = 'quote-nest';
   else if (!a) variant = 'prose';
   else {
     switch (block.type) {
@@ -108,6 +110,14 @@ export function imageBox(img: { width: number; height: number }, token: DesignTo
   return { width: w, height: Math.min(Math.round(w * ratio), maxH) };
 }
 
+/**
+ * 引用内部的 token：可用宽度收窄 44px（border-left 8 + padding-left 36）。
+ * 估算与渲染都从这里取，改一处两处一起变。
+ */
+export function quoteInnerToken(token: DesignToken): DesignToken {
+  return { ...token, canvas: { ...token.canvas, width: token.canvas.width - 44 } };
+}
+
 /** 块与块之间的固定间距（与 .slot 的 margin-bottom 同源） */
 export function slotGap(token: DesignToken): number {
   return Math.round(token.space.unit * 3.5);
@@ -199,6 +209,15 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
       }
       return (block.items?.length || 1) * (body * token.type.lineHeight + 18) + gap;
     }
+    case 'quote-nest': {
+      // 引用容器：左边条 8px + 左内边距 36px = 吃掉 44px 可用宽度，
+      // 内部块按收窄后的宽度重新折行，否则估算与实际差一大截（坑 23-c）
+      const inner = quoteInnerToken(token);
+      const kids = block.children || [];
+      const innerH = kids.reduce(
+        (s2, c) => s2 + estimateHeight({ block: c, variant: decideVariant(c) }, inner), 0);
+      return 32 + innerH + gap;   // 32 = blockquote 上下各 16 内边距
+    }
     case 'pull-quote': {
       // blockquote：字号 body+2、行高 1.9、上下各 16 padding
       const n = block.text.split('\n').reduce((s2, l) => s2 + wrapLines(l, body + 2, cw - 36), 0);
@@ -267,6 +286,22 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
           items: tailTree.map((t) => t.text),
           listStart: (block.listStart ?? 1) + cut,
         },
+      };
+    }
+    return null;
+  }
+
+  // 引用容器：按子块边界拆（切点落在块之间，续页重复左边条但不重复内容）
+  if (block.type === 'quote' && block.children && block.children.length >= 3) {
+    const inner = quoteInnerToken(token);
+    const heights = block.children.map((c) => estimateHeight({ block: c, variant: decideVariant(c) }, inner));
+    // 两边各留至少一块：拆出孤零零一行引用比整块换页更难看
+    for (let cut = block.children.length - 1; cut >= 2; cut--) {
+      const need = 32 + heights.slice(0, cut).reduce((a, b) => a + b, 0) + gap;
+      if (need > maxH) continue;
+      return {
+        head: { ...block, id: `${block.id}a`, children: block.children.slice(0, cut) },
+        tail: { ...block, id: `${block.id}b`, children: block.children.slice(cut) },
       };
     }
     return null;

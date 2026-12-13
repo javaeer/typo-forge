@@ -353,3 +353,60 @@ test('跨页：表格拆开后，续页重复表头', () => {
     '不许丢行',
   );
 });
+
+// ---------- 裸 URL 自动链接（v1.2 §24 批次 A）----------
+
+test('裸 URL 自动链接：正文里的 http(s) 变成 <a>', () => {
+  assert.equal(
+    inline('访问 https://example.com 看看'),
+    '访问 <a href="https://example.com">https://example.com</a> 看看',
+  );
+});
+
+test('裸 URL 不会吃掉句末标点', () => {
+  // 中文句号和西文句点都算句子的一部分，不属于 URL
+  assert.equal(
+    inline('详见 https://example.com/a?b=1。'),
+    '详见 <a href="https://example.com/a?b=1">https://example.com/a?b=1</a>。',
+  );
+  assert.equal(
+    inline('see https://example.com.'),
+    'see <a href="https://example.com">https://example.com</a>.',
+  );
+});
+
+test('裸 URL 不改行内代码里的内容（坑 24-a 的顺序依赖）', () => {
+  assert.equal(inline('`https://x.com` 不转'), '<code class="inline">https://x.com</code> 不转');
+});
+
+test('裸 URL 不破坏已有的链接语法', () => {
+  // [文字](url) 在裸 URL 规则之前就被摘成占位符，不会被二次处理
+  assert.equal(inline('[文字](https://a.com) 后面'), '<a href="https://a.com">文字</a> 后面');
+  // <https://y.com> 走的是 autolink 分支，也不能被再包一层
+  assert.equal(inline('<https://y.com>'), '<a href="https://y.com">https://y.com</a>');
+  // 链接文字里再出现 URL 不该变成嵌套 <a>
+  assert.equal(inline('[https://a.com](https://b.com)'), '<a href="https://b.com">https://a.com</a>');
+});
+
+test('裸 URL 与强调共存：**https://x** 里强调符不被 URL 吞掉', () => {
+  assert.equal(
+    inline('**https://x.com**'),
+    '<strong><a href="https://x.com">https://x.com</a></strong>',
+  );
+});
+
+test('裸 URL 保留下划线与路径，不保留括号', () => {
+  assert.equal(
+    inline('http://localhost:3000/path_1'),
+    '<a href="http://localhost:3000/path_1">http://localhost:3000/path_1</a>',
+  );
+  assert.equal(inline('(https://x.com)'), '(<a href="https://x.com">https://x.com</a>)');
+});
+
+test('排版层：裸 URL 在卡片上真的可点（.content a 样式按需注入）', () => {
+  const token = loadTheme('editorial');
+  const { plan } = compileToPlan('看这个 https://example.com 挺好', token, 'x.md');
+  const html = buildHTML(plan.pages[0], token, 1, 1, 1);
+  assert.match(html, /<a href="https:\/\/example\.com">/);
+  assert.match(html, /\.content a \{/);
+});

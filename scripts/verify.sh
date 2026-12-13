@@ -22,7 +22,7 @@ hash_dir() {
   done | _sha | cut -d' ' -f1
 }
 
-info "1/10 环境检查"
+info "1/13 环境检查"
 node -v
 node -e 'const v=+process.versions.node.split(".")[0];if(v<20){console.error("✗ 需要 Node >= 20");process.exit(1)}'
 if command -v pnpm >/dev/null 2>&1; then
@@ -36,14 +36,14 @@ else
 fi
 ok "环境就绪"
 
-info "2/10 安装依赖"
+info "2/13 安装依赖"
 pnpm install --frozen-lockfile 2>/dev/null || pnpm install
 
-info "3/10 编译"
+info "3/13 编译"
 pnpm build
 ok "编译通过"
 
-info "4/10 浏览器可用性"
+info "4/13 浏览器可用性"
 if node dist/cli.js render examples/demo.md --platform xhs -o .verify/probe >/dev/null 2>&1; then
   ok "Chromium 可用"
 else
@@ -53,11 +53,11 @@ else
   ok "Chromium 安装并验证通过"
 fi
 
-info "5/10 自检 + 图表引擎"
+info "5/13 自检 + 图表引擎"
 node dist/cli.js selftest
 node dist/cli.js chart check examples/chart-demo.md
 
-info "6/10 四平台双次渲染确定性（含图表的 chart-demo）"
+info "6/13 四平台双次渲染确定性（含图表的 chart-demo）"
 rm -rf .verify
 mkdir -p .verify
 for p in xhs wechat x pdf; do
@@ -67,7 +67,7 @@ for p in xhs wechat x pdf; do
   if [ "$ha" = "$hb" ]; then ok "$p 双次渲染字节一致 ($ha)"; else echo "  ✗ $p 哈希不一致"; exit 1; fi
 done
 
-info "7/10 参数台（画幅/纸张/配色/版式）"
+info "7/13 参数台（画幅/纸张/配色/版式）"
 # 同一套覆盖参数渲染两次：Studio 面板上的每一项都必须可复现
 PARAMS=(--ratio 16:9 --paper "grid:size=48" --accent "#1E6F9F" --archetype swiss --density compact)
 node dist/cli.js render examples/demo.md --platform xhs "${PARAMS[@]}" -o .verify/param-a >/dev/null 2>&1
@@ -124,7 +124,7 @@ const { createStudioServer } = require("./dist/studio");
 '
 ok "Markdown 上传（文件 → 落盘 → 预览 → 等价命令）"
 
-info "8/10 图片块（编译期内嵌 / 双次哈希 / 边界报错）"
+info "8/13 图片块（编译期内嵌 / 双次哈希 / 边界报错）"
 node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-a >/dev/null 2>&1
 node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-b >/dev/null 2>&1
 ka=$(hash_dir .verify/img-a); kb=$(hash_dir .verify/img-b)
@@ -152,7 +152,7 @@ else
   ok "缺图明确报错（不静默降级）"
 fi
 
-info "9/10 指令块（大数字 / 金句 / 步骤）"
+info "9/13 指令块（大数字 / 金句 / 步骤）"
 node dist/cli.js render examples/directive-demo.md --platform xhs -o .verify/dir-a >/dev/null 2>&1
 node dist/cli.js render examples/directive-demo.md --platform xhs -o .verify/dir-b >/dev/null 2>&1
 da=$(hash_dir .verify/dir-a); db=$(hash_dir .verify/dir-b)
@@ -182,7 +182,7 @@ else
   ok "未闭合指令块明确报错（不静默吞内容）"
 fi
 
-info "10/10 Markdown 语法（表格 / 嵌套 / 续排 / 跨页拆分）"
+info "10/13 Markdown 语法（表格 / 嵌套 / 续排 / 跨页拆分）"
 node dist/cli.js render examples/markdown-demo.md --platform xhs -o .verify/md-a >/dev/null 2>&1
 node dist/cli.js render examples/markdown-demo.md --platform xhs -o .verify/md-b >/dev/null 2>&1
 ma=$(hash_dir .verify/md-a); mb=$(hash_dir .verify/md-b)
@@ -231,7 +231,7 @@ const b = parseMarkdown("| a | b |\n只是文字").blocks[0];
 process.exit(b.type === "paragraph" ? 0 : 1);
 ' ; then ok "带竖线的普通段落不会被误判成表格"; else echo "  ✗ 表格误判"; exit 1; fi
 
-info "分发形态：doctor 自检 + 空目录下资源可达（全局安装后的两个必过项）"
+info "11/13 分发形态：doctor 自检 + 空目录下资源可达（全局安装后的两个必过项）"
 if node dist/cli.js doctor >/tmp/tf-doctor.log 2>&1; then
   ok "doctor 全部通过"
 else
@@ -252,7 +252,53 @@ else
 fi
 rm -rf "$EMPTY_DIR"
 
-info "字体检查（影响字形度量与跨机哈希，不影响能否运行）"
+info "12/13 字体自包含：屏蔽系统 CJK 字体后，出图必须一个字节都不变"
+#
+# 这是 v1.2 唯一可信的证明（施工图 §22.6）：不是"看起来对了"，是"删掉系统字体后哈希不变"。
+# 做法：用一份只 reject CJK 字体文件的 fontconfig，重跑同一份文档，逐页 cmp。
+# 直接替换 FONTCONFIG_FILE 会让 fontconfig 连 /etc/fonts/fonts.conf 都不读（等于 0 种字体），
+# 必须 include 原配置再追加 rejectfont —— 这是我们踩过的坑，写在这里免得下次重踩。
+if command -v fc-list >/dev/null 2>&1 && [ -f /etc/fonts/fonts.conf ]; then
+  NOCJK="$(pwd)/.verify/nocjk.conf"
+  cat > "$NOCJK" <<'XML'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <selectfont><rejectfont>
+    <glob>/usr/share/fonts/**/Noto*CJK*</glob>
+    <glob>/usr/local/share/fonts/**/Noto*CJK*</glob>
+    <glob>$HOME/.fonts/**/Noto*CJK*</glob>
+    <pattern><patelt name="family"><string>Noto Serif CJK *</string></patelt></pattern>
+    <pattern><patelt name="family"><string>Noto Sans CJK *</string></patelt></pattern>
+    <pattern><patelt name="family"><string>Noto Sans Mono CJK *</string></patelt></pattern>
+  </rejectfont></selectfont>
+</fontconfig>
+XML
+  # FONTCONFIG_FILE 必须是绝对路径：相对路径 fontconfig 会直接忽略，症状是"屏蔽了但一个都没少"
+  left=$(FONTCONFIG_FILE="$NOCJK" fc-list 2>/dev/null | grep -ci 'cjk' || true)
+  if [ "${left:-0}" -gt 0 ]; then
+    echo "  ⚠ 屏蔽后仍有 ${left} 个 CJK 字面，这台机器的字体布局与本脚本预期不同，跳过该项比对"
+  else
+    rm -rf .verify/cjk-on .verify/cjk-off
+    node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o .verify/cjk-on >/dev/null 2>&1
+    FONTCONFIG_FILE="$NOCJK" node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o .verify/cjk-off >/dev/null 2>&1
+    bad=0
+    for f in .verify/cjk-on/*.png; do
+      b=$(basename "$f")
+      cmp -s "$f" ".verify/cjk-off/$b" || { echo "  ✗ 屏蔽 CJK 后 $b 变了 —— 有字形来自系统字体"; bad=$((bad+1)); }
+    done
+    if [ "$bad" = "0" ]; then
+      ok "屏蔽系统 CJK 后 8 页逐字节一致（字形全部来自内置子集）"
+    else
+      exit 1
+    fi
+  fi
+else
+  echo "  ⚠ 跳过：本机无 fontconfig（macOS 走 CoreText，这条只能在 Linux 上验）"
+fi
+
+info "13/13 字体信息（影响字形细节，不影响能否运行）"
 # 注意：此处不可用 grep -q —— 命中即退会让上游 fc-list 收到 SIGPIPE，
 # 在 set -o pipefail 下导致整条管道误判为失败。读完整个流再重定向。
 if command -v fc-list >/dev/null 2>&1 && fc-list 2>/dev/null | grep -i 'Noto Serif CJK' >/dev/null; then

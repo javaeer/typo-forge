@@ -9,6 +9,8 @@ import { supportedPlatforms } from './adapters';
 import { parseChart, chartToSVG, chartHeight } from './chart';
 import { RATIO_PRESETS, PAPER_PRESETS } from './design/catalog';
 import { assetDirs, resolveAsset, searchedHint } from './paths';
+import { fontManifest, missingChars } from './design/subsets';
+import { supportLines } from './support';
 import { ARCHETYPE_IDS, DENSITY_IDS } from './design/recipe';
 
 const args = process.argv.slice(2);
@@ -158,10 +160,21 @@ async function main() {
 
     const fonts = listHostFonts();
     const cjk = fonts.filter((f) => f.cjk);
+    // 内置子集才是决定「这台机器出的图跟别人一样」的东西；
+    // 系统字体现在只负责补子集没覆盖的生僻字（坑 22-h）
+    const mf = fontManifest();
+    const faceTotal = mf ? mf.faces.reduce((s, f) => s + f.bytes, 0) : 0;
     rows.push({
-      name: '中文字体',
-      ok: cjk.length > 0,
-      detail: `${fonts.length} 族，其中中文 ${cjk.length} 族${cjk.length ? '' : '（会掉字）'}`,
+      name: '内置字体',
+      ok: !!mf,
+      detail: mf
+        ? `${mf.faces.length} 个字面 / ${mf.charset.count} 字 / ${(faceTotal / 1024 / 1024).toFixed(1)} MB`
+        : '缺少 assets/fonts/manifest.json —— 字形回落到系统字体，跨机哈希会变',
+    });
+    rows.push({
+      name: '系统字体',
+      ok: true,   // 只影响生僻字，不影响能否运行 —— 不算失败项
+      detail: `${fonts.length} 族，其中中文 ${cjk.length} 族${cjk.length ? '' : '（仅影响子集未覆盖的生僻字）'}`,
     });
 
     // 主题与模板（全局安装后内置主题在包根，不在 cwd）
@@ -237,6 +250,17 @@ async function main() {
     if (has('--json')) {
       console.log(JSON.stringify(list, null, 2));
       return;
+    }
+    // 内置子集排在最前：它才是出图实际用的字形来源，宿主机字体只是补充
+    const mf0 = fontManifest();
+    if (mf0) {
+      console.log(`内置子集（随包分发，出图实际用这套）：`);
+      for (const f of mf0.faces) {
+        console.log(`      ${f.family.padEnd(22)} ${String(f.weight).padEnd(4)} ${(f.bytes / 1024 / 1024).toFixed(2)}MB  ${f.file}`);
+      }
+      console.log(`      覆盖 ${mf0.charset.count} 字（GB2312 全集 + ASCII + 中英标点）\n`);
+    } else {
+      console.log(`内置子集：缺失（assets/fonts/manifest.json 不存在，字形回落到系统字体）\n`);
     }
     console.log(`宿主机字体：${all.length} 族${onlyCjk ? `（中文字体 ${list.length} 族）` : ''}\n`);
     const fams = Array.from(new Set(list.map((f) => f.family))).sort();
@@ -463,12 +487,23 @@ async function main() {
     console.log(`  块数：${ir.blocks.length}`);
     console.log(`  画幅：${token.canvas.width}×${token.canvas.height}（${(token.canvas.width / token.canvas.height).toFixed(3)}）`);
     console.log(`  纸张：${token.paper ? token.paper.kind : 'solid'}`);
-    console.log(`  字体：${token.type.family}${token.fontFace ? '（已内嵌）' : ''}`);
+    const mf = fontManifest();
+    console.log(`  字体：${token.type.family}${mf ? `（内置子集 ${mf.faces.length} 个字面 / 覆盖 ${mf.charset.count} 字）` : '（未找到内置子集，回落到系统字体）'}`);
+    const miss = missingChars(ir.blocks, token);
+    if (miss.count) {
+      console.log(`  缺字：${miss.count} 个字符无字形（出现 ${miss.total} 次）：${miss.chars[0]}${miss.chars[1] || ''}${miss.chars[2] || ''} …`);
+      console.log(`        这些字会回落到系统字体，跨机可能不一致；扩展子集见 README「字体」`);
+    } else if (mf) {
+      console.log('  缺字：无（全部字符都在内置子集内，跨机字形一致）');
+    }
     console.log(`  预计页数：${plan.pages.length}`);
     plan.pages.forEach((p, i) => {
       const h = p.reduce((s, x) => s + x.estimated, 0);
       console.log(`  第 ${i + 1} 页：${p.length} 块 / 估算 ${Math.round(h)}px`);
     });
+    // 支持矩阵与 README 同源（src/support.ts）：文档说支持、代码不支持是最伤信任的一种 bug
+    console.log('');
+    for (const l of supportLines()) console.log(`  ${l}`);
     return;
   }
 

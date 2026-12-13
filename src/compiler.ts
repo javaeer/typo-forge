@@ -11,6 +11,7 @@ import { loadBrand, applyBrand } from './ecosystem';
 import { resolveAsset, searchedHint } from './paths';
 import { registerAllPlatforms } from './platforms';
 import { applyOverrides, ApplyOptions } from './design/override';
+import { subsetFontFaceCSS, missingChars } from './design/subsets';
 import { inlineImage, assertLocalImage } from './assets';
 
 // 平台注册表在模块加载时初始化一次（16 个适配器）
@@ -38,7 +39,23 @@ export function loadTheme(idOrPath: string, brand?: string): DesignToken {
     throw new Error(`找不到主题：${idOrPath}\n${searchedHint('themes', `${idOrPath}.json`)}`);
   }
   const token = JSON.parse(fs.readFileSync(file, 'utf-8')) as DesignToken;
-  return brand ? applyBrand(token, loadBrand(brand)) : token;
+  const branded = brand ? applyBrand(token, loadBrand(brand)) : token;
+  // 字体在这里挂上：所有渲染路径（CLI / Studio / MCP）都要经过 loadTheme，
+  // 挂在这一处就不存在「某条路径忘了带字体」的裂缝（施工图 §22.1 的插槽）
+  return withSubsetFonts(branded);
+}
+
+/**
+ * 把预生成子集的 @font-face 挂进 token。
+ *
+ * 只挂 token.fontFace 一个字段就够 —— buildHTML 会原样注入 <style>，
+ * 渲染器一行不用改（施工图 §22.1）。route 版指向假域名，字节由 renderer 喂。
+ * 没有子集时不挂、也不报错，但调用方必须告警（doctor / check / render 各有一处）。
+ */
+export function withSubsetFonts(token: DesignToken): DesignToken {
+  const css = subsetFontFaceCSS(token);
+  if (!css) return token;
+  return { ...token, fontFace: token.fontFace ? `${token.fontFace}\n${css}` : css };
 }
 
 /**

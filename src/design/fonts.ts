@@ -1,6 +1,13 @@
-// 宿主机字体接入：枚举系统字体 + 本地字体文件内嵌
-// 关键：Playwright setContent 无法解析 file://，字体必须 base64 内嵌 @font-face，
-// 否则换台机器直接掉字体、排版全变（这是最容易埋雷的地方）
+// 宿主机字体接入：枚举系统字体 + 本地字体文件内嵌（--font / --font-file 的底层）
+//
+// 这个文件**不是**出图的主字体路径 —— 主路径是 design/subsets.ts：
+// 构建期预生成子集 + 运行时 page.route 供字节（施工图 §22）。
+//
+// 历史更正（v1.2 实测）：这里原有一句注释写着"字体必须 base64 内嵌，否则换台机器就掉字体"。
+// 结论一半对一半错：setContent 的页面确实读不到 file://，但**不必** base64 ——
+// page.route 走网络栈拦截，不受同源限制。那句注释的来历与推翻过程见施工图 §22.7。
+// 保留本文件是为了「用户自己的字体」这条路：他的 .ttf 不在我们的预生成子集里，
+// 只能就地读盘内嵌（或交给 route，但那要用户先注册路由）。
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';

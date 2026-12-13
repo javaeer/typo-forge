@@ -110,6 +110,29 @@ function takeAutolinks(src: string, store: Store): string {
   );
 }
 
+/**
+ * 裸 URL 自动链接（施工图 §24 批次 A）。
+ *
+ * 顺序要求（坑 24-a）：必须在 code span 切分**之后**、链接解析**之后**。
+ * 前者是因为 `https://x` 写进行内代码时不该变链接；后者是因为 `[文字](url)` 里的
+ * url 已经变成占位符，不会被这里二次处理。
+ *
+ * 尾部的 `*` `~` 也要排除：`**https://x**` 里 URL 不能把强调符吞进去。
+ */
+function takeBareUrls(src: string, store: Store): string {
+  return src.replace(
+    /https?:\/\/[^\s<>"'）)】」》，。；：！？、*~\\]+/g,
+    (raw: string) => {
+      // 句末标点不算 URL 的一部分：`详见 https://x.com。` 里那个句号属于句子
+      const m = raw.match(/[.,;:!?]+$/);
+      const url = m ? raw.slice(0, -m[0].length) : raw;
+      const tail = m ? m[0] : '';
+      if (!/^https?:\/\/./.test(url)) return raw;
+      return store.put(`<a href="${escapeAttr(url)}">${escapeHtml(url)}</a>`) + tail;
+    },
+  );
+}
+
 interface InlineOpts {
   skipLinks?: boolean;
   skipEmphasis?: boolean;
@@ -132,7 +155,11 @@ export function renderInline(source: string, opts: InlineOpts = {}): string {
   s = escapeKeepEntities(s);
 
   // 5. 链接与行内图
-  if (!opts.skipLinks) s = takeLinks(s, store);
+  if (!opts.skipLinks) {
+    s = takeLinks(s, store);
+    // 5.5 裸 URL：放在链接之后（`[文字](url)` 已成占位符），代码块早已在步骤 1 被摘走
+    s = takeBareUrls(s, store);
+  }
 
   // 6. 强调：粗斜 → 粗 → 斜 → 删除线
   if (!opts.skipEmphasis) {

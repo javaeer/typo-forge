@@ -2,6 +2,7 @@
 // MCP Server（stdio transport，JSON-RPC 2.0，零外部依赖）
 // 暴露 typoforge_render / typoforge_preview 两个工具供 Agent 调用。
 import * as readline from 'readline';
+import { VERSION } from './version';
 import * as fs from 'fs';
 import * as path from 'path';
 import { assetDirs } from './paths';
@@ -10,7 +11,7 @@ import { buildHTML } from './renderer';
 import { supportedPlatforms } from './adapters';
 import { parseChart, chartToSVG, chartHeight } from './chart';
 
-const VERSION = '0.5.0';
+// 版本号统一来自 version.ts：mcp 曾单独写着 0.5.0，而引擎是 1.0.0，客户端看到的版本是假的
 
 // stdio 协议：所有日志走 stderr，绝不污染 stdout
 const log = (...args: unknown[]) => process.stderr.write(`[typoforge-mcp] ${args.join(' ')}\n`);
@@ -188,7 +189,7 @@ export function startMCP(): void {
         result = {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'typoforge', version: '0.3.0' },
+          serverInfo: { name: 'typoforge', version: VERSION },
         };
         break;
       case 'tools/list':

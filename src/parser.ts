@@ -163,33 +163,81 @@ function parseList(lines: string[], start: number, inQuote: boolean): ParsedList
   return { tree, ordered, end: i - 1 };
 }
 
-function parseQuote(lines: string[], start: number): { text: string; end: number; asList?: ParsedList } {
-  const buf: { lvl: number; text: string }[] = [];
+// ===== 引用（v1.2 §23）：剥前缀后递归回块级解析器 =====
+//
+// v1.1 之前这里只做三件事：剥 `>` → 按层级分段 → 拼成一段行内 HTML。
+// 于是引用里的表格进去就变成 `| 甲 | 乙 | | --- | --- |` 一坨，且零警告。
+//
+// 改法（施工图 §23.2）：剥掉**一层**前缀，把剩下的行当普通 Markdown 递归解析。
+// 只有引用内真的含块级元素时才产出 children；纯文本引用走老路径，
+// 输出逐字节不变（这是第六次"默认路径字节不变"的守线）。
+
+/** 引用内出现这些开头，就说明它不只是"一段话"了 */
+function isBlockStartInQuote(line: string, next: string | undefined): boolean {
+  if (/^ {0,3}>/.test(line)) return true;                       // 嵌套引用
+  if (RE_FENCE.test(line)) return true;                          // 围栏代码（含 chart）
+  if (/^:::\s*[A-Za-z]/.test(line.trim())) return true;          // 指令块
+  if (/^\s*!\[[^\]]*\]\(\s*[^)\s]+/.test(line)) return true;     // 独占一行的图片
+  if (/^( {4}|\t)\S/.test(line)) return true;                     // 缩进代码
+  if (RE_ITEM.test(line) && !RE_HR.test(line)) return true;       // 列表
+  if (isTableStart(line, next)) return true;                      // 表格
+  return false;
+}
+
+const MAX_QUOTE_DEPTH = 6;
+
+function parseQuote(
+  lines: string[], start: number, id: () => string, depth: number,
+): { text: string; end: number; asList?: ParsedList; children?: Block[] } {
+  const buf: { lvl: number; text: string; one: string }[] = [];
   let i = start;
   while (i < lines.length) {
     const line = lines[i];
     if (RE_QUOTE.test(line)) {
-      // 一次剥净嵌套层级：卡片上 `>>>` 的层级没有视觉出口，但文字不能带 &gt;
+      // 一次剥净全部层级，卡片上 `>>>` 的层级没有视觉出口，但文字不能带 &gt;（老路径用）
       const m = line.match(/^( {0,3}>\s?)+/);
       const lvl = m ? (m[0].match(/>/g) || []).length : 1;
-      buf.push({ lvl, text: line.replace(/^( {0,3}>\s?)+/, '') });
+      // 只剥一层：剩下的 `>` 留给递归去处理，嵌套层级才留得住（§23.4）
+      buf.push({ lvl, text: line.replace(/^( {0,3}>\s?)+/, ''), one: line.replace(/^ {0,3}>\s?/, '') });
       i++;
       continue;
     }
     // 惰性续行：引用段落里的裸文本行（CommonMark 允许）
     if (line.trim() !== '' && buf.length && !/^\s*(#{1,6}\s|```|~~~|:::|\|)/.test(line)) {
-      buf.push({ lvl: buf[buf.length - 1].lvl, text: line });
+      buf.push({ lvl: buf[buf.length - 1].lvl, text: line, one: line });
       i++;
       continue;
     }
     break;
   }
+  const end = i - 1;
+
   // 引用里如果整段都是列表，就按列表出（否则卡片上会是「- 甲 - 乙」一行）
   const nonEmpty = buf.filter((l) => l.text.trim() !== '');
   if (nonEmpty.length && nonEmpty.every((l) => RE_ITEM.test(l.text))) {
     const plain = buf.map((l) => l.text);
-    return { text: '', end: i - 1, asList: parseList(plain, plain.findIndex((l) => RE_ITEM.test(l)), true) };
+    return { text: '', end, asList: parseList(plain, plain.findIndex((l) => RE_ITEM.test(l)), true) };
   }
+
+  // 含块级元素 → 递归。超深度不再继续（坑 23-a），改按纯文本并把整个引用降级
+  const stripped = buf.map((l) => l.one);
+  const hasBlock = stripped.some((l, k) => isBlockStartInQuote(l, stripped[k + 1]));
+  if (hasBlock) {
+    if (depth >= MAX_QUOTE_DEPTH) {
+      console.warn(
+        `  ⚠ 第 ${start + 1} 行：引用嵌套超过 ${MAX_QUOTE_DEPTH} 层，按纯文本处理` +
+        `（再深也没有视觉出口，且会炸栈）`
+      );
+    } else {
+      // 行号映射（坑 23-b）：剥前缀不删行，第 k 行仍是原文件的 start + k 行
+      const children = parseBlocks(stripped, id, { lineOffset: start, depth: depth + 1, quoteDepth: depth + 1 });
+      // 退化成"只有段落"时仍走老路径：保住 v1.0 的字节基线
+      if (children.some((c) => c.type !== 'paragraph')) {
+        return { text: '', end, children };
+      }
+    }
+  }
+
   // 分段：空行分段（两个段落不能被粘成一行），嵌套层级变化也要分段
   // （「外层在说一件事」和「内层在补充另一件事」是两层意思，粘成一句就废了）
   const paras: string[] = [];
@@ -205,16 +253,48 @@ function parseQuote(lines: string[], start: number): { text: string; end: number
     cur.push(l.text);
   }
   if (cur.length) paras.push(joinSoftLines(cur));
-  return { text: paras.map((p) => renderInline(p)).join('\n'), end: i - 1 };
+  return { text: paras.map((p) => renderInline(p)).join('\n'), end };
 }
 
 export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
   const lines = md.replace(/\r\n/g, '\n').split('\n');
-  const blocks: Block[] = [];
-  let i = 0;
   let n = 0;
   const id = () => `b${(++n).toString().padStart(3, '0')}`;
-  const push = (b: Omit<Block, 'id'>) => blocks.push({ ...b, id: id() });
+  const blocks = parseBlocks(lines, id, { lineOffset: 0, depth: 0, quoteDepth: 0 });
+
+  const titleBlock = blocks.find((b) => b.type === 'heading' && b.level === 1);
+  return {
+    version: '1',
+    meta: {
+      title: titleBlock ? titleBlock.text.replace(/<[^>]+>/g, '') : undefined,
+      locale: 'zh-CN',
+      source,
+    },
+    blocks,
+  };
+}
+
+interface ParseCtx {
+  /** 这批行在原文件里的起始行号：子块的 src 必须是**绝对行号**，否则回写会切错行 */
+  lineOffset: number;
+  /** 引用嵌套深度（0 = 正文） */
+  depth: number;
+  /** 当前这批块被几层 `>` 包着；回写时要把前缀补回去 */
+  quoteDepth: number;
+}
+
+/**
+ * 块级解析主循环。
+ *
+ * lines 可以是整篇文档，也可以是"剥掉一层 > 之后"的引用内容 —— 递归只这一处，
+ * 不再为引用单独写一套块识别（写两套必然漂移）。
+ */
+function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] {
+  const blocks: Block[] = [];
+  const push = (b: Omit<Block, 'id'>) => {
+    blocks.push({ ...b, id: id(), ...(ctx.quoteDepth ? { quoteDepth: ctx.quoteDepth } : {}) });
+  };
+  let i = 0;
 
   while (i < lines.length) {
     const line = lines[i];
@@ -341,10 +421,10 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
       continue;
     }
 
-    // ⑧ 引用
+    // ⑧ 引用：内部若含块级元素，递归成 children（§23）
     if (RE_QUOTE.test(line)) {
       const start = i;
-      const q = parseQuote(lines, i);
+      const q = parseQuote(lines, i, id, ctx.depth);
       i = q.end + 1;
       if (q.asList) {
         push({
@@ -352,6 +432,8 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
           items: q.asList.tree.map((it) => it.text), listTree: q.asList.tree,
           src: { start, end: i - 1 },
         });
+      } else if (q.children) {
+        push({ type: 'quote', text: '', children: q.children, src: { start, end: i - 1 } });
       } else {
         push({ type: 'quote', text: q.text, src: { start, end: i - 1 } });
       }
@@ -403,14 +485,10 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
     });
   }
 
-  const titleBlock = blocks.find((b) => b.type === 'heading' && b.level === 1);
-  return {
-    version: '1',
-    meta: {
-      title: titleBlock ? titleBlock.text.replace(/<[^>]+>/g, '') : undefined,
-      locale: 'zh-CN',
-      source,
-    },
-    blocks,
-  };
+  // 行号归一：本层解析用的是"这批行"的局部下标，加偏移后才是原文件绝对行号（坑 23-b）。
+  // 只偏移这一层，children 的 src 在递归里已经算成绝对行号，不能再加一次。
+  if (ctx.lineOffset) {
+    for (const b of blocks) if (b.src) b.src = { start: b.src.start + ctx.lineOffset, end: b.src.end + ctx.lineOffset };
+  }
+  return blocks;
 }

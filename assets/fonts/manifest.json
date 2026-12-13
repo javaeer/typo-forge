@@ -1,0 +1,62 @@
+{
+  "version": "1",
+  "generator": "scripts/build-fonts.py",
+  "charset": {
+    "file": "charset.txt",
+    "count": 7564,
+    "level": "gb2312",
+    "sha256": "30e7d082bd8d733e39f09593206c895a3d21491d259739c69dd834bb54e8dfdf"
+  },
+  "faces": [
+    {
+      "id": "serif-400",
+      "family": "Noto Serif CJK SC",
+      "weight": 400,
+      "style": "normal",
+      "file": "serif-400.woff2",
+      "bytes": 2543540,
+      "sha256": "9b04292b1dfdedfb255ec8744a8ded4f673f402ca1ba2decb59954c75b1fb29d",
+      "source": "NotoSerifCJK-Regular.ttc#NotoSerifCJKsc-Regular"
+    },
+    {
+      "id": "serif-700",
+      "family": "Noto Serif CJK SC",
+      "weight": 700,
+      "style": "normal",
+      "file": "serif-700.woff2",
+      "bytes": 2667988,
+      "sha256": "81cdfb6086bc240ee9a29dec7066bc7b23d98fbf5c2dbcc8a946d27d9aeda927",
+      "source": "NotoSerifCJK-Bold.ttc#NotoSerifCJKsc-Bold"
+    },
+    {
+      "id": "sans-400",
+      "family": "Noto Sans CJK SC",
+      "weight": 400,
+      "style": "normal",
+      "file": "sans-400.woff2",
+      "bytes": 1947768,
+      "sha256": "8e96b52967a8741c85fce46d639aba4ad25b0b5ecc9fc004bcd420e4e374fade",
+      "source": "NotoSansCJK-Regular.ttc#NotoSansCJKsc-Regular"
+    },
+    {
+      "id": "sans-700",
+      "family": "Noto Sans CJK SC",
+      "weight": 700,
+      "style": "normal",
+      "file": "sans-700.woff2",
+      "bytes": 2005980,
+      "sha256": "9988a54e70ebfd9c5d0ba87262ba2168ddf1502f864c4e170d6fd20cc8906398",
+      "source": "NotoSansCJK-Bold.ttc#NotoSansCJKsc-Bold"
+    },
+    {
+      "id": "mono-400",
+      "family": "TypoForge Mono",
+      "weight": 400,
+      "style": "normal",
+      "file": "mono-400.woff2",
+      "bytes": 16508,
+      "sha256": "610949de5bdb8b0c2e1d23ff3296048bb74768bb83467712c3f6356ad5e1e0e2",
+      "source": "NotoSansMono-Regular.ttf#NotoSansMono-Regular"
+    }
+  ]
+}

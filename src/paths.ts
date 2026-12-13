@@ -24,12 +24,27 @@ export function packageRoot(): string {
 }
 
 /**
+ * 资源子目录名：fonts 例外，它跟图片一样收在 assets/ 下（不在包根开一个 fonts/），
+ * 这样用户想换成自己的字体，只覆盖 assets/fonts/ 一处即可。
+ */
+const SUBDIR: Record<string, string> = {
+  themes: 'themes',
+  brands: 'brands',
+  plugins: 'plugins',
+  templates: 'templates',
+  fonts: path.join('assets', 'fonts'),
+};
+
+export type AssetKind = 'themes' | 'brands' | 'plugins' | 'templates' | 'fonts';
+
+/**
  * 某类资源的候选目录，按优先级排列，已过滤掉不存在的。
  * 调用方要按顺序遍历，先命中的优先。
  */
-export function assetDirs(kind: 'themes' | 'brands' | 'plugins' | 'templates'): string[] {
-  const cwd = path.resolve(process.cwd(), kind);
-  const builtin = path.resolve(packageRoot(), kind);
+export function assetDirs(kind: AssetKind): string[] {
+  const sub = SUBDIR[kind] || kind;
+  const cwd = path.resolve(process.cwd(), sub);
+  const builtin = path.resolve(packageRoot(), sub);
   const out: string[] = [];
   if (fs.existsSync(cwd)) out.push(cwd);
   if (builtin !== cwd && fs.existsSync(builtin)) out.push(builtin);
@@ -37,7 +52,7 @@ export function assetDirs(kind: 'themes' | 'brands' | 'plugins' | 'templates'): 
 }
 
 /** 在候选目录里找第一个存在的文件；都没有返回 undefined */
-export function resolveAsset(kind: 'themes' | 'brands' | 'plugins' | 'templates', rel: string): string | undefined {
+export function resolveAsset(kind: AssetKind, rel: string): string | undefined {
   for (const d of assetDirs(kind)) {
     const p = path.join(d, rel);
     if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
@@ -46,8 +61,8 @@ export function resolveAsset(kind: 'themes' | 'brands' | 'plugins' | 'templates'
 }
 
 /** 找资源时到底看过哪些地方 —— 报错时列出，省得用户瞎猜 */
-export function searchedHint(kind: string, rel: string): string {
-  const dirs = assetDirs(kind as 'themes');
-  const list = dirs.length ? dirs.map((d) => path.join(d, rel)) : [path.resolve(process.cwd(), kind, rel), path.resolve(packageRoot(), kind, rel)];
+export function searchedHint(kind: AssetKind, rel: string): string {
+  const dirs = assetDirs(kind);
+  const list = dirs.length ? dirs.map((d) => path.join(d, rel)) : [path.resolve(process.cwd(), rel), path.resolve(packageRoot(), rel)];
   return `  查找过：${list.join(' / ')}`;
 }
