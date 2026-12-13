@@ -10,6 +10,7 @@
 pnpm install
 pnpm build
 pnpm demo        # 生成小红书卡片到 output/
+pnpm demo:all    # 全能力样张（文字/语法/图片/图表/指令块）→ output-all/，22 页
 pnpm studio      # 启动可视化编辑器 → http://localhost:4321
 pnpm chart       # 图表引擎样稿出图 → out-chart/
 ```
@@ -29,7 +30,8 @@ bash scripts/verify.sh
 | [README.md](README.md) | 本文件：安装、CLI、参数台、Markdown 语法、平台适配 |
 | [docs/施工图.md](docs/施工图.md) | **施工图合订本**：立项总纲 · 图表引擎 · 设计系统（含 v0.5→v1.0），决策依据、关键算法与验收记录 |
 | [docs/macOS-测试指南.md](docs/macOS-测试指南.md) | macOS 测试机环境、CJK 字体、确定性边界、Studio 交互清单 |
-| [examples/](examples/) | 可直接渲染的样稿：`demo` `markdown-demo` `chart-demo` `image-demo` `directive-demo` |
+| [examples/all.md](examples/all.md) | **全能力样张**：一份文件装下五个部分（基础排版 · Markdown 全语法 · 图片块 · 图表引擎 · 内容指令块），`pnpm demo:all` 一次出 22 页 |
+| [examples/](examples/) | 各能力专项样稿，同时是验收夹具：`demo`（纯文本基线）`markdown-demo` `chart-demo` `image-demo` `directive-demo` |
 | [deliverables/](deliverables/) | 各版本效果实拍（`archive/` 为 v0.3–v0.4 历史截图） |
 
 ## 可视化 Studio（参数台：所有能力都收进下拉框）

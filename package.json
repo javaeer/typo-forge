@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch",
     "demo": "node dist/cli.js render examples/demo.md --platform xhs --theme editorial -o output",
+    "demo:all": "node dist/cli.js render examples/all.md --platform xhs --theme editorial -o output-all",
     "check": "node dist/cli.js check examples/demo.md",
     "test": "node --test tests/*.test.mjs",
     "studio": "node dist/cli.js studio",
