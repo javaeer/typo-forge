@@ -370,6 +370,22 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
       continue;
     }
 
+    // ①.5 分页符：:::page 单行。
+    //
+    // 为什么不复用 `---`：CommonMark 里 `---` 是 thematic break（水平线），
+    // 而且紧跟段落行时还是 Setext 二级标题 —— 同一个符号已经有两义，
+    // 再占用它做分页，从别处粘来的文档会满篇硬分页。分页必须是显式指令。
+    //
+    // 必须排在指令块识别之前，否则 `:::page` 会被当成"缺收尾"的指令块直接报错。
+    if (/^:::\s*page\s*$/i.test(line.trim())) {
+      const start = i;
+      i++;
+      // 按其它指令块的肌肉记忆写成 `:::page` + `:::` 也认（收尾行白送）
+      if (i < lines.length && /^:::\s*$/.test(lines[i].trim())) i++;
+      push({ type: 'page-break', text: '', src: { start, end: i - 1 } });
+      continue;
+    }
+
     // ② 指令块：:::stat / :::quote / :::steps —— 未闭合就是吞内容，必须报错
     const dir = line.trim().match(/^:::\s*([A-Za-z][\w-]*)\s*(.*)$/);
     if (dir) {

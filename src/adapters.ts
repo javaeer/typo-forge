@@ -160,6 +160,10 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
       case 'divider':
         out.push(`<hr style="${style.hr}">`);
         break;
+      // 分页符在分页平台由 layout 消费掉，根本不会出现在页里；
+      // 这里兜底是为了万一有消费方直接按 blocks 遍历（长图端没有分页，跳过即可）
+      case 'page-break':
+        break;
       case 'chart-bar': case 'chart-line': case 'chart-timeline': case 'chart-pie': case 'chart-stacked-bar': {
         if (block.chart) {
           const w = token.canvas.width - 120;

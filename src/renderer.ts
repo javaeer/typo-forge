@@ -179,6 +179,10 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
       return `<div class="slot"><pre><code>${esc(block.text)}</code></pre></div>`;
     case 'divider':
       return `<div class="slot"><hr class="divider"></div>`;
+    // 分页符在 buildPlan 里就被消费掉了，正常不会走到这里。
+    // 留一个空分支是为了万一有消费方直接遍历 blocks（而不是 pages）时不吐出一个带间距的空壳。
+    case 'page-break':
+      return '';
     case 'callout':
       return `<div class="slot"><div class="callout">${safeHtml(block.text)}</div></div>`;
     default:

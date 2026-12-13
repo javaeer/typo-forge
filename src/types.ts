@@ -13,7 +13,8 @@ export type BlockType =
   | 'image'
   | 'directive'
   | 'deflist'
-  | 'footnotes';
+  | 'footnotes'
+  | 'page-break';
 
 export type Intent = 'define' | 'compare' | 'sequence' | 'evidence' | 'narrate';
 

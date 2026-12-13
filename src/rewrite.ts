@@ -80,6 +80,8 @@ export function blockToMarkdown(block: Block, text: string): string[] {
       return (block.footnotes || []).map((n) => `[^${n.id}]: ${n.text}`);
     case 'divider':
       return ['---'];
+    case 'page-break':
+      return [':::page'];
     case 'directive': {
       const d = block.directive!;
       const fence = `:::${d.kind}${d.value ? ' ' + d.value : ''}`;

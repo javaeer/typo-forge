@@ -38,6 +38,7 @@ export const MD_BLOCK_SNIPPETS: MdBlockSnippet[] = [
   { id: 'deflist', label: '定义列表', caret: 0, text: '术语\n: 一句定义\n' },
   { id: 'footnote', label: '脚注', caret: 0, text: '正文里的注[^1]。\n\n[^1]: 这句是注文。\n' },
   { id: 'divider', label: '分隔', caret: 0, text: '---\n' },
+  { id: 'pagebreak', label: '分页', caret: 0, text: ':::page\n' },
 ];
 
 export function snippetById(id: string): MdBlockSnippet | undefined {
@@ -163,6 +164,7 @@ export function retypeBlock(md: string, block: Block, to: RetypeTarget): string 
     const NAME: Record<string, string> = {
       table: '表格', code: '代码块', image: '图片', chart: '图表',
       directive: '指令块', divider: '分隔线', deflist: '定义列表', footnotes: '文末注',
+      'page-break': '分页符',
     };
     const what = NAME[block.type] || block.type;
     throw new Error(

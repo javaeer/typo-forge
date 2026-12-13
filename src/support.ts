@@ -37,6 +37,7 @@ export const SUPPORT: SupportRow[] = [
   { syntax: '表格列宽权重', status: 'full', since: 'v1.3', note: '按内容分配，每列 8%–82%（三列以上 55%）' },
   { syntax: '脚注 [^1]（引用上标 + 文末注）', status: 'full', since: 'v1.4', note: '编号即标签，不自动重排' },
   { syntax: '定义式列表（`术语` 换行 `: 定义`）', status: 'full', since: 'v1.4', note: '一个术语可挂多条定义' },
+  { syntax: '分页符 :::page（显式另起一页）', status: 'partial', since: 'v2.1', note: '长图端（公众号/小红书）没有分页，忽略；分页平台只在当前位置提前换页，不会把内容压进一页' },
   { syntax: '公式（LaTeX）', status: 'none', note: '不排期：会引入运行时依赖与数学字体' },
   { syntax: '公众号 @font-face 内嵌', status: 'none', note: '微信编辑器会剥掉，改用字体栈' },
   { syntax: '远端图片 URL', status: 'none', note: '确定性要求，直接报错要求落盘' },

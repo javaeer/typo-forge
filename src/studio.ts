@@ -677,8 +677,11 @@ function renderOutline() {
     const txt = (b.text || '').replace(/\\n/g, ' ').slice(0, 18) || '(空)';
     // 「型」只在"一段文字"上出现：表格/代码/图片改成标题只会把结构拍平（服务端也会拒）
     const canRetype = ['paragraph', 'heading', 'list', 'quote'].includes(b.type);
-    el.innerHTML = '<span class="tag">' + b.type + '</span>' + txt +
-      '<span class="btns"><button data-op="edit" title="改文字">改</button>' +
+    // 分页符没有文字：不显示"(空)"、也不给「改」（点了只会把 :::page 覆盖成一段空白）
+    const isBreak = b.type === 'page-break';
+    el.innerHTML = '<span class="tag">' + (isBreak ? '分页符' : b.type) + '</span>' + (isBreak ? '' : txt) +
+      '<span class="btns">' +
+      (isBreak ? '' : '<button data-op="edit" title="改文字">改</button>') +
       (canRetype ? '<button data-op="type" title="换类型">型</button>' : '') +
       '<button data-op="ins" title="在它后面插入">插</button>' +
       '<button data-op="up" title="上移">↑</button>' +

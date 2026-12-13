@@ -8,6 +8,8 @@ const DIRECTIVE_VARIANT = { stat: 'stat', quote: 'quote-hero', steps: 'steps' } 
 export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   const a = block.annotate;
   let variant: string;
+  // 分页符不是内容，插件也不该给它套版式
+  if (block.type === 'page-break') return 'page-break';
   // 图片 / 图表 / 表格 / 指令的版式由自身结构决定，不依赖语义标注（没标注也绝不能退化成正文）
   if (block.type === 'image') variant = 'image';
   else if (block.type === 'table' && block.table) variant = 'table';
@@ -216,6 +218,8 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
   const gap = slotGap(token);
   const lines = (t: string, size: number) => wrapLines(t, size, cw);
 
+  // 分页符不占高度：它在分页时被消费掉，不进入任何一页
+  if (variant === 'page-break') return 0;
   // 图表块：与渲染共用同一高度公式，保证估算=实绘
   if (variant.startsWith('chart-') && block.chart) {
     return chartHeight(block.chart, token) + gap;
@@ -511,7 +515,17 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
 
   for (let i = 0; i < slots.length; i++) {
     let slot = slots[i];
-    const next = slots[i + 1];
+
+    // 分页符：唯一的作用是「从这里另起一页」。
+    // 只允许提前换页，不允许把内容压进一页 —— 所以当前页有东西才结束它，
+    // 连着写两个只换一次，写在文末也不会多出一张空白页。
+    if (slot.block.type === 'page-break') {
+      if (page.length) { pages.push(page); page = []; used = 0; }
+      continue;
+    }
+
+    // 紧跟分页符的标题不需要"跟内容走"的预留：下一块本来就要换页
+    const next = slots[i + 1] && slots[i + 1].block.type !== 'page-break' ? slots[i + 1] : undefined;
     // 标题不许落在页底：孤零零一行标题，翻页后才见到它的内容，是最典型的排版事故。
     // 上限取 0.6 页，避免下一块本身就占满一页时，把标题推到前一页造成更大的空洞。
     const reserve = next && slot.variant === 'section'
