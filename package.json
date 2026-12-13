@@ -22,14 +22,15 @@
     "paper": "node dist/cli.js paper",
     "fonts": "node dist/cli.js fonts --cjk",
     "fonts:build": "bash scripts/build-fonts.sh",
-    "electron": "electron .",
-    "electron:dev": "npm run build && electron .",
-    "dist": "npm run build && electron-builder",
-    "dist:linux": "npm run build && electron-builder --linux",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win": "npm run build && electron-builder --win",
+    "electron": "node scripts/setup-electron.mjs --check && electron .",
+    "electron:dev": "pnpm build && node scripts/setup-electron.mjs --check && electron .",
+    "dist": "node scripts/setup-electron.mjs && pnpm build && electron-builder",
+    "dist:linux": "node scripts/setup-electron.mjs && pnpm build && electron-builder --linux",
+    "dist:mac": "node scripts/setup-electron.mjs && pnpm build && electron-builder --mac",
+    "dist:win": "node scripts/setup-electron.mjs && pnpm build && electron-builder --win",
     "baseline": "bash scripts/baseline.sh --check",
-    "baseline:write": "bash scripts/baseline.sh --write"
+    "baseline:write": "bash scripts/baseline.sh --write",
+    "setup:electron": "node scripts/setup-electron.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

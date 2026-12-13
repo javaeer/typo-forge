@@ -32,11 +32,33 @@ npm i -g typoforge
 typoforge studio      # 自动打开浏览器，直接写、直接出图
 ```
 
-装完第一次出图时，如果本机没有渲染引擎，会**自动下载 Chromium**（约 150MB，只需一次）。不想自动下载可以先用系统 Chrome：
+命令行版本与浏览器界面**不需要 Electron**，也不会有桌面版那 100MB 的运行时。
+装完第一次出图时，如果本机没有渲染引擎，才会**自动下载 Chromium**（约 150MB，只需一次）。不想自动下载可以先用系统 Chrome：
 
 ```bash
 export PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome
 ```
+
+**环境要求**
+
+| 用途 | 需要什么 |
+|---|---|
+| 命令行 / 浏览器界面 | Node **≥ 20**（20.0 即可，不依赖 20.11 才有的 API）+ 一个 Chromium（自动下载，或用系统已有的） |
+| 桌面版 | 什么都不用装，双击安装包。系统下限见上表 |
+| 从源码打包 | Node ≥ 20 + pnpm ≥ 10 + Electron 二进制（`pnpm setup:electron`） |
+
+> **机器只能停在 macOS 10.15 / 11 的话**：桌面版装不了（Electron 38 要求 12+），
+> 但**命令行与浏览器界面仍然可用** —— 它们只要 Node 和一个 Chrome：
+>
+> ```bash
+> npm i -g typoforge
+> export PLAYWRIGHT_CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+> typoforge doctor    # 先确认这一项是 ✓
+> typoforge studio
+> ```
+>
+> 条件是系统里那个 Chrome 本身能在 10.15 上跑（Chrome 109 是最后一个支持的版本）。
+> 这条路径没有 10.15 实机，属于“机制上可行、未实测”，`doctor` 会如实告诉你渲染引擎有没有找到。
 
 拿到新机器不确定能不能用，先体检：
 
@@ -57,19 +79,30 @@ TypoForge 环境体检
 **从源码开发**
 
 ```bash
-pnpm install
+pnpm install     # 几秒，纯 JS 依赖
 pnpm build
 pnpm demo        # 生成小红书卡片到 output/
-pnpm demo:all    # 全能力样张（文字/语法/图片/图表/指令块）→ output-all/，22 页
+pnpm demo:all    # 全能力样张（文字/语法/图片/图表/指令块）→ output-all/
 pnpm studio      # 启动可视化编辑器 → http://localhost:4321
 pnpm chart       # 图表引擎样稿出图 → out-chart/
-pnpm electron    # 以桌面应用方式打开同一个 Studio（不打包）
-pnpm dist        # 打包当前平台的安装包 → release/
 ```
+
+> **`pnpm install` 不下载 Electron。** CLI 与 Studio 走系统浏览器，不需要那 100MB 的
+> 桌面运行时 —— 把它塞进默认安装里，等于让只想出图的人先等一个用不上的下载
+> （国内经常 `ECONNRESET`，卡六分钟然后整个 install 判失败）。
+> 要桌面版或打包时才补：
+>
+> ```bash
+> pnpm setup:electron   # 默认走 npmmirror 镜像，失败自动换源重试
+> pnpm electron         # 以桌面应用方式打开同一个 Studio（不打包）
+> pnpm dist             # 打包当前平台的安装包 → release/
+> ```
+
+`setup:electron` 可以随时重跑：已经就绪会直接返回，缺了才下载。
 
 `studio` 的端口被占用时会自动顺延（4321 → 4322 …），并打印实际地址。加 `--no-open` 可阻止自动打开浏览器。
 
-一键自检（16 步：环境 → 编译 + 227 项单测 → 四平台双次哈希 → 图片/指令块/全语法 → 字体自包含 → 回写保真 → 跨平台基线）：
+一键自检（16 步：环境 → 编译 + 232 项单测 → 四平台双次哈希 → 图片/指令块/全语法 → 字体自包含 → 回写保真 → 跨平台基线）：
 
 ```bash
 bash scripts/verify.sh
@@ -611,12 +644,12 @@ CLI 与 Studio 与桌面版共用同一套参数语义，面板上每一项都�
 ## 测试
 
 ```bash
-pnpm build && pnpm test    # 227 项单元测试（node:test，无需额外框架）
+pnpm build && pnpm test    # 232 项单元测试（node:test，无需额外框架）
 bash scripts/verify.sh      # 端到端 16 步
 pnpm baseline               # 只比基线（页数 + 结构哈希），秒级
 ```
 
-16 步覆盖：编译 + 227 项单测 / 浏览器自举 / 自检 + 图表契约 / 四平台双次渲染哈希 / 参数台接口 /
+16 步覆盖：编译 + 232 项单测 / 浏览器自举 / 自检 + 图表契约 / 四平台双次渲染哈希 / 参数台接口 /
 图片内嵌 / 指令块 / 全语法 / `doctor` + 空目录资源 / 首屏模板 / 字体自包含（屏蔽系统 CJK 后逐字节不变）/
 回写保真 / 跨平台基线。
 
@@ -624,7 +657,7 @@ CI 在 GitHub Actions 上跑四个 job × 三平台：
 
 | job | 平台 | 验什么 |
 |---|---|---|
-| 测试 | Linux / macOS / Windows | 227 项断言 + CLI 自检 |
+| 测试 | Linux / macOS / Windows | 232 项断言 + CLI 自检 |
 | 结构哈希 | Linux / macOS / Windows | 页数与 `planHash` 与基线逐字节一致 + 同平台双次像素一致 |
 | 全量验证 | Linux | 上面那 16 步 |
 | 打包冒烟 | Linux / macOS / Windows | 各打一次 `--dir`，真机启动看 `SMOKE_OK` |

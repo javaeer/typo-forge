@@ -51,6 +51,11 @@ jobs:
       - name: 编译
         run: pnpm build
 
+      # pnpm install 默认不跑 electron postinstall（CLI / Studio 用系统浏览器，不需要它）。
+      # 出安装包必须显式补二进制，见 pnpm-workspace.yaml。
+      - name: 补 Electron 二进制
+        run: node scripts/setup-electron.mjs
+
       - name: 构建安装包
         run: pnpm exec electron-builder ${{ matrix.target }} --publish never
         env:

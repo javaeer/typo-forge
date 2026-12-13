@@ -222,6 +222,13 @@ jobs:
         shell: bash
         run: pnpm build
 
+      # pnpm install 默认不跑 electron 的 postinstall（见 pnpm-workspace.yaml：
+      # 那 100MB 不该挡住只想用 CLI / Studio 的人）。打包必须显式补，且带镜像重试 ——
+      # 否则 GitHub 到 electron 下载源偶发 ECONNRESET，整个 job 白跑 6 分钟。
+      - name: 补 Electron 二进制
+        shell: bash
+        run: node scripts/setup-electron.mjs 2>&1 | tee setup-electron.log
+
       - name: 打包（dir，只验证装得起来）
         shell: bash
         run: pnpm exec electron-builder --dir --publish never 2>&1 | tee build-electron.log
