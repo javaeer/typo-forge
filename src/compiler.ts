@@ -81,9 +81,10 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
   const cwd = process.cwd();
   if (!bases.includes(cwd)) bases.push(cwd);                 // 兜底：cwd
 
-  // 第二轮的兜底目录：Studio 里「打开 MD」是浏览器上传，服务端只拿到文件名，
-  // 原目录在浏览器侧就丢了（拿不到绝对路径）。此时相对图片不可能命中，
-  // 按项目常见布局再找一轮，让 examples/all.md 这类自带图片的样稿仍能预览。
+  // 第二轮的兜底目录：浏览器里「打开 MD」只有文件名，没有原目录（File.path 已废弃），
+  // 相对图片无从解析，按项目常见布局再找一轮，让 examples/all.md 这类样稿仍能预览。
+  // 桌面版不一样：preload 把真实路径带进来了，sourceOf 会给出真正的 baseDir，
+  // 根本走不到这层兜底。
   const fallback = [path.join(cwd, 'examples'), path.join(cwd, 'examples', 'assets'), path.join(cwd, 'assets')]
     .filter((d, i, a) => a.indexOf(d) === i && !bases.includes(d));
 
@@ -100,7 +101,7 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
         `找不到图片：${src}\n` +
         `  查找过：${candidate.join(' / ')}\n` +
         `  图片需与 Markdown 同目录，或写绝对路径；` +
-        `Studio 里通过「打开 MD」上传的文件拿不到原目录，可改用 CLI 渲染（pnpm render <file>）`
+        `浏览器版的文件选择器拿不到原目录 —— 请用桌面版打开 MD，或改用 CLI 渲染（pnpm render <file>）`
       );
     }
     const inl = inlineImage(hit);

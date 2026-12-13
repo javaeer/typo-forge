@@ -42,9 +42,22 @@ export function setStudioRoot(dir: string): string {
   return ROOT;
 }
 
+/**
+ * 打开 MD 时记住它在磁盘上的真实位置。
+ * 浏览器文件选择器只给 file.name —— 目录在这一关就丢了；桌面版经 preload
+ * 把真实路径传进来（realpath），服务端用它当图片解析基准。
+ * key 用相对路径，与 state.file（契约要求相对）对得上。
+ */
+const sourceOrigins = new Map<string, string>();
+const originKey = (file: string) => file.replace(/\\/g, '/').replace(/^\.\//, '');
+
 /** Markdown 来源：文件名 + 所在目录。目录用来解析相对图片路径，缺了它图片就只在 cwd 下找 */
 function sourceOf(file?: string): { source: string; baseDir?: string } {
   if (!file) return { source: 'studio.md' };
+  const real = sourceOrigins.get(originKey(file));
+  if (real && fs.existsSync(real)) {
+    return { source: path.basename(real), baseDir: path.dirname(real) };
+  }
   return { source: path.basename(file), baseDir: path.dirname(file) };
 }
 // 必须是函数，不能是模块加载时算好的常量：桌面版启动时 setStudioRoot() 会把
@@ -957,11 +970,20 @@ function openMd(file) {
     saveHash();
     await preview();
     toast('已载入 ' + file.name + '（' + md.value.length + ' 字）');
-    // 顺手存进 .studio/uploads：等价命令里的输入路径才真能跑
+    // 顺手存进 .studio/uploads：等价命令里的输入路径才真能跑。
+    // 桌面版能从 preload 拿到真实磁盘路径，带上它 —— 服务端据此解析同目录图片。
     try {
-      const r2 = await fetch('/api/upload?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
+      const desk = window.typoforgeDesktop;
+      const real = desk && desk.getPath ? desk.getPath(file) : '';
+      const u = '/api/upload?name=' + encodeURIComponent(file.name)
+        + (real ? '&realpath=' + encodeURIComponent(real) : '');
+      const r2 = await fetch(u, { method: 'POST', body: file });
       const d2 = await r2.json();
-      if (r2.ok && d2.path) { S.file = d2.path; $('fileTag').title = d2.path; saveHash(); preview(); }
+      if (r2.ok && d2.path) {
+        S.file = d2.path;
+        $('fileTag').title = d2.path + (d2.originDir ? ' · 图片目录：' + d2.originDir : ' · 浏览器模式：同目录图片无法自动加载');
+        saveHash(); preview();
+      }
     } catch (e) { /* 静默：预览已成功，上传失败不打断（只是等价命令里的输入路径用不上） */ }
   };
   fr.readAsText(file, 'utf-8');
@@ -1306,6 +1328,20 @@ export function createStudioServer(): StudioServer {
         const name = safeBase(url.searchParams.get('name') || 'upload.bin');
         const buf = await readRaw(req);
         if (!buf.length) return json(res, 400, { error: '空文件' });
+
+        // 桌面版选文件时带上真实磁盘路径：服务端不读这个文件的内容（内容仍由前端给），
+        // 只记住它的目录，供相对图片解析用。只接受确实存在的 md 文件，别让任意路径混进来。
+        let realFile: string | undefined;
+        const param = url.searchParams.get('realpath');
+        if (param) {
+          try {
+            const abs = path.resolve(param);
+            if (/\.(md|markdown|mdx|txt)$/i.test(abs) && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+              realFile = abs;
+            }
+          } catch { /* 静默：路径非法就当没带，走原来的降级路径 */ }
+        }
+
         const dir = uploadDir();
         fs.mkdirSync(dir, { recursive: true });
         const target = path.join(dir, name);
@@ -1313,7 +1349,9 @@ export function createStudioServer(): StudioServer {
         // 必须返回相对工作根的路径：normalizeState / stateToCli 的契约只认这种形式，
         // 绝对路径会被判为不合法并悄悄回退到 examples/demo.md —— 这正是
         // 「上传了文件却每次都渲染成示例」的根因。
-        return json(res, 200, { path: path.relative(ROOT, target) });
+        const rel = path.relative(ROOT, target);
+        if (realFile) sourceOrigins.set(originKey(rel), realFile);
+        return json(res, 200, { path: rel, originDir: realFile ? path.dirname(realFile) : undefined });
       }
 
       if (p === '/api/theme/save' && req.method === 'POST') {

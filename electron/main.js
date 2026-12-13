@@ -51,6 +51,9 @@ function createWindow(url) {
       // Studio 是自包含页面（零外部依赖），不需要 node 集成
       nodeIntegration: false,
       contextIsolation: true,
+      // 只暴露一个 getPath(file)：让「打开 MD」能记住真实目录，从而自动找到同目录图片。
+      // 页面依然拿不到 require / fs，安全边界不变。
+      preload: path.join(__dirname, 'preload.js'),
       spellcheck: false,
     },
   });
@@ -75,6 +78,9 @@ function createWindow(url) {
         fs.writeFileSync(process.env.TYPEFORGE_SMOKE, img.toPNG());
         const title = await win.webContents.executeJavaScript('document.title');
         const cards = await win.webContents.executeJavaScript("document.querySelectorAll('.card').length");
+        // 桥必须真的挂上了：只靠静态文件断言防不住 preload 路径写错 / asar 里读不到
+        const bridge = await win.webContents.executeJavaScript('typeof window.typoforgeDesktop');
+        console.log(`SMOKE_BRIDGE ${bridge}`);
         console.log(`SMOKE_OK title=${title} cards=${cards}`);
       } catch (e) {
         console.error('SMOKE_FAIL', e);
