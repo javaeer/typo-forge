@@ -95,7 +95,7 @@ jobs:
           # 元数据写成连字符、GitHub 资产名变成点号，两边对不上，Windows 更新永久失效。
           # 三个平台都校验，别等 mac/linux 也踩了才补。
           for URL in $(grep -E '^  - url:|^path:' "$F" | awk '{print $NF}'); do
-            [ -f "release/$URL" ] || { echo "::error::元数据引用了不存在的资产 $URL（文件名标准化不一致？）"; exit 1; }
+            [ -f "release/$URL" ] || { echo "::error::元数据引用了不存在的资产 ${URL}（文件名标准化不一致？）"; exit 1; }
             echo "  资产对得上：$URL"
           done
 
