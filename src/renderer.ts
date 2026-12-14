@@ -449,10 +449,21 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       padding-left:${Math.round(22 * scale)}px; font-size:0.9em; }`);
   }
   const mdCSS = mdBits.join('');
-  // 页眉/页脚左段的移除：用空 span 占位，页码仍留在右端（flex 两端对齐）。
-  // 默认（brand/footer 非空）输出与旧版逐字节一致；'' = 移除左段文案。
+  // 页眉/页脚左右四段各自独立三态。默认（各段 undefined / 非空）输出与旧版逐字节一致。
+  // 左段 '' = 空 span 占位以维持 flex 两端对齐；右段 '' = 整段不渲染（连 span 都不留）。
   const brandHTML = token.chrome.brand === '' ? '<span></span>' : `<span>${esc(token.chrome.brand)}</span>`;
   const footerHTML = token.chrome.footer === '' ? '<span></span>' : `<span>${esc(token.chrome.footer)}</span>`;
+  // 页码右段：undefined → 默认 `n / total`；'' → 移除；非空 → 模板（{n}/{total} 占位）。
+  const pageNoRaw = token.chrome.pageNumber;
+  const pageNumberHTML = pageNoRaw === ''
+    ? ''
+    : `<span>${esc(pageNoRaw === undefined ? `${pageNo} / ${total}` : pageNoRaw.replaceAll('{n}', String(pageNo)).replaceAll('{total}', String(total)))}</span>`;
+  // 页脚编号右段：undefined → 默认 `TF·nn`（两位补零）；'' → 移除；非空 → 模板（{n} 占位）。
+  const pageCodeRaw = token.chrome.pageCode;
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const pageCodeHTML = pageCodeRaw === ''
+    ? ''
+    : `<span>${esc(pageCodeRaw === undefined ? `TF·${pad2(pageNo)}` : pageCodeRaw.replaceAll('{n}', String(pageNo)))}</span>`;
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${fontFace}
     * { margin:0; padding:0; box-sizing:border-box; }
     html,body { width:${token.canvas.width}px; background:${token.color.bg}; }
@@ -506,9 +517,9 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}
   </style></head><body>
-    <div class="chrome">${brandHTML}<span>${pageNo} / ${total}</span></div>
+    <div class="chrome">${brandHTML}${pageNumberHTML}</div>
     <div class="content">${body}</div>
-    <div class="footer">${footerHTML}<span>TF·${String(pageNo).padStart(2, '0')}</span></div>
+    <div class="footer">${footerHTML}${pageCodeHTML}</div>
   </body></html>`;
 }
 

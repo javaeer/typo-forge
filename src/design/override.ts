@@ -28,6 +28,10 @@ export interface ApplyOptions {
   header?: string;
   footer?: string;
   coverKicker?: string;
+  // 页码 / TF 编号的右段。三态同上：undefined=跟随默认（字节不变）、''=移除、非空=模板。
+  // 模板占位：{n}=当前页码、{total}=总页数；不写占位则按字面输出。
+  pageNumber?: string;
+  pageCode?: string;
 }
 
 // 画幅比例表（宽:高）—— 真相在 catalog.ts，这里只做查表与像素换算
@@ -161,6 +165,14 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
   if (o.coverKicker !== undefined) {
     token.chrome.coverKicker = o.coverKicker;
     notes.push(`封面标识：${o.coverKicker === '' ? '移除' : o.coverKicker}`);
+  }
+  if (o.pageNumber !== undefined) {
+    token.chrome.pageNumber = o.pageNumber;
+    notes.push(`页码：${o.pageNumber === '' ? '移除' : o.pageNumber}`);
+  }
+  if (o.pageCode !== undefined) {
+    token.chrome.pageCode = o.pageCode;
+    notes.push(`页脚编号：${o.pageCode === '' ? '移除' : o.pageCode}`);
   }
 
   return { token, notes };

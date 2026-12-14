@@ -118,3 +118,63 @@ test('摘要：移除与自定义都能在状态栏区分', () => {
   assert.match(txt, /无封面标识/);
   assert.match(txt, /页脚/);
 });
+
+// ---- 页码 / TF 编号右段（客户截图质疑的第二处：1 / 8 与 TF·01 写死去不掉）----
+
+test('默认字节不变：页码 n / total 与 TF·nn 保持原文案', () => {
+  const out = html({});
+  assert.match(out, /<span>1 \/ 1<\/span>/, '默认页码仍是 n / total');
+  assert.match(out, /<span>TF·01<\/span>/, '默认编号仍是 TF·01');
+});
+
+test('移除页码：右段整段消失（连 span 都不留），左段不受影响', () => {
+  const out = html({ pageNumber: '' });
+  assert.equal(out.includes('1 / 1'), false, '页码文字该消失');
+  assert.match(out, /<div class="chrome"><span>TYPOFORGE \/ 印造<\/span><\/div>/, '页眉左段仍在');
+});
+
+test('移除 TF 编号：右段消失，页脚左段仍在', () => {
+  const out = html({ pageCode: '' });
+  assert.equal(out.includes('TF·01'), false, '编号该消失');
+  assert.match(out, /<div class="footer"><span>确定性排版 · 纯规则生成<\/span><\/div>/, '页脚左段仍在');
+});
+
+test('自定义页码模板：{n} / {total} 占位被替换', () => {
+  const out = html({ pageNumber: '第 {n}/{total} 页' });
+  assert.equal(out.includes('第 1/1 页'), true);
+  assert.equal(out.includes('1 / 1'), false);
+});
+
+test('自定义编号模板：{n} 占位被替换', () => {
+  const out = html({ pageCode: 'P{n}' });
+  assert.equal(out.includes('P1'), true);
+  assert.equal(out.includes('TF·01'), false);
+});
+
+test('六项全移除：页眉页脚两行都无文案', () => {
+  const out = html({ header: '', footer: '', coverKicker: '', pageNumber: '', pageCode: '' });
+  assert.equal(out.includes('TYPOFORGE'), false);
+  assert.equal(out.includes('FEATURE / 专题'), false);
+  assert.equal(out.includes('确定性排版'), false);
+  assert.equal(out.includes('1 / 1'), false);
+  assert.equal(out.includes('TF·01'), false);
+});
+
+test('Studio 三态归一化与透传：页码 / 编号同样支持 undefined / 空 / 自定义', () => {
+  assert.equal(normalizeState({}).pageNumber, undefined);
+  assert.equal(normalizeState({ pageNumber: '' }).pageNumber, '');
+  assert.equal(normalizeState({ pageCode: 'P{n}' }).pageCode, 'P{n}');
+  const o = stateToOptions(normalizeState({ pageNumber: '第 {n} 页', pageCode: '' }));
+  assert.equal(o.pageNumber, '第 {n} 页');
+  assert.equal(o.pageCode, '');
+});
+
+test('等价命令：页码 / 编号三态还原成 CLI 参数，跟随时不写', () => {
+  const rm = stateToCli(normalizeState({ pageNumber: '', pageCode: '' }), 'doc.md');
+  assert.match(rm, /--page-number ''/);
+  assert.match(rm, /--page-code ''/);
+  const tpl = stateToCli(normalizeState({ pageNumber: '第 {n}/{total} 页', pageCode: 'P{n}' }), 'doc.md');
+  assert.match(tpl, /--page-number "第 \{n\}\/\{total\} 页"/);
+  const follow = stateToCli(normalizeState({}), 'doc.md');
+  assert.equal(/--page-number|--page-code/.test(follow), false, '跟随时不该出现页码参数');
+});

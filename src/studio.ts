@@ -336,7 +336,8 @@ function pageHTML(cfg: StudioConfig): string {
   body.mode-fast main{grid-template-columns:minmax(300px,30%) 1fr 316px}
   body.mode-fast.no-panel main{grid-template-columns:minmax(300px,34%) 1fr}
   body.mode-fast .outline-pane{display:none}
-  body.mode-fast .panel .sec:not(#secTpl){display:none}
+  /* 快模式默认只留模板与页眉页脚：后者是客户最常要改的（去品牌痕迹），不能藏在二级菜单里 */
+  body.mode-fast .panel .sec:not(#secTpl):not(#secChrome){display:none}
   body.mode-fast .panel-head span::after{content:" · 简洁";color:var(--accent)}
   body.mode-src .preview-pane,body.mode-src .outline-pane,body.mode-src .panel{display:none}
   body.mode-src main{grid-template-columns:1fr}
@@ -483,7 +484,7 @@ function pageHTML(cfg: StudioConfig): string {
         </div>
       </details>
 
-      <details class="sec" open><summary>页眉页脚<span class="badge" id="bdChrome">跟随主题</span></summary>
+      <details class="sec" id="secChrome" open><summary>页眉页脚<span class="badge" id="bdChrome">跟随主题</span></summary>
         <div class="sec-body">
           <div class="field"><label>页眉</label>
             <select id="headerMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
@@ -494,7 +495,13 @@ function pageHTML(cfg: StudioConfig): string {
           <div class="field"><label>页脚</label>
             <select id="footerMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
             <input type="text" id="footerText" placeholder="自定义页脚文案" spellcheck="false"></div>
-          <div class="note">「移除」只去掉左侧文案；页码与 TF 编号是定位信息，始终保留。留空文本框相当于移除该项。</div>
+          <div class="field"><label>页码</label>
+            <select id="pageNumberMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <input type="text" id="pageNumberText" placeholder="默认 n / total，可写 第 {n}/{total} 页" spellcheck="false"></div>
+          <div class="field"><label>页脚编号</label>
+            <select id="pageCodeMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <input type="text" id="pageCodeText" placeholder="默认 TF·nn，可写 P{n}" spellcheck="false"></div>
+          <div class="note">六项各自独立：跟随主题 / 移除 / 自定义。页码模板支持 {n} 当前页、{total} 总页数。选「自定义」后直接输入，留空等同移除。</div>
         </div>
       </details>
 
@@ -536,6 +543,7 @@ let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，�
 const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '', paper: 'solid',
             paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '',
             header: undefined, footer: undefined, coverKicker: undefined,
+            pageNumber: undefined, pageCode: undefined,
             file: '', panel: true, mode: 'fast' };
 
 // 撤销栈（§26.1）：只存 md 字符串快照。不需要逆操作 —— 每次操作产出的就是完整新串
@@ -619,6 +627,8 @@ function syncControls() {
   chromeSync('header', 'headerMode', 'headerText');
   chromeSync('coverKicker', 'kickerMode', 'kickerText');
   chromeSync('footer', 'footerMode', 'footerText');
+  chromeSync('pageNumber', 'pageNumberMode', 'pageNumberText');
+  chromeSync('pageCode', 'pageCodeMode', 'pageCodeText');
   const po = S.paperOpts || {};
   $('pSize').value = po.size == null ? '' : po.size;
   $('pAngle').value = po.angle == null ? '' : po.angle;
@@ -652,8 +662,12 @@ function updateBadges() {
   $('bdColor').textContent = n ? n + ' 项覆盖' : '跟随主题';
   $('bdFont').textContent = S.font ? S.font.slice(0, 18) : '跟随主题';
   $('bdRecipe').textContent = (S.archetype || '主题') + ' / ' + (S.density || '主题');
-  const ch = [S.header, S.coverKicker, S.footer].filter((v) => v !== undefined);
-  $('bdChrome').textContent = ch.length ? ch.map((v) => (v === '' ? '移除' : '自定义')).join('·') : '跟随主题';
+  // 徽章读 DOM 当前的选中态，不读 S[key]：自定义但还没输入时 S[key] 是 ''，
+  // 从数据看和「移除」一样，但用户实际选的是自定义 —— 徽章必须反映 UI，不能反推。
+  const ch = [['headerMode', 'header'], ['kickerMode', '封面标识'], ['footerMode', '页脚'],
+              ['pageNumberMode', '页码'], ['pageCodeMode', '编号']]
+    .map(([id]) => $(id).value).filter((v) => v !== '');
+  $('bdChrome').textContent = ch.length ? ch.map((v) => (v === '__remove__' ? '移除' : '自定义')).join('·') : '跟随主题';
 }
 function schedule() { clearTimeout(timer); timer = setTimeout(preview, 450); }
 function touched() { updateBadges(); saveHash(); schedule(); }
@@ -858,6 +872,8 @@ async function loadTemplate(id) {
     S.theme = d.theme; S.brand = ''; S.ratio = ''; S.size = '';
     S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
     S.font = ''; S.mono = ''; S.archetype = ''; S.density = ''; S.file = '';
+    S.header = undefined; S.footer = undefined; S.coverKicker = undefined;   // 换模板回到主题默认，不残留上个模板的文案
+    S.pageNumber = undefined; S.pageCode = undefined;
     currentBlock = null; editPanel.classList.remove('show');
     saveHash(); syncControls();
     await preview();
@@ -956,26 +972,32 @@ $('mono').onchange = (e) => { S.mono = e.target.value; touched(); };
 $('fontFiles').onchange = (e) => { S.fontFiles = e.target.value.split(',').map(x => x.trim()).filter(Boolean); touched(); };
 $('archetype').onchange = (e) => { S.archetype = e.target.value; touched(); };
 $('density').onchange = (e) => { S.density = e.target.value; touched(); };
-// 文案三态：mode 决定 undefined / '' / 自定义；自定义时以输入框为准（留空视为移除）
+// 文案三态：mode 决定 undefined / '' / 自定义；自定义时以输入框为准。
+// 关键：编辑过程中绝不能调 syncControls() —— 它会拿 S[key] 反推 mode，
+// 而「自定义但输入框还空」在数据里就是 ''，会被误判成「移除」并把下拉弹回、输入框禁用。
+// UI 的选中态由 DOM 自己持有；只有 reset / 载入状态时才由 syncControls 从数据重建。
 const chromeBind = (key, modeId, textId) => {
   const mode = $(modeId), text = $(textId);
   const read = () => {
     text.disabled = mode.value !== '__custom__';
     if (mode.value === '') S[key] = undefined;
     else if (mode.value === '__remove__') S[key] = '';
-    else S[key] = text.value.trim() === '' ? '' : text.value.trim();
+    else S[key] = text.value.trim();   // 自定义允许暂时为空，数据等价于移除，但 UI 保持自定义态
   };
-  mode.onchange = () => { read(); syncControls(); touched(); };
+  mode.onchange = () => { read(); touched(); };
   text.oninput = () => { if (mode.value === '__custom__') { read(); touched(); } };
-  text.onchange = () => { if (mode.value === '__custom__') { read(); syncControls(); touched(); } };
+  text.onchange = () => { if (mode.value === '__custom__') { read(); touched(); } };
 };
 chromeBind('header', 'headerMode', 'headerText');
 chromeBind('coverKicker', 'kickerMode', 'kickerText');
 chromeBind('footer', 'footerMode', 'footerText');
+chromeBind('pageNumber', 'pageNumberMode', 'pageNumberText');
+chromeBind('pageCode', 'pageCodeMode', 'pageCodeText');
 $('btnReset').onclick = () => {
   S.ratio = ''; S.size = ''; S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
   S.font = ''; S.mono = ''; S.fontFiles = []; S.archetype = ''; S.density = ''; S.brand = '';
   S.header = undefined; S.footer = undefined; S.coverKicker = undefined;
+  S.pageNumber = undefined; S.pageCode = undefined;
   syncControls(); touched(); toast('已回到主题默认');
 };
 // ---- 参数台展开/收起（状态进 URL，刷新后保持；断点列模板见 CSS 媒体查询）----

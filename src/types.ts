@@ -216,7 +216,7 @@ export interface DesignToken {
   space: { unit: number; cardPadding: number };
   radius: number;
   canvas: { width: number; height: number };
-  chrome: { brand: string; footer: string; coverKicker?: string };
+  chrome: { brand: string; footer: string; coverKicker?: string; pageNumber?: string; pageCode?: string };
   paper?: Paper;                     // 纸张/背景；缺省 solid(color.bg)
   fontFace?: string;                 // 注入的 @font-face CSS（宿主机字体内嵌）
   recipe?: LayoutRecipe;             // 缺省时渲染层按 editorial/normal 等价派生

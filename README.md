@@ -194,7 +194,7 @@ node dist/cli.js studio [--port 4321]     # → http://localhost:4321
 | **配色** | 六个色槽取色器（强调/背景/正文/次要/卡片面/描边）+ 回填主题色 | `--accent` `--bg` `--fg` `--muted` `--surface` `--border` |
 | **字体** | 宿主机字体枚举下拉（中文优先）+ 等宽字体 + 上传字体文件内嵌 | `--font` `--mono` `--font-file` |
 | **版式** | 5 种原型 × 5 档密度，运行时换骨架与呼吸感 | `--archetype` `--density` |
-| **页眉页脚** | 页眉 / 封面标识 / 页脚文案，各自「跟随主题 / 移除 / 自定义」 | `--header` `--cover-kicker` `--footer` |
+| **页眉页脚** | 页眉 / 封面标识 / 页脚 / 页码 / 页脚编号五项，各自「跟随主题 / 移除 / 自定义」；页码模板支持 `{n}` `{total}` 占位，编号支持 `{n}` | `--header` `--cover-kicker` `--footer` `--page-number` `--page-code` |
 | 主题 / 平台 / 品牌 | 主题下拉、16 平台、品牌资产 | `--theme` `--platform` `--brand` |
 
 **文件进出都走同一套链路**：左侧「打开 .md」按钮、整页拖入 .md、`Ctrl/⌘ + O` 三个入口都能载入本地 Markdown。文件会同时存进 `.studio/uploads/`，所以「等价命令」里的输入路径是真的能跑的那条（而不是假装有个 `studio.md`）。
@@ -300,14 +300,15 @@ typoforge render post.md --archetype swiss --density compact
 
 ### 页眉页脚与封面标识（可移除、可自定义）
 
-页眉左段、封面小标题（默认 `FEATURE / 专题`）、页脚左段都能单独改或去掉，**页码与 `TF·01` 编号作为定位信息始终保留**：
+页眉、封面小标题（默认 `FEATURE / 专题`）、页脚、页码、页脚编号五项都能单独改或去掉，**包括页码与 `TF·01` 编号**——客户嫌它们碍眼就能一起清掉：
 
 ```bash
-typoforge render post.md --header 'ACME / 内部' --footer '仅供内部传阅'   # 自定义
-typoforge render post.md --header '' --cover-kicker '' --footer ''         # 三项都移除
+typoforge render post.md --header 'ACME / 内部' --footer '仅供内部传阅'   # 自定义文案
+typoforge render post.md --header '' --cover-kicker '' --footer '' --page-number '' --page-code ''  # 五项全移除
+typoforge render post.md --page-number '第 {n}/{total} 页' --page-code 'P{n}'  # 页码/编号自定义模板
 ```
 
-每项都是三态：不传 = 跟随主题（默认输出逐字节不变）；传空字符串 `''` = 移除该文案；传其它值 = 自定义。Studio 的参数台里对应「页眉 / 封面标识 / 页脚」三个下拉，选中「自定义」后填文本框即可。品牌资产 `brands/*.json` 的 `brandLine` / `footerLine` 同样支持空字符串移除。
+每项都是三态：不传 = 跟随主题（默认输出逐字节不变）；传空字符串 `''` = 移除该段；传其它值 = 自定义。页码模板里 `{n}` 是当前页、`{total}` 是总页数；编号模板里 `{n}` 是当前页。Studio 参数台里对应五个下拉，选中「自定义」后直接填文本框即可（选自定义后输入框保持可用，不会跳回移除）。品牌资产 `brands/*.json` 的 `brandLine` / `footerLine` 同样支持空字符串移除。
 
 ### 纸张与背景
 
