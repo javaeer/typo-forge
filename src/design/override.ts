@@ -23,6 +23,11 @@ export interface ApplyOptions {
   mono?: string;
   archetype?: string;   // 版式原型（运行时换骨架，不换主题）
   density?: string;     // 密度档（运行时切呼吸感）
+  // 页眉/页脚/封面 kicker 文案覆盖。三态：undefined=跟随主题（默认，字节不变）、
+  // ''=移除该文案、非空=自定义。与 CLI --header/--footer/--cover-kicker 一一对应。
+  header?: string;
+  footer?: string;
+  coverKicker?: string;
 }
 
 // 画幅比例表（宽:高）—— 真相在 catalog.ts，这里只做查表与像素换算
@@ -141,6 +146,21 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
   if (o.mono) {
     token.type.monoFamily = o.mono;
     notes.push(`等宽字体：${o.mono}`);
+  }
+
+  // ⑤ 文案覆盖（页眉 / 页脚 / 封面 kicker）—— undefined 表示没传，保持主题原值。
+  // 传 '' 表示移除，非空即自定义；三者独立，互不影响。
+  if (o.header !== undefined) {
+    token.chrome.brand = o.header;
+    notes.push(`页眉：${o.header === '' ? '移除' : o.header}`);
+  }
+  if (o.footer !== undefined) {
+    token.chrome.footer = o.footer;
+    notes.push(`页脚：${o.footer === '' ? '移除' : o.footer}`);
+  }
+  if (o.coverKicker !== undefined) {
+    token.chrome.coverKicker = o.coverKicker;
+    notes.push(`封面标识：${o.coverKicker === '' ? '移除' : o.coverKicker}`);
   }
 
   return { token, notes };

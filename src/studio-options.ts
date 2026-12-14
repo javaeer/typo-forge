@@ -29,6 +29,10 @@ export interface StudioState {
   fontFiles?: string[];
   archetype?: string;
   density?: string;
+  // 文案三态：undefined=跟随主题、''=移除、非空=自定义
+  header?: string;
+  footer?: string;
+  coverKicker?: string;
   file?: string;           // 载入的 Markdown 文件（.studio/uploads/xxx.md），用于导出与等价命令
 }
 
@@ -82,6 +86,15 @@ export function normalizeState(raw: any): StudioState {
   s.fontFiles = Array.isArray(raw?.fontFiles) ? raw.fontFiles.map(str).filter(Boolean) : undefined;
   s.archetype = str(raw?.archetype) || '';
   s.density = str(raw?.density) || '';
+  // 文案三态：键不存在 → undefined（跟随）；存在则 ''=移除，非空=自定义。
+  // 用 `in` 判断键是否存在，不能靠 `||`（那会把 '' 吞掉）。
+  for (const key of ['header', 'footer', 'coverKicker'] as const) {
+    if (raw && Object.prototype.hasOwnProperty.call(raw, key)) {
+      const v = str(raw[key]);
+      if (v.length > 200) continue;                 // 超长视为非法，保留 undefined
+      s[key] = v;
+    }
+  }
   s.file = mdPath(str(raw?.file));
   return s;
 }
@@ -104,6 +117,9 @@ export function stateToOptions(s: StudioState): ApplyOptions {
     fontFiles: s.fontFiles && s.fontFiles.length ? s.fontFiles : undefined,
     archetype: s.archetype || undefined,
     density: s.density || undefined,
+    header: s.header,
+    footer: s.footer,
+    coverKicker: s.coverKicker,
   };
 }
 
@@ -121,6 +137,11 @@ export function stateToCli(s: StudioState, input?: string, outDir = 'output'): s
   else if (o.ratio) parts.push(`--ratio ${q(o.ratio)}`);
   if (o.archetype) parts.push(`--archetype ${q(o.archetype)}`);
   if (o.density) parts.push(`--density ${q(o.density)}`);
+  // 文案三态：undefined 不写（跟随主题）；'' 写空串参数表示移除；非空写值
+  for (const [flag, v] of [['--header', s.header], ['--footer', s.footer], ['--cover-kicker', s.coverKicker]] as const) {
+    if (v === undefined) continue;
+    parts.push(v === '' ? `${flag} ''` : `${flag} ${q(v)}`);
+  }
   if (o.paper) parts.push(`--paper ${q(o.paper)}`);
   for (const { key } of COLOR_SLOTS) {
     const v = (o as any)[key];
@@ -144,6 +165,11 @@ export function summarize(s: StudioState): string[] {
   if (s.font) bits.push(`字体 ${s.font}`);
   if (s.archetype) bits.push(`版式 ${s.archetype}`);
   if (s.density) bits.push(`密度 ${s.density}`);
+  const chromeBits: string[] = [];
+  if (s.header !== undefined) chromeBits.push(s.header === '' ? '无页眉' : '页眉');
+  if (s.footer !== undefined) chromeBits.push(s.footer === '' ? '无页脚' : '页脚');
+  if (s.coverKicker !== undefined) chromeBits.push(s.coverKicker === '' ? '无封面标识' : '封面标识');
+  if (chromeBits.length) bits.push(chromeBits.join('·'));
   return bits;
 }
 

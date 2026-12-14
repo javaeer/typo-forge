@@ -159,9 +159,15 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     return `<div class="slot footnotes"><div class="fn-title">注</div><ol>${items}</ol></div>`;
   }
   const mark = token ? (token.recipe || defaultRecipe()).ornament.coverMark : 'solid-bar';
+  // 封面 kicker：默认（undefined / 主题未设）仍是 'FEATURE / 专题'，老基线逐字节不变；
+  // 显式 '' = 移除整块；非空 = 自定义文案。三态语义与 chrome.brand/footer 一致。
+  const kicker = token?.chrome?.coverKicker;
+  const kickerHTML = kicker === ''
+    ? ''
+    : `<div class="kicker">${esc(kicker === undefined ? 'FEATURE / 专题' : kicker)}</div>`;
   switch (variant) {
     case 'cover':
-      return `<div class="slot cover"><div class="kicker">FEATURE / 专题</div><h1>${safeHtml(block.text)}</h1>${coverMark(mark)}</div>`;
+      return `<div class="slot cover">${kickerHTML}<h1>${safeHtml(block.text)}</h1>${coverMark(mark)}</div>`;
     case 'section':
       return `<div class="slot section"><span class="sec-num"></span><h2>${safeHtml(block.text)}</h2></div>`;
     case 'numbered-list':
@@ -443,6 +449,10 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       padding-left:${Math.round(22 * scale)}px; font-size:0.9em; }`);
   }
   const mdCSS = mdBits.join('');
+  // 页眉/页脚左段的移除：用空 span 占位，页码仍留在右端（flex 两端对齐）。
+  // 默认（brand/footer 非空）输出与旧版逐字节一致；'' = 移除左段文案。
+  const brandHTML = token.chrome.brand === '' ? '<span></span>' : `<span>${esc(token.chrome.brand)}</span>`;
+  const footerHTML = token.chrome.footer === '' ? '<span></span>' : `<span>${esc(token.chrome.footer)}</span>`;
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${fontFace}
     * { margin:0; padding:0; box-sizing:border-box; }
     html,body { width:${token.canvas.width}px; background:${token.color.bg}; }
@@ -496,9 +506,9 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}
   </style></head><body>
-    <div class="chrome"><span>${esc(token.chrome.brand)}</span><span>${pageNo} / ${total}</span></div>
+    <div class="chrome">${brandHTML}<span>${pageNo} / ${total}</span></div>
     <div class="content">${body}</div>
-    <div class="footer"><span>${esc(token.chrome.footer)}</span><span>TF·${String(pageNo).padStart(2, '0')}</span></div>
+    <div class="footer">${footerHTML}<span>TF·${String(pageNo).padStart(2, '0')}</span></div>
   </body></html>`;
 }
 

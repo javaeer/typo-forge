@@ -131,12 +131,12 @@ export function loadBrand(id: string): BrandAsset {
 
 // 把品牌覆盖层应用到主题（只覆盖显式声明的字段）
 export function applyBrand(token: DesignToken, brand: BrandAsset): DesignToken {
+  const chrome = { ...token.chrome };   // 保留 coverKicker 等扩展字段，别重建对象把它们抹掉
+  if (brand.brandLine !== undefined) chrome.brand = brand.brandLine;   // '' = 显式移除，不能被 || 吞掉
+  if (brand.footerLine !== undefined) chrome.footer = brand.footerLine;
   return {
     ...token,
     color: { ...token.color, ...(brand.accent ? { accent: brand.accent } : {}) },
-    chrome: {
-      brand: brand.brandLine || token.chrome.brand,
-      footer: brand.footerLine || token.chrome.footer,
-    },
+    chrome,
   };
 }

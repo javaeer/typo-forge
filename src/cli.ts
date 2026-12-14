@@ -56,6 +56,9 @@ function overrideArgs() {
     mono: has('--mono') ? arg('--mono', '') : undefined,
     archetype: has('--archetype') ? arg('--archetype', '') : undefined,
     density: has('--density') ? arg('--density', '') : undefined,
+    header: has('--header') ? arg('--header', '') : undefined,
+    footer: has('--footer') ? arg('--footer', '') : undefined,
+    coverKicker: has('--cover-kicker') ? arg('--cover-kicker', '') : undefined,
   };
 }
 
@@ -96,6 +99,12 @@ async function main() {
 版式配方（换骨架，不用换主题）:
   --archetype  ${ARCHETYPE_IDS.join(' | ')}
   --density    ${DENSITY_IDS.join(' | ')}
+
+页眉页脚与封面标识（留空值 = 移除该文案）:
+  --header        页眉左侧文案（如 "ACME / 内部"），传空字符串则移除
+  --footer        页脚左侧文案，传空字符串则移除
+  --cover-kicker  封面小标题（默认 "FEATURE / 专题"），传空字符串则移除
+  （页码 / TF 编号是定位信息，始终保留）
 
 纸张与背景:
   --paper      ${PAPER_PRESETS.map((p) => p.id).join(' | ')}

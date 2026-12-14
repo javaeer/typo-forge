@@ -483,6 +483,21 @@ function pageHTML(cfg: StudioConfig): string {
         </div>
       </details>
 
+      <details class="sec" open><summary>页眉页脚<span class="badge" id="bdChrome">跟随主题</span></summary>
+        <div class="sec-body">
+          <div class="field"><label>页眉</label>
+            <select id="headerMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <input type="text" id="headerText" placeholder="如 ACME / 内部" spellcheck="false"></div>
+          <div class="field"><label>封面标识</label>
+            <select id="kickerMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <input type="text" id="kickerText" placeholder="默认 FEATURE / 专题" spellcheck="false"></div>
+          <div class="field"><label>页脚</label>
+            <select id="footerMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <input type="text" id="footerText" placeholder="自定义页脚文案" spellcheck="false"></div>
+          <div class="note">「移除」只去掉左侧文案；页码与 TF 编号是定位信息，始终保留。留空文本框相当于移除该项。</div>
+        </div>
+      </details>
+
       <details class="sec"><summary>另存为主题<span class="badge" id="bdSave"></span></summary>
         <div class="sec-body">
           <div class="field"><label>id</label><input type="text" id="saveId" placeholder="studio-mine" spellcheck="false"></div>
@@ -520,6 +535,7 @@ let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，�
 
 const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '', paper: 'solid',
             paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '',
+            header: undefined, footer: undefined, coverKicker: undefined,
             file: '', panel: true, mode: 'fast' };
 
 // 撤销栈（§26.1）：只存 md 字符串快照。不需要逆操作 —— 每次操作产出的就是完整新串
@@ -592,6 +608,17 @@ function syncControls() {
   $('font').value = S.font || '';
   $('mono').value = S.mono || '';
   $('fontFiles').value = (S.fontFiles || []).join(', ');
+  // 文案三态 → (select mode, input text)
+  const chromeSync = (key, modeId, textId) => {
+    const v = S[key], mode = $(modeId), text = $(textId);
+    if (v === undefined) { mode.value = ''; text.value = ''; }
+    else if (v === '') { mode.value = '__remove__'; text.value = ''; }
+    else { mode.value = '__custom__'; text.value = v; }
+    text.disabled = mode.value !== '__custom__';
+  };
+  chromeSync('header', 'headerMode', 'headerText');
+  chromeSync('coverKicker', 'kickerMode', 'kickerText');
+  chromeSync('footer', 'footerMode', 'footerText');
   const po = S.paperOpts || {};
   $('pSize').value = po.size == null ? '' : po.size;
   $('pAngle').value = po.angle == null ? '' : po.angle;
@@ -625,6 +652,8 @@ function updateBadges() {
   $('bdColor').textContent = n ? n + ' 项覆盖' : '跟随主题';
   $('bdFont').textContent = S.font ? S.font.slice(0, 18) : '跟随主题';
   $('bdRecipe').textContent = (S.archetype || '主题') + ' / ' + (S.density || '主题');
+  const ch = [S.header, S.coverKicker, S.footer].filter((v) => v !== undefined);
+  $('bdChrome').textContent = ch.length ? ch.map((v) => (v === '' ? '移除' : '自定义')).join('·') : '跟随主题';
 }
 function schedule() { clearTimeout(timer); timer = setTimeout(preview, 450); }
 function touched() { updateBadges(); saveHash(); schedule(); }
@@ -927,9 +956,26 @@ $('mono').onchange = (e) => { S.mono = e.target.value; touched(); };
 $('fontFiles').onchange = (e) => { S.fontFiles = e.target.value.split(',').map(x => x.trim()).filter(Boolean); touched(); };
 $('archetype').onchange = (e) => { S.archetype = e.target.value; touched(); };
 $('density').onchange = (e) => { S.density = e.target.value; touched(); };
+// 文案三态：mode 决定 undefined / '' / 自定义；自定义时以输入框为准（留空视为移除）
+const chromeBind = (key, modeId, textId) => {
+  const mode = $(modeId), text = $(textId);
+  const read = () => {
+    text.disabled = mode.value !== '__custom__';
+    if (mode.value === '') S[key] = undefined;
+    else if (mode.value === '__remove__') S[key] = '';
+    else S[key] = text.value.trim() === '' ? '' : text.value.trim();
+  };
+  mode.onchange = () => { read(); syncControls(); touched(); };
+  text.oninput = () => { if (mode.value === '__custom__') { read(); touched(); } };
+  text.onchange = () => { if (mode.value === '__custom__') { read(); syncControls(); touched(); } };
+};
+chromeBind('header', 'headerMode', 'headerText');
+chromeBind('coverKicker', 'kickerMode', 'kickerText');
+chromeBind('footer', 'footerMode', 'footerText');
 $('btnReset').onclick = () => {
   S.ratio = ''; S.size = ''; S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
   S.font = ''; S.mono = ''; S.fontFiles = []; S.archetype = ''; S.density = ''; S.brand = '';
+  S.header = undefined; S.footer = undefined; S.coverKicker = undefined;
   syncControls(); touched(); toast('已回到主题默认');
 };
 // ---- 参数台展开/收起（状态进 URL，刷新后保持；断点列模板见 CSS 媒体查询）----
