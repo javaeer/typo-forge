@@ -265,9 +265,12 @@ export function createStudioServer(): StudioServer {
       }
 
       if (p === '/api/demo') {
+        // F2 热路径异步读取：不阻塞事件循环（字节内容不变）
         const demo = path.join(ROOT, 'examples', 'demo.md');
+        let text = '# 标题\n\n正文';
+        try { text = await fs.promises.readFile(demo, 'utf-8'); } catch { /* 静默：示例缺失时用占位正文，保持原有降级 */ }
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(fs.existsSync(demo) ? fs.readFileSync(demo, 'utf-8') : '# 标题\n\n正文');
+        res.end(text);
         return;
       }
 
