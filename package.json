@@ -1,6 +1,6 @@
 {
   "name": "typoforge",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "确定性图文排版引擎 —— 零 AI、纯规则、可复现，一次创作输出多平台图文卡片",
   "license": "MIT",
   "bin": {
@@ -32,7 +32,8 @@
     "dist:mac-legacy": "pnpm build && electron-builder --config electron-builder.legacy.cjs --mac --x64",
     "baseline": "bash scripts/baseline.sh --check",
     "baseline:write": "bash scripts/baseline.sh --write",
-    "setup:electron": "node scripts/setup-electron.mjs"
+    "setup:electron": "node scripts/setup-electron.mjs",
+    "test:version": "node scripts/version-gate.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

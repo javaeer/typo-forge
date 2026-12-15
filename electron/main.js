@@ -23,6 +23,32 @@ const { setupAutoUpdater } = require('./updater');
 let win = null;
 let server = null;
 
+// E5 更新诊断日志：更新检查失败不打扰用户，但要落盘可查。
+// 轮转：最多 5 份、每份 64KB，避免长期运行把用户磁盘写满。
+const UPDATE_LOG = path.join(app.getPath('userData'), 'update-diagnostics.log');
+const UPDATE_LOG_MAX = 64 * 1024;
+function logUpdate(line) {
+  try {
+    const stamp = new Date().toISOString();
+    const msg = `[${stamp}] ${line}\n`;
+    if (fs.existsSync(UPDATE_LOG) && fs.statSync(UPDATE_LOG).size > UPDATE_LOG_MAX) {
+      // 旧 → 新依次后移：.4 丢弃，当前日志变 .1
+      for (let i = 4; i >= 1; i--) {
+        const src = i === 1 ? UPDATE_LOG : `${UPDATE_LOG}.${i - 1}`;
+        if (fs.existsSync(src)) fs.renameSync(src, `${UPDATE_LOG}.${i}`);
+      }
+    }
+    fs.appendFileSync(UPDATE_LOG, msg);
+  } catch { /* 静默：日志写失败不影响更新主流程，用户主流程照常 */ }
+}
+function updateDiagnostics() {
+  const pkg = require('../package.json');
+  const head = `TypoForge ${pkg.version} · ${process.platform}/${process.arch} · channel=${updateChannel() || 'main'}\n`;
+  let body = '';
+  try { body = fs.readFileSync(UPDATE_LOG, 'utf-8'); } catch { body = '(暂无更新日志)\n'; }
+  return head + body;
+}
+
 /** 用户能一眼找到的产物目录 */
 function workRoot() {
   const base = app.getPath('documents') || app.getPath('userData');
@@ -156,6 +182,14 @@ function buildMenu(url) {
           },
         },
         {
+          label: '复制更新诊断',
+          click: () => {
+            const text = updateDiagnostics();
+            clipboard.writeText(text);
+            dialog.showMessageBox({ message: '已复制更新诊断', detail: '包含版本、平台、渠道与本地更新日志，可粘贴给开发者排查更新问题。' });
+          },
+        },
+        {
           label: '关于',
           click: () => {
             const pkg = require('../package.json');
@@ -195,7 +229,7 @@ if (!app.requestSingleInstanceLock()) {
     // 后台检查更新：不 await 主流程，失败静默；legacy 包与开发模式内部自判跳过。
     // SMOKE 模式也跳过 —— CI 不该因为联网检查而变慢或产生弹窗。
     if (!process.env.TYPEFORGE_SMOKE) {
-      setupAutoUpdater({ app, dialog, shell, channel: updateChannel(), logger: () => {} }).catch(() => {});
+      setupAutoUpdater({ app, dialog, shell, channel: updateChannel(), logger: logUpdate }).catch((e) => logUpdate(`更新器启动异常：${e && e.message}`));
     } else {
       console.log('SMOKE_UPDATER skipped');
     }

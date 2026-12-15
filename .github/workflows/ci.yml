@@ -10,6 +10,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# E2 最小权限：CI 只读代码，不写任何东西
+permissions:
+  contents: read
+
 # 日志策略：每个关键步骤都把输出 `tee` 进 .ci-logs/，失败时整包上传。
 # 起因：v0.6 起的 13 次运行全部失败，但 Actions 的日志匿名读不到、也不需要本机登录才能看，
 # 于是"失败"这件事本身不可诊断。凡是不能定位的失败，都等于没失败——只会被忽略。
@@ -18,6 +22,26 @@ env:
   PNPM_VERSION: 12.16.1
 
 jobs:
+  # ── E3 Node 20 下限验证：engines 声明 >=20，CI 主矩阵用 22，这里单独验最低版本 ──
+  test-node20:
+    name: 测试 · Node 20（最低支持版本）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: 单元测试（Node 20）
+        run: node --test --test-reporter=spec tests/*.test.mjs
+      - name: 版本一致性闸门
+        run: node scripts/version-gate.mjs
+
   # ── 1. 单元测试：三平台都跑 ────────────────────────────────────────────────
   test:
     name: 测试 · ${{ matrix.os }}
@@ -27,13 +51,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: ${{ env.PNPM_VERSION }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
@@ -62,6 +86,11 @@ jobs:
         shell: bash
         run: pnpm install --frozen-lockfile 2>&1 | tee "$CI_LOG_DIR/install.log"
 
+      # E4 依赖审计：生产依赖已知高危直接卡住，不带着漏洞发版
+      - name: 依赖审计（prod）
+        shell: bash
+        run: pnpm audit --prod --audit-level=high 2>&1 | tee "$CI_LOG_DIR/audit.log"
+
       - name: 编译
         shell: bash
         run: pnpm build 2>&1 | tee "$CI_LOG_DIR/build.log"
@@ -80,7 +109,7 @@ jobs:
 
       - name: 上传诊断日志
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: logs-test-${{ matrix.os }}
           path: .ci-logs/
@@ -95,13 +124,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: ${{ env.PNPM_VERSION }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
@@ -153,7 +182,7 @@ jobs:
 
       - name: 失败时保存渲染现场
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: render-${{ matrix.os }}
           path: |
@@ -167,13 +196,13 @@ jobs:
     name: 全量验证 · ubuntu
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: ${{ env.PNPM_VERSION }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
@@ -186,7 +215,7 @@ jobs:
 
       - name: 上传日志
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: logs-verify
           path: |
@@ -203,13 +232,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: ${{ env.PNPM_VERSION }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
@@ -317,7 +346,7 @@ jobs:
 
       - name: 上传冒烟产物
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: smoke-${{ matrix.os }}
           path: |

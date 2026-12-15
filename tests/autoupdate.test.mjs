@@ -99,5 +99,7 @@ test('main.js：更新检查是后台非阻塞且 SMOKE 跳过', () => {
   const main = fs.readFileSync(path.join(root, 'electron/main.js'), 'utf-8');
   assert.match(main, /setupAutoUpdater/, '主进程必须接入更新器');
   assert.match(main, /TYPEFORGE_SMOKE/, 'CI 冒烟不能触发联网更新');
-  assert.match(main, /\.catch\(\(\) => \{\}\)/, '更新失败必须静默，不能阻断启动');
+  // E5：更新失败不弹窗、不阻断启动，但写入本地诊断日志（不再是空 catch）
+  assert.match(main, /setupAutoUpdater\([^)]*\)[\s\S]{0,80}\.catch\(/, '更新失败必须被 catch，不能阻断启动');
+  assert.match(main, /logger: logUpdate/, '更新日志必须落到本地诊断文件');
 });
