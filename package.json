@@ -36,7 +36,7 @@
     "test:version": "node scripts/version-gate.mjs"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.12",
     "electron": "^38.8.6",
     "electron-builder": "^26.18.0",
     "typescript": "^5.7.0"
