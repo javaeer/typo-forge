@@ -24,31 +24,44 @@ function genericAdapter(spec: GenericSpec): PlatformAdapter {
     async render(ctx: AdaptContext): Promise<AdaptResult> {
       const { ir, plan, token, outDir } = ctx;
       if (spec.kind === 'text') {
-        // 文本类：块转纯文本，带字数上限标记
+        // A3 规范化降级：复用与公众号/推文串同一份 blockPlain —— 它会摊平嵌套引用、
+        // 处理表格/指令块/定义列表/脚注/列表树，不再用正则裸剥标签丢内容。
+        const { blockPlain } = require('../adapters') as typeof import('../adapters');
         const sep = spec.separator || '\n\n';
-        const lines = ir.blocks.map((b) => {
-          const raw = b.items ? b.items.map((it) => `- ${it.replace(/<[^>]+>/g, '')}`).join('\n')
-            : b.text.replace(/<[^>]+>/g, '');
-          return raw;
-        }).filter(Boolean);
+        const lines = ir.blocks.map((b) => blockPlain(b)).filter(Boolean);
         let text = lines.join(sep);
         if (spec.heading) text = `${spec.heading}\n\n${text}`;
         if (spec.maxChars && text.length > spec.maxChars) {
-          text = text.slice(0, spec.maxChars - 1) + '…';
+          // 按块边界截断，不切断块中间；剩余块数显式告知，避免"悄悄截断"的假成功。
+          let cut = '';
+          let kept = 0;
+          for (const line of lines) {
+            if ((cut + (cut ? sep : '') + line).length > spec.maxChars) break;
+            cut += (cut ? sep : '') + line;
+            kept++;
+          }
+          const dropped = lines.length - kept;
+          text = (spec.heading ? spec.heading + '\n\n' : '') + cut
+            + (dropped > 0 ? `\n\n…（受平台 ${spec.maxChars} 字限制，已省略 ${dropped} 个内容块；完整版请用公众号/Markdown 平台）` : '');
         }
         const file = path.join(outDir, `${spec.id}.txt`);
         fs.writeFileSync(file, text);
         console.log(`  ✓ ${path.basename(file)} (通用文本 · ${text.length} 字)`);
         return { outputs: [{ file }], detail: { chars: text.length } };
       }
-      // HTML 类：复用渲染层的卡片 HTML，输出单文件
+      // A3 通用 HTML：照完整 html 平台的做法——字体 base64 真内嵌（离开本机仍有字形），
+      // 每页用 noFace token 避免把 @font-face 链接到假域名，包一层独立文档而非文档套文档。
       const { buildHTML } = require('../renderer') as typeof import('../renderer');
-      const pages = plan.pages.map((pg, i) => buildHTML(pg, token, i + 1, plan.pages.length, 1));
+      const { embedFontFaceCSS } = require('../design/subsets') as typeof import('../design/subsets');
+      const faceCSS = embedFontFaceCSS(token.fontFace || '');
+      const noFace = { ...token, fontFace: '' };
+      const pages = plan.pages.map((pg, i) => buildHTML(pg, noFace, i + 1, plan.pages.length, 1));
       const file = path.join(outDir, `${spec.id}.html`);
       const title = ir.meta.title || spec.label;
-      fs.writeFileSync(file, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0;background:#f0f0f0;display:flex;flex-direction:column;align-items:center;gap:20px;padding:20px">${pages.join('')}</body></html>`);
-      console.log(`  ✓ ${path.basename(file)} (通用 HTML · ${pages.length} 页)`);
-      return { outputs: [{ file }], detail: { pages: pages.length } };
+      const head = `<meta charset="utf-8"><title>${title}</title>` + (faceCSS ? `<style>${faceCSS}</style>` : '');
+      fs.writeFileSync(file, `<!DOCTYPE html><html lang="zh-CN"><head>${head}</head><body style="margin:0;background:#eee;display:flex;flex-direction:column;align-items:center;gap:24px;padding:24px">${pages.map((p) => p.replace(/width:\d+px/g, 'width:100%')).join('')}</body></html>`);
+      console.log(`  ✓ ${path.basename(file)} (通用 HTML · ${pages.length} 页 · 字体内嵌 ${faceCSS ? '是' : '否'})`);
+      return { outputs: [{ file }], detail: { pages: pages.length, fontsEmbedded: !!faceCSS } };
     },
   };
 }

@@ -195,56 +195,9 @@ export function startMCP(): void {
         };
         break;
       case 'tools/list':
-        result = {
-          tools: [
-            {
-              name: 'typoforge_render',
-              description: '把 Markdown 渲染成图文产物（小红书卡片/公众号HTML/X推文串/PDF）。零AI、纯规则、确定性输出。',
-              inputSchema: {
-                type: 'object',
-                properties: {
-                  markdown: { type: 'string', description: 'Markdown 原文' },
-                  theme: { type: 'string', description: '主题 id（editorial/swiss），默认 editorial' },
-                  platform: { type: 'string', enum: ['xhs', 'wechat', 'x', 'pdf'], description: '输出平台，默认 xhs' },
-                  outDir: { type: 'string', description: '输出目录，默认 output/mcp' },
-                },
-                required: ['markdown'],
-              },
-            },
-            {
-              name: 'typoforge_preview',
-              description: '预览 Markdown 的排版结果，返回每页的完整 HTML（不落盘）。',
-              inputSchema: {
-                type: 'object',
-                properties: {
-                  markdown: { type: 'string', description: 'Markdown 原文' },
-                  theme: { type: 'string', description: '主题 id' },
-                },
-                required: ['markdown'],
-              },
-            },
-            {
-              name: 'typoforge_themes',
-              description: '列出可用的设计系统主题',
-              inputSchema: { type: 'object', properties: {} },
-            },
-            {
-              name: 'typoforge_chart',
-              description: '把 CSV/JSON 渲染成确定性 SVG 图表（bar/line/pie/timeline/stacked-bar），配色与主题同源，零AI矢量直出。',
-              inputSchema: {
-                type: 'object',
-                properties: {
-                  type: { type: 'string', enum: ['bar', 'line', 'pie', 'timeline', 'stacked-bar'], description: '图表类型，默认 bar' },
-                  data: { type: 'string', description: 'CSV 文本（首行表头）或 JSON 字符串' },
-                  theme: { type: 'string', description: '主题 id，默认 editorial' },
-                  title: { type: 'string', description: '图表标题（可选）' },
-                  width: { type: 'number', description: 'SVG 宽度，默认 900' },
-                },
-                required: ['data'],
-              },
-            },
-          ],
-        };
+        // A4 单一真相源：工具定义只在顶部 TOOLS 出现一次，这里直接透出。
+        // 此前这里重复了一份，且 platform enum 写死 4 个，与 TOOLS 的 16 个不一致。
+        result = { tools: TOOLS };
         break;
       case 'tools/call': {
         const toolName = params?.name;

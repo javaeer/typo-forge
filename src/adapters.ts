@@ -47,6 +47,9 @@ function wechatList(tree: ListItem[] | undefined, flat: string[] | undefined, li
   return build(0, top).html;
 }
 
+// A5：行内内容的编码规则集中在 inline.ts（renderInline / htmlToPlain）。
+// 这里只做「已是行内 HTML 的 Block.text → 纯文本」的最轻剥离：不反转义、不把 <br> 转换行，
+// 因为微信纯文本备份/X 推文串要求与 stripTags 的历史字节完全一致（见 tests 断言）。
 const stripTags = (t: string): string => t.replace(/<[^>]+>/g, '');
 
 /**

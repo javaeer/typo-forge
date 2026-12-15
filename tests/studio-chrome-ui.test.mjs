@@ -20,7 +20,8 @@ import { readFileSync } from 'node:fs';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const studioJS = readFileSync(path.join(root, 'dist/studio.js'), 'utf8');
+// A1 拆分后前端 JS 在 dist/studio/page.js（studio.js 只剩服务逻辑）
+const studioJS = readFileSync(path.join(root, 'dist/studio/page.js'), 'utf8');
 
 // 抽取 chromeBind 函数体：从声明到三个事件绑定结束
 function bindBody() {
