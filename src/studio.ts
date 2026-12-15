@@ -3,6 +3,7 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
+import { randomBytes } from 'crypto';
 import { spawn } from 'child_process';
 import { compileAndRender, compileToPlan, loadTheme } from './compiler';
 import { buildHTML } from './renderer';
@@ -70,13 +71,36 @@ function json(res: http.ServerResponse, code: number, data: unknown): void {
   res.end(JSON.stringify(data));
 }
 
-function readBody(req: http.IncomingMessage): Promise<string> {
+// S2 请求体上限：默认 8MB，各路由可按语义收紧（见路由里的 limit 参数）。
+// 超限必须 reject 且回 413 —— 不能让恶意/误传的大 body 无限吃内存。
+const BODY_LIMIT = 8 * 1024 * 1024;
+export class BodyTooLargeError extends Error {}
+function readBody(req: http.IncomingMessage, limit = BODY_LIMIT): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (c) => chunks.push(c as Buffer));
+    let size = 0;
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > limit) { reject(new BodyTooLargeError(`请求体超过上限（${Math.round(limit / 1024 / 1024 * 10) / 10}MB）`)); req.destroy(); return; }
+      chunks.push(c);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
     req.on('error', reject);
   });
+}
+
+// S3 会话令牌：启动时生成一次，注入到页面，前端所有 /api/ 请求带上 X-TF-Token。
+// 威胁模型：恶意网页用 fetch 打本地服务的 CSRF/DNS-rebinding。
+// 本地 CLI/测试用 Node fetch 直连、无 Origin 头 —— 这些是可信本地进程，不强制令牌。
+const SESSION_TOKEN = randomBytes(24).toString('hex');
+function isOriginAllowed(origin: string, host: string): boolean {
+  if (!origin || origin === 'null') return true; // 非浏览器请求没有 Origin
+  try {
+    const u = new URL(origin);
+    const h = (host || '').split(':')[0].toLowerCase();
+    return (u.protocol === 'http:' || u.protocol === 'https:')
+      && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1' || u.hostname === h);
+  } catch { return false; /* 静默：畸形 Origin 按不合法处理，下面统一 403 */ }
 }
 
 function readRaw(req: http.IncomingMessage, limit = 12 * 1024 * 1024): Promise<Buffer> {
@@ -528,6 +552,19 @@ function pageHTML(cfg: StudioConfig): string {
 <div class="dropmask" id="dropmask">松开即可导入 Markdown（.md / .markdown / .mdx / .txt）</div>
 <div class="toast" id="toast"></div>
 <script>
+// S3：会话令牌 —— 所有同源 API 请求自动带上，恶意外站页面拿不到它。
+const __TF_TOKEN = '${SESSION_TOKEN}';
+const __tfFetch = window.fetch.bind(window);
+window.fetch = (input, init) => {
+  const u = typeof input === 'string' ? input : (input && input.url) || '';
+  if (u.indexOf('/api/') !== -1) {
+    init = init || {};
+    const headers = new Headers(init.headers || {});
+    headers.set('X-TF-Token', __TF_TOKEN);
+    return __tfFetch(input, Object.assign({}, init, { headers }));
+  }
+  return __tfFetch(input, init);
+};
 const $ = (id) => document.getElementById(id);
 const md = $('md'), cards = $('cards'), statusEl = $('status'), outline = $('outline');
 // 指令块模板由 studio-options 单一维护，这里只负责注入（避免模板字符串二次转义）
@@ -1186,7 +1223,7 @@ document.addEventListener('keydown', (e) => {
 
 export interface StudioServer {
   server: http.Server;
-  listen(port: number): Promise<number>;
+  listen(port: number, host?: string): Promise<number>;
 }
 
 export function createStudioServer(): StudioServer {
@@ -1194,6 +1231,21 @@ export function createStudioServer(): StudioServer {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
       const p = url.pathname;
+
+      // S3 入口守卫：Host 必须是环回；Origin 若存在必须同源；浏览器 API 请求必须带令牌。
+      // Node 直连（CLI/测试/verify）没有 Origin 头，视为可信本地进程，不强制令牌。
+      const host = String(req.headers.host || '');
+      const hostName = host.split(':')[0].toLowerCase().replace(/^\[|\]$/g, '');
+      if (hostName !== '127.0.0.1' && hostName !== 'localhost' && hostName !== '::1') {
+        return json(res, 403, { error: '仅允许本机访问' });
+      }
+      const origin = String(req.headers.origin || '');
+      if (!isOriginAllowed(origin, host)) {
+        return json(res, 403, { error: '跨站请求被拒绝' });
+      }
+      if (origin && p.startsWith('/api/') && req.headers['x-tf-token'] !== SESSION_TOKEN) {
+        return json(res, 403, { error: '会话令牌无效' });
+      }
 
       if (p === '/' || p === '/index.html') {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -1412,7 +1464,9 @@ export function createStudioServer(): StudioServer {
 
         const dir = uploadDir();
         fs.mkdirSync(dir, { recursive: true });
-        const target = path.join(dir, name);
+        // S4 纵深兜底：safeBase 已剥掉目录成分，这里确保解析后仍在 uploads/ 内。
+        const target = path.resolve(dir, name);
+        if (!target.startsWith(dir + path.sep)) return json(res, 400, { error: '路径非法' });
         fs.writeFileSync(target, buf);
         // 必须返回相对工作根的路径：normalizeState / stateToCli 的契约只认这种形式，
         // 绝对路径会被判为不合法并悄悄回退到 examples/demo.md —— 这正是
@@ -1434,20 +1488,29 @@ export function createStudioServer(): StudioServer {
         delete out.extends;
         const errs = validateTheme(out);
         if (errs.length) return json(res, 400, { error: `主题校验失败：${errs.join('; ')}` });
-        const file = path.join(ROOT, 'themes', `${id}.json`);
+        const themeRoot = path.join(ROOT, 'themes');
+        const file = path.resolve(themeRoot, `${id}.json`);
+        // S4 纵深兜底：id 正则已挡住穿越，这里再校验一次解析后仍在 themes/ 内。
+        if (!file.startsWith(themeRoot + path.sep)) return json(res, 400, { error: '路径非法' });
+        fs.mkdirSync(themeRoot, { recursive: true });
         fs.writeFileSync(file, JSON.stringify(out, null, 2) + '\n');
         return json(res, 200, { id, path: path.relative(ROOT, file) });
       }
 
       return json(res, 404, { error: 'Not found' });
     } catch (e: any) {
+      if (e instanceof BodyTooLargeError) {
+        return json(res, 413, { error: e.message || '请求体过大' });
+      }
       console.error('[studio]', e.message || e);
       return json(res, 500, { error: e.message || String(e) });
     }
   });
   return {
     server,
-    listen(port: number) {
+    listen(port: number, host = '127.0.0.1') {
+      // S1 默认绑定环回：带文件上传/写盘的服务绝不能默认暴露到局域网。
+      // 需要局域网访问时显式传 '0.0.0.0'，由调用方负责提示风险（见 CLI）。
       // 端口占用时必须 reject，否则 Promise 永远挂着、进程静默不动 —— 用户看到的是「启动没反应」
       return new Promise<number>((resolve, reject) => {
         const onError = (e: NodeJS.ErrnoException) => {
@@ -1461,7 +1524,7 @@ export function createStudioServer(): StudioServer {
         };
         server.once('error', onError);
         server.once('listening', onListening);
-        server.listen(port);
+        server.listen(port, host);
       });
     },
   };

@@ -113,10 +113,10 @@ export function compileToPlan(
   md: string,
   token: DesignToken,
   source?: string,
-  opts?: { plugins?: boolean; baseDir?: string; roots?: string[] }
+  opts?: { plugins?: boolean; pluginAllow?: string[]; pluginDeny?: string[]; baseDir?: string; roots?: string[] }
 ): { ir: ContentIR; plan: LayoutPlan } {
-  // 插件（默认关闭，显式开启才加载，保证默认路径的确定性）
-  const plugins = opts?.plugins ? loadPlugins() : [];
+  // 插件（默认关闭，显式开启才加载，保证默认路径的确定性）；S5 支持按名单过滤
+  const plugins = opts?.plugins ? loadPlugins({ allow: opts.pluginAllow, deny: opts.pluginDeny }) : [];
   if (plugins.length) console.log(`  插件：已加载 ${plugins.length} 个 [${plugins.map((p) => p.name).join(', ')}]`);
 
   const ir = parseMarkdown(md, source);
@@ -129,12 +129,12 @@ export function compileToPlan(
 export async function compileAndRender(
   md: string,
   opts: {
-    theme: string; platform: string; outDir: string; source?: string; brand?: string; plugins?: boolean;
+    theme: string; platform: string; outDir: string; source?: string; brand?: string; plugins?: boolean; pluginAllow?: string[]; pluginDeny?: string[];
     baseDir?: string; roots?: string[];
   } & ApplyOptions
 ): Promise<RenderManifest> {
   const token = resolveToken(opts);
-  const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins, baseDir: opts.baseDir, roots: opts.roots });
+  const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins, pluginAllow: opts.pluginAllow, pluginDeny: opts.pluginDeny, baseDir: opts.baseDir, roots: opts.roots });
   console.log(`  解析：${ir.blocks.length} 个块 / 主题 ${token.name} / 平台 ${opts.platform}`);
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);
 

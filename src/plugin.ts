@@ -16,10 +16,19 @@ export function pluginsDir(): string {
   return assetDirs('plugins')[0] || path.resolve(process.cwd(), 'plugins');
 }
 
-export function loadPlugins(): Plugin[] {
+/**
+ * S5 插件可信边界：插件以 require() 在主进程运行，拥有完整 Node 权限
+ * （读写文件、访问进程、联网、执行系统命令）。它只适合用户自己编写或
+ * 明确可信的本地扩展，不是可安全安装任意第三方代码的沙箱。
+ *
+ * 参数 allow/deny 按插件文件名（不含 .js）过滤。默认不过滤 —— 但调用方
+ * （CLI / compiler）仅在显式 --allow-plugins 时才调用本函数。
+ */
+export function loadPlugins(filter?: { allow?: string[]; deny?: string[] }): Plugin[] {
   const seen = new Set<string>();
   const files: string[] = [];
   for (const dir of assetDirs('plugins')) {
+    if (!fs.existsSync(dir)) continue;
     for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.js'))) {
       if (seen.has(f)) continue; // 用户目录同名插件覆盖内置
       seen.add(f);
@@ -27,8 +36,16 @@ export function loadPlugins(): Plugin[] {
     }
   }
   return files
+    .filter((full) => {
+      const stem = path.basename(full, '.js');
+      if (filter?.deny?.includes(stem)) { console.warn(`  ⚠ 插件 ${stem} 在拒绝名单中，跳过`); return false; }
+      if (filter?.allow && filter.allow.length && !filter.allow.includes(stem)) return false;
+      return true;
+    })
     .map((full) => {
       try {
+        // 打印绝对路径：让用户确切知道将执行哪份本地代码
+        console.warn(`  ⚠ 加载插件：${path.resolve(full)}（完整 Node 权限，请确认可信）`);
         const mod = require(full);
         const f = path.basename(full);
         if (!mod.name || (typeof mod.onAnnotate !== 'function' && typeof mod.onVariant !== 'function')) {

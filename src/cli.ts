@@ -90,7 +90,10 @@ async function main() {
   --theme      主题 id 或 JSON 路径（editorial / swiss）
   --platform   输出平台（typoforge platforms 查看全部 ${supportedPlatforms().length} 个）
   --brand      品牌资产 id（覆盖页眉页脚与强调色）
-  --plugins    启用插件（默认关闭以保证确定性）
+  --allow-plugins     启用插件（默认关闭）；插件是完整 Node 权限的可信代码，仅用于自己编写/明确可信的本地扩展
+  --plugins           同上，兼容旧名的别名
+  --plugin-allow NAME 只允许指定插件（可重复，按文件名不含 .js）
+  --plugin-deny NAME  拒绝指定插件（可重复）
   -o           输出目录（默认 output）
 
 画幅（横竖屏自由控）:
@@ -388,8 +391,11 @@ async function main() {
   }
 
   if (cmd === 'plugins') {
-    const { loadPlugins } = require('./plugin');
-    const list = loadPlugins();
+    console.log('插件是完整 Node 权限的可信代码（读写文件、执行命令、联网），仅用于自己编写或明确可信的本地扩展。');
+    console.log('默认不加载；需显式 --allow-plugins。\n');
+    const { loadPlugins, pluginsDir } = require('./plugin');
+    const list = loadPlugins({ allow: argAll('--plugin-allow'), deny: argAll('--plugin-deny') });
+    console.log(`插件目录：${pluginsDir()}`);
     console.log(list.length ? list.map((p: any) => `  · ${p.name}`).join('\n') : '  (暂无插件，在 plugins/ 下创建 .js)');
     return;
   }
@@ -532,7 +538,10 @@ async function main() {
       source: file === '-' ? 'stdin' : path.basename(file),
       baseDir: file === '-' ? process.cwd() : path.dirname(path.resolve(file)),
       brand: has('--brand') ? arg('--brand', '') : undefined,
-      plugins: has('--plugins'),
+      // S5：--allow-plugins 为首选显式开关，--plugins 保留为兼容别名。
+      plugins: has('--allow-plugins') || has('--plugins'),
+      pluginAllow: argAll('--plugin-allow'),
+      pluginDeny: argAll('--plugin-deny'),
       ...ov,
     });
     console.log(`\n完成：${manifest.outputs.length} 个文件 → ${outDir}/`);
