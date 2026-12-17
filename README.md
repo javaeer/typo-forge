@@ -714,7 +714,7 @@ JSON 格式，可继承。内置 `editorial`（书刊宋体）与 `swiss`（国�
 
 ## 版本
 
-当前 **v2.2.0** —— 从"一个命令行工具"变成"一个装得上、点得开、改得动的桌面应用"。版本真相源是 `package.json` 与 `src/version.ts`，发布前由 `scripts/version-gate.mjs` 校验一致。
+当前 **v2.3.0** —— 从"一个命令行工具"变成"一个装得上、点得开、改得动的桌面应用"。版本真相源是 `package.json` 与 `src/version.ts`，发布前由 `scripts/version-gate.mjs` 校验一致。
 
 | 维度 | v1.2 | v2.0 |
 |---|---|---|

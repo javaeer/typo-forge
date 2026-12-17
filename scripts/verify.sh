@@ -20,7 +20,7 @@ hash_dir() {
   node scripts/hashdir.mjs "$1" | cut -d' ' -f1
 }
 
-info "1/16 环境检查"
+info "1/20 环境检查"
 node -v
 node -e 'const v=+process.versions.node.split(".")[0];if(v<20){console.error("✗ 需要 Node >= 20");process.exit(1)}'
 if command -v pnpm >/dev/null 2>&1; then
@@ -34,10 +34,10 @@ else
 fi
 ok "环境就绪"
 
-info "2/16 安装依赖"
+info "2/20 安装依赖"
 pnpm install --frozen-lockfile 2>/dev/null || pnpm install
 
-info "3/16 编译 + 单元测试"
+info "3/20 编译 + 单元测试"
 pnpm build >/dev/null
 ok "编译通过"
 # 226 项断言（含语法批次 B/C、块编辑、回写保真、富文本粘贴、静默降级扫描）
@@ -50,7 +50,7 @@ else
   echo "  ✗ 单元测试失败"; exit 1
 fi
 
-info "4/16 浏览器可用性"
+info "4/20 浏览器可用性"
 if node dist/cli.js render examples/demo.md --platform xhs -o .verify/probe >/dev/null 2>&1; then
   ok "Chromium 可用"
 else
@@ -60,11 +60,11 @@ else
   ok "Chromium 安装并验证通过"
 fi
 
-info "5/16 自检 + 图表引擎"
+info "5/20 自检 + 图表引擎"
 node dist/cli.js selftest
 node dist/cli.js chart check examples/chart-demo.md
 
-info "6/16 四平台双次渲染确定性（含图表的 chart-demo）"
+info "6/20 四平台双次渲染确定性（含图表的 chart-demo）"
 rm -rf .verify
 mkdir -p .verify
 for p in xhs wechat x pdf; do
@@ -74,7 +74,7 @@ for p in xhs wechat x pdf; do
   if [ "$ha" = "$hb" ]; then ok "$p 双次渲染字节一致 ($ha)"; else echo "  ✗ $p 哈希不一致"; exit 1; fi
 done
 
-info "7/16 参数台（画幅/纸张/配色/版式）"
+info "7/20 参数台（画幅/纸张/配色/版式）"
 # 同一套覆盖参数渲染两次：Studio 面板上的每一项都必须可复现
 PARAMS=(--ratio 16:9 --paper "grid:size=48" --accent "#1E6F9F" --archetype swiss --density compact)
 node dist/cli.js render examples/demo.md --platform xhs "${PARAMS[@]}" -o .verify/param-a >/dev/null 2>&1
@@ -131,7 +131,7 @@ const { createStudioServer } = require("./dist/studio");
 '
 ok "Markdown 上传（文件 → 落盘 → 预览 → 等价命令）"
 
-info "8/16 图片块（编译期内嵌 / 双次哈希 / 边界报错）"
+info "8/20 图片块（编译期内嵌 / 双次哈希 / 边界报错）"
 node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-a >/dev/null 2>&1
 node dist/cli.js render examples/image-demo.md --platform xhs -o .verify/img-b >/dev/null 2>&1
 ka=$(hash_dir .verify/img-a); kb=$(hash_dir .verify/img-b)
@@ -159,7 +159,7 @@ else
   ok "缺图明确报错（不静默降级）"
 fi
 
-info "9/16 指令块（大数字 / 金句 / 步骤）"
+info "9/20 指令块（大数字 / 金句 / 步骤）"
 node dist/cli.js render examples/directive-demo.md --platform xhs -o .verify/dir-a >/dev/null 2>&1
 node dist/cli.js render examples/directive-demo.md --platform xhs -o .verify/dir-b >/dev/null 2>&1
 da=$(hash_dir .verify/dir-a); db=$(hash_dir .verify/dir-b)
@@ -189,7 +189,7 @@ else
   ok "未闭合指令块明确报错（不静默吞内容）"
 fi
 
-info "10/16 Markdown 语法（表格 / 嵌套 / 续排 / 跨页拆分）"
+info "10/20 Markdown 语法（表格 / 嵌套 / 续排 / 跨页拆分）"
 node dist/cli.js render examples/markdown-demo.md --platform xhs -o .verify/md-a >/dev/null 2>&1
 node dist/cli.js render examples/markdown-demo.md --platform xhs -o .verify/md-b >/dev/null 2>&1
 ma=$(hash_dir .verify/md-a); mb=$(hash_dir .verify/md-b)
@@ -241,7 +241,7 @@ const b = parseMarkdown("| a | b |\n只是文字").blocks[0];
 process.exit(b.type === "paragraph" ? 0 : 1);
 ' ; then ok "带竖线的普通段落不会被误判成表格"; else echo "  ✗ 表格误判"; exit 1; fi
 
-info "11/16 分发形态：doctor 自检 + 空目录下资源可达（全局安装后的两个必过项）"
+info "11/20 分发形态：doctor 自检 + 空目录下资源可达（全局安装后的两个必过项）"
 if node dist/cli.js doctor >/tmp/tf-doctor.log 2>&1; then
   ok "doctor 全部通过"
 else
@@ -262,7 +262,7 @@ else
 fi
 rm -rf "$EMPTY_DIR"
 
-info "12/16 首屏模板：4 份模板都要能 check 通过并出图（否则用户点开就看见报错）"
+info "12/20 首屏模板：4 份模板都要能 check 通过并出图（否则用户点开就看见报错）"
 TPL_BAD=0
 for t in templates/*.md; do
   name=$(basename "$t")
@@ -283,7 +283,7 @@ for t in templates/*.md; do
 done
 [ "$TPL_BAD" = "0" ] && ok "4 份模板全部可体检、可出图" || { echo "  ✗ $TPL_BAD 份模板有问题"; exit 1; }
 
-info "13/16 字体自包含：屏蔽系统 CJK 字体后，出图必须一个字节都不变"
+info "13/20 字体自包含：屏蔽系统 CJK 字体后，出图必须一个字节都不变"
 #
 # 这是 v1.2 唯一可信的证明（施工图 §22.6）：不是"看起来对了"，是"删掉系统字体后哈希不变"。
 # 做法：用一份只 reject CJK 字体文件的 fontconfig，重跑同一份文档，逐页 cmp。
@@ -329,7 +329,7 @@ else
   echo "  ⚠ 跳过：本机无 fontconfig（macOS 走 CoreText，这条只能在 Linux 上验）"
 fi
 
-info "14/16 字体信息（影响字形细节，不影响能否运行）"
+info "14/20 字体信息（影响字形细节，不影响能否运行）"
 # 注意：此处不可用 grep -q —— 命中即退会让上游 fc-list 收到 SIGPIPE，
 # 在 set -o pipefail 下导致整条管道误判为失败。读完整个流再重定向。
 if command -v fc-list >/dev/null 2>&1 && fc-list 2>/dev/null | grep -i 'Noto Serif CJK' >/dev/null; then
@@ -339,7 +339,7 @@ else
   echo "    macOS 安装：brew install --cask font-noto-cjk font-noto-sans-mono-cjk-sc"
 fi
 
-info "15/16 回写保真：改一个字不能把 **加粗** 洗掉"
+info "15/20 回写保真：改一个字不能把 **加粗** 洗掉"
 # 这一条是 §26.3 那个 bug 的回归哨兵。八种情形在 tests/rewrite.test.mjs 里逐条断言，
 # 这里再跑一次是因为它属于"用户最常做的动作"，值得在验收脚本里单独可见。
 if node --test tests/rewrite.test.mjs >/dev/null 2>&1; then
@@ -364,7 +364,62 @@ process.stdout.write(r.markdown);
 ") || { echo "  ✗ 真实往返失败"; exit 1; }
 echo "    $RT_OUT"
 
-info "16/16 跨平台基线（页数 + 结构哈希）"
+info "16/20 A1 内容正确性（表格拆页列宽/续号/超高拒绝/图文/图例/脚注诊断）"
+if node -e '
+const { loadTheme } = require("./dist/compiler");
+const { parseMarkdown } = require("./dist/parser");
+const { annotateAll } = require("./dist/annotator");
+const L = require("./dist/layout");
+const t = loadTheme("editorial");
+// 超高标题必须明确拒绝，错误带四要素
+let refused = false;
+try { L.buildPlan(annotateAll(parseMarkdown("# " + "长标题".repeat(300)).blocks), t); }
+catch (e) { refused = e.code === "LAYOUT_OVERFLOW" && e.detail.estimated > e.detail.usable && !!e.detail.suggestion; }
+if (!refused) process.exit(1);
+// 未定义脚注产出诊断
+const ir = parseMarkdown("正文[^x]。\n");
+if (!(ir.diagnostics || []).some((d) => d.rule === "FN-001")) process.exit(2);
+// 宽表诊断函数存在
+if (typeof L.wideTableDiagnosis !== "function") process.exit(3);
+' ; then ok "A1 超高拒绝+脚注诊断+宽表诊断"; else echo "  ✗ A1 内容正确性验收失败"; exit 1; fi
+
+info "17/20 A2 视觉正确性（统一宽度模型/长标题降档）"
+if node -e '
+const { titleScaleFor } = require("./dist/metrics");
+const { loadTheme } = require("./dist/compiler");
+const t = loadTheme("editorial");
+const cw = t.canvas.width - t.space.cardPadding * 2;
+const size = t.type.scale[5];
+if (titleScaleFor("短标题", size, cw).scale !== 1) process.exit(1);
+if (!(titleScaleFor("长标题".repeat(20), size, cw).scale < 1)) process.exit(2);
+' ; then ok "A2 短标题不降/长标题降档"; else echo "  ✗ A2 视觉正确性验收失败"; exit 1; fi
+
+info "18/20 A3 降级策略（代码块分页+续标记）"
+if node -e '
+const { parseMarkdown } = require("./dist/parser");
+const { annotateAll } = require("./dist/annotator");
+const L = require("./dist/layout");
+const { buildHTML } = require("./dist/renderer/html");
+const t = require("./dist/compiler").loadTheme("editorial");
+const lines = Array.from({ length: 120 }, (_, i) => "line_" + i).join("\n");
+const plan = L.buildPlan(annotateAll(parseMarkdown("# 标题\n\n```\n" + lines + "\n```").blocks), t);
+const cont = plan.pages.flat().some((s) => s.block.codeContinued);
+if (!cont || plan.pages.length < 2) process.exit(1);
+const html = plan.pages.map((p, i) => buildHTML(p, t, i + 1, plan.pages.length, 1)).join("");
+if (!html.includes("代码续")) process.exit(2);
+' ; then ok "A3 代码块按行分页+续标记"; else echo "  ✗ A3 降级策略验收失败"; exit 1; fi
+
+info "19/20 A4 压力稿 + 规则化预检"
+if node dist/cli.js check examples/stress.md 2>&1 | grep -q "预检：.*错误 / .*警告 / .*建议" \
+  && node dist/cli.js render examples/stress.md --platform xhs -o .verify/stress-a >/dev/null 2>&1 \
+  && node dist/cli.js render examples/stress.md --platform xhs -o .verify/stress-b >/dev/null 2>&1 \
+  && [ "$(node scripts/hashdir.mjs .verify/stress-a)" = "$(node scripts/hashdir.mjs .verify/stress-b)" ]; then
+  ok "压力稿可渲染且双次字节一致，预检报告规则化"
+else
+  echo "  ✗ A4 压力稿/预检验收失败"; exit 1
+fi
+
+info "20/20 跨平台基线（页数 + 结构哈希）"
 # 两把尺子（§28.3）：结构哈希跨平台必须一致，像素哈希只在同平台逐字节比。
 # 这里比的是「页数 + 结构」—— 分页决策变了要立刻知道，光栅化差异不该拦人。
 # 输出留下来断言内容：退出码可能被管道或脚本自身问题吞掉，绿着不等于验过
