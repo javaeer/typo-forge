@@ -2,6 +2,7 @@
 import { Block, DesignToken, LayoutPlan, LayoutSlot, StatParts, ListItem } from './types';
 import { Plugin, applyVariantPlugins } from './plugin';
 import { chartHeight } from './chart/render';
+import { textWidthCoarse, titleScaleFor } from './metrics';
 
 /**
  * A1-3：单块溢出是可诊断的硬错误，不是"塞进页面被页脚裁掉"的静默事故。
@@ -197,15 +198,10 @@ export function tableColWidths(head: string[], rows: string[][], contentW: numbe
 // 估算用：把带标签的 IR 文本折成行数
 //
 // 按**像素宽度**算，不按字符数：一个汉字占一个字号的宽，一个拉丁字母约占 0.55 个。
-// 用字符数算会让「Setext 标题」这种混排文本被当成 9 个汉字宽，白白多算一行 ——
-// 每块多算一行，一页就少装一块，最后就是满屏半空的卡片。
-const CJK_CH = /[\u2e80-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]/;
-
+// A2-1：分类规则收敛到 metrics.ts 单一真源；这里用 coarse 档（与旧口径逐字等价），
+// 保证默认路径字节不变。chart 用 fine 档，两套规则不再漂移。
 export function textWidth(text: string, size: number): number {
-  const plain = text.replace(/<[^>]+>/g, '');
-  let w = 0;
-  for (const ch of plain) w += CJK_CH.test(ch) ? size : size * 0.55;
-  return w;
+  return textWidthCoarse(text, size);
 }
 
 export function wrapLines(text: string, size: number, contentW: number): number {
@@ -323,7 +319,13 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
       // kicker（正文长 + 28 下边距）+ 标题 + 装饰块（上边距 48 + 6 高）
       const kicker = body * 1.4 + 28;
       const rule = 48 + 6;
-      return kicker + lines(block.text, title) * title * 1.35 + rule + gap;
+      // A2-2：长标题确定性降档，估算与渲染共用 titleScaleFor（同源）。
+      // scale=1（1-2 行）时完全走旧路径，字节不变；仅长标题降档。
+      const ts = titleScaleFor(block.text, title, cw);
+      if (ts.scale === 1) return kicker + lines(block.text, title) * title * 1.35 + rule + gap;
+      const titleSize = title * ts.scale;
+      const titleLines = Math.max(1, Math.ceil(textWidth(block.text, titleSize) / cw));
+      return kicker + titleLines * titleSize * 1.35 + rule + gap;
     }
     case 'section':
       // h2 行高 1.4，无内外边距（装饰线用 border-left，不占高度）

@@ -4,6 +4,7 @@ import { LayoutSlot, DesignToken, LayoutRecipe, ListItem } from '../types';
 import { chartToSVG, chartHeight } from '../chart/render';
 import { defaultRecipe, densityMultiplier } from '../design/recipe';
 import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, tableColRatios, defMetrics, decideVariant, footerMetrics, contentUsableHeight } from '../layout';
+import { titleScaleFor } from '../metrics';
 import { paperCSS } from '../design/paper';
 import { fontStack } from '../design/fonts';
 
@@ -158,8 +159,21 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     ? ''
     : `<div class="kicker">${esc(kicker === undefined ? 'FEATURE / 专题' : kicker)}</div>`;
   switch (variant) {
-    case 'cover':
-      return `<div class="slot cover">${kickerHTML}<h1>${safeHtml(block.text)}</h1>${coverMark(mark)}</div>`;
+    case 'cover': {
+      // A2-2：长标题确定性降档。估算层用同一 titleScaleFor，同源。
+      // 短标题（scale=1）不加 style，输出与旧版逐字节一致。
+      let h1 = `<h1>${safeHtml(block.text)}</h1>`;
+      if (token) {
+        const titleBase = token.type.scale[5];
+        const cw = token.canvas.width - token.space.cardPadding * 2;
+        const ts = titleScaleFor(block.text, titleBase, cw);
+        if (ts.scale !== 1) {
+          const px = Math.round(titleBase * scale * ts.scale);
+          h1 = `<h1 style="font-size:${px}px">${safeHtml(block.text)}</h1>`;
+        }
+      }
+      return `<div class="slot cover">${kickerHTML}${h1}${coverMark(mark)}</div>`;
+    }
     case 'section':
       return `<div class="slot section"><span class="sec-num"></span><h2>${safeHtml(block.text)}</h2></div>`;
     case 'numbered-list':
