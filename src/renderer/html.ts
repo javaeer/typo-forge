@@ -187,8 +187,11 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
       const inner = paras.length === 1 ? safeHtml(block.text) : paras.map((p) => `<p>${p}</p>`).join('');
       return `<div class="slot"><blockquote>${inner}</blockquote></div>`;
     }
-    case 'code-block':
-      return `<div class="slot"><pre><code>${esc(block.text)}</code></pre></div>`;
+    case 'code-block': {
+      // A3-1：续页标记"代码续"，让读者知道这是上一页代码的延续
+      const cont = block.codeContinued ? '<div class="code-cont">代码续</div>' : '';
+      return `<div class="slot">${cont}<pre><code>${esc(block.text)}</code></pre></div>`;
+    }
     case 'divider':
       return `<div class="slot"><hr class="divider"></div>`;
     // 分页符在 buildPlan 里就被消费掉了，正常不会走到这里。
@@ -371,6 +374,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   const hasInlineImg = dense.includes('inline-img');
   const hasMark = dense.includes('<mark');
   const hasSupSub = dense.includes('<sup>') || dense.includes('<sub>');
+  const hasCodeCont = flat.some((x) => x.block.codeContinued);
   const mdBits: string[] = [];
   const px = (n: number) => Math.round(n * scale);
   if (hasTable) {
@@ -426,6 +430,10 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
     .content sup, .content sub { font-size:.72em; line-height:0; position:relative; vertical-align:baseline; }
     .content sup { top:-.46em; }
     .content sub { bottom:-.22em; }`);
+  // A3-1：代码续页标记（只在续块出现，默认路径一个字节不多）
+  if (hasCodeCont) mdBits.push(`
+    .code-cont { font-family:${sansStack}; font-size:${px(s)}px; color:${token.color.accent};
+      font-weight:700; letter-spacing:2px; margin-bottom:${Math.round(8 * scale)}px; }`);
   if (hasNested) mdBits.push(`
     .num-list .num-list, .bul-list .bul-list, .num-list .bul-list, .bul-list .num-list { margin-top:${Math.round(10 * scale)}px; }
     .num-list li .num-list, .num-list li .bul-list,

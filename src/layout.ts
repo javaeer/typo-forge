@@ -182,6 +182,26 @@ export function tableColRatios(head: string[], rows: string[][], size: number): 
   return r;
 }
 
+/**
+ * A3-2：宽表可读性诊断。列数超阈值或最窄列不足 4 个汉字宽时给出降级建议。
+ * 纯函数、确定性，check 规则引擎与 manifest 共用。
+ */
+export function wideTableDiagnosis(table: { head: string[]; rows: string[][] }, token: DesignToken): {
+  columns: number; minColWidth: number; minReadable: number; tooWide: boolean; suggestion: string;
+} {
+  const m = tableMetrics(token);
+  const cw = token.canvas.width - token.space.cardPadding * 2;
+  const widths = tableColWidths(table.head, table.rows, cw, m.size);
+  const columns = Math.max(1, table.head.length);
+  const minColWidth = Math.min(...widths);
+  const minReadable = m.size * 4;   // 4 个正文汉字宽
+  const tooWide = columns >= 12 || minColWidth < minReadable;
+  const suggestion = columns >= 12
+    ? `表格 ${columns} 列过宽：建议分栏续表（保留主键列）、转置，或换用横向画幅。`
+    : `最窄列约 ${Math.round(minColWidth)}px（不足 4 字）：建议合并窄列或缩短表头。`;
+  return { columns, minColWidth, minReadable, tooWide, suggestion };
+}
+
 /** 列宽像素（估算用）：比例 × 内容宽，取整后把误差补给最宽的一列 */
 export function tableColWidths(head: string[], rows: string[][], contentW: number, size: number): number[] {
   if (Math.max(1, head.length) === 1) return [contentW];
@@ -372,7 +392,9 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
     case 'code-block': {
       // pre：上下各 36 内边距，标签字号 × 1.6 行高
       const n = block.text.split('\n').length;
-      return n * small * 1.6 + 72 + gap;
+      // A3-1：续页"代码续"标记高度（与渲染 CSS 同源，只在续块出现）
+      const cont = block.codeContinued ? Math.round(small * 1.4 + 8) : 0;
+      return n * small * 1.6 + 72 + cont + gap;
     }
     case 'divider':
       // 一条 2px 线 + 上下各 24 外边距
@@ -464,6 +486,28 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
           listStart: (block.listStart ?? 1) + topCount,
         },
       };
+    }
+    return null;
+  }
+
+  // A3-1：超长代码块按「代码行」拆分，保留每行原样（含缩进），续页标记由渲染层显示。
+  // 只在代码行数足够且两边各留至少 2 行时拆；拆不开则由 A1-3 明确拒绝。
+  if (block.type === 'code' && block.text) {
+    const small = token.type.scale[0];
+    const linesArr = block.text.split('\n');
+    if (linesArr.length >= 4) {
+      const lineH = small * 1.6;
+      // 续块会加"代码续"标记高度（与 estimateHeight 同源），拆页判断要预留，
+      // 否则拆出的下一片带着标记就超高了。
+      const contH = Math.round(small * 1.4 + 8);
+      for (let cut = linesArr.length - 2; cut >= 2; cut--) {
+        const need = gap + cut * lineH + 72 + contH;
+        if (need > maxH) continue;
+        return {
+          head: { ...block, id: `${block.id}a`, text: linesArr.slice(0, cut).join('\n') },
+          tail: { ...block, id: `${block.id}b`, text: linesArr.slice(cut).join('\n'), codeContinued: true },
+        };
+      }
     }
     return null;
   }
@@ -606,12 +650,12 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
       : 0;
 
     // A1-3：单个块本身就超过整页可用高度时，换页也救不了它——会被页脚裁掉。
-    // 先尝试拆；拆不开就明确拒绝并给出诊断，绝不静默塞进一页。
-    // 注意：这段只在 estimated > usable 时触发，现有所有文档的最大块都 < usable，
-    // 因此默认路径的字节结果完全不变。
-    if (slot.estimated > usable) {
+    // 反复拆到每片都 <= usable；拆不开就明确拒绝并给出诊断，绝不静默塞进一页。
+    // 注意：这段只在 estimated > usable 时触发，现有所有文档的最大块都 < usable，默认路径字节不变。
+    while (slot.estimated > usable) {
       const parts = splitBlock(slot.block, token, usable);
-      if (!parts || estimateHeight({ block: parts.head, variant: slot.variant }, token) > usable) {
+      const headH = parts ? estimateHeight({ block: parts.head, variant: slot.variant }, token) : Infinity;
+      if (!parts || headH > usable) {
         throw new LayoutOverflowError({
           blockType: slot.block.type,
           variant: slot.variant,
@@ -621,6 +665,13 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
           suggestion: overflowSuggestion(slot.block.type, slot.variant),
         });
       }
+      // 当前页已有内容则先收尾；拆出的 head 接近满页，独占一页
+      if (page.length) { pages.push(page); page = []; used = 0; }
+      page.push({ block: parts.head, variant: slot.variant, estimated: headH });
+      pages.push(page);
+      page = [];
+      used = 0;
+      slot = { block: parts.tail, variant: slot.variant, estimated: estimateHeight({ block: parts.tail, variant: slot.variant }, token) };
     }
 
     // 放不下时先试拆：列表/表格可以按项跨页，比整块换页留下半页空白体面得多

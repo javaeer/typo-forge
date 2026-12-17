@@ -40,6 +40,7 @@ export interface Block {
   ordered?: boolean;       // 是否有序列表
   listStart?: number;      // 有序列表的起始序号（跨页续排时用，让第二页从 11 接着数）
   lang?: string;           // code 语言
+  codeContinued?: boolean; // code 跨页续块（A3-1：续页显示"代码续"标记）
   annotate?: Annotation;
   src?: SourceRange;       // 回溯源码位置（双向绑定用）
   table?: TableSpec;       // 表格块（type==='table' 时存在）

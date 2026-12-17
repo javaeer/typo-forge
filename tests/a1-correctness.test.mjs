@@ -43,8 +43,8 @@ test('A1-2 有序列表续号按顶层项递增', () => {
 // A1-3 超高单块明确拒绝，错误含块类型/行号/估算/可用/建议
 test('A1-3 超高且不可拆的块抛 LayoutOverflowError 且字段齐全', () => {
   const { LayoutOverflowError } = layout;
-  // 一个 200 行的代码块（无空行，splitBlock 不拆 code）
-  const src = '# 标题\n\n```\n' + Array.from({ length: 200 }, (_, i) => `line_${i} = ${'x'.repeat(40)}`).join('\n') + '\n```';
+  // 超高标题（heading 不可拆）——A3 起代码块可拆，故改用标题作为不可拆样例
+  const src = '# ' + '超长标题'.repeat(300);
   assert.throws(() => layout.buildPlan(annotateAll(parseMarkdown(src).blocks), token), (e) => {
     assert.ok(e instanceof LayoutOverflowError, '应是 LayoutOverflowError');
     assert.equal(e.code, 'LAYOUT_OVERFLOW');

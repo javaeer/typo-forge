@@ -5,6 +5,7 @@ import { ContentIR, DesignToken, LayoutPlan, RenderManifest } from './types';
 import { parseMarkdown } from './parser';
 import { annotateAll } from './annotator';
 import { buildPlan } from './layout';
+import { wideTableDiagnosis } from './layout';
 import { dispatch, buildManifest, Platform } from './adapters';
 import { loadPlugins } from './plugin';
 import { loadBrand, applyBrand } from './ecosystem';
@@ -139,10 +140,15 @@ export async function compileAndRender(
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);
 
   const result = await dispatch(opts.platform as Platform, ir, plan, token, opts.outDir);
+  // A3-2：宽表降级策略写入 manifest（default 路径无宽表时为空，note 里不多一个字）
+  const wideTables = ir.blocks.filter((b) => b.type === 'table' && b.table)
+    .map((b) => wideTableDiagnosis(b.table!, token)).filter((d) => d.tooWide);
+  const detail: Record<string, unknown> = { ...(result.detail || {}) };
+  if (wideTables.length) detail.wideTableDegradation = wideTables;
   const manifest = buildManifest(
     { theme: opts.theme, platform: opts.platform, source: opts.source },
     result.outputs,
-    result.detail
+    detail
   );
   fs.writeFileSync(path.join(opts.outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   return manifest;
