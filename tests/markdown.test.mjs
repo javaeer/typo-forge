@@ -311,7 +311,11 @@ test('跨页：长列表按项拆开，续页序号接着数，切点不落在�
   assert.equal(parts.head.listTree.length + parts.tail.listTree.length, b.listTree.length, '不许丢项');
   // 切点必须是父项：尾块的第一项 depth 归零后才有父项
   assert.equal(parts.tail.listTree[0].depth, 0);
-  assert.equal(parts.tail.listStart, 1 + parts.head.listTree.length, '续页序号接着数');
+  // A1-2：有序列表续号按「顶层项数」递增，子项不占号。
+  // head 含几个顶层项（depth===最小 depth），续页就从 1+该数 开始。
+  const topDepth = Math.min(...parts.head.listTree.map((t) => t.depth));
+  const topCount = parts.head.listTree.filter((t) => t.depth === topDepth).length;
+  assert.equal(parts.tail.listStart, 1 + topCount, '续页序号按顶层项接着数（子项不占号）');
   // 拆出来的两块重新解析后内容一字不差
   const re = (tree) => tree.map((t) => `${'  '.repeat(t.depth)}- ${t.text}`).join('\n');
   assert.equal(re(parts.head.listTree) + '\n' + re(parts.tail.listTree), re(b.listTree));

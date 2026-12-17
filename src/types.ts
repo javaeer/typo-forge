@@ -116,6 +116,18 @@ export interface ContentIR {
   version: '1';
   meta: { title?: string; locale: string; source?: string };
   blocks: Block[];
+  /** 解析期诊断（可选，默认路径为空数组不影响字节）。A1 脚注未定义引用、A4 预检规则共用 */
+  diagnostics?: Diagnostic[];
+}
+
+/** 结构化诊断：规则编号 / 严重等级 / 源码行 / 原因 / 建议 / 是否阻止导出 */
+export interface Diagnostic {
+  rule: string;          // 规则编号，如 FN-001
+  severity: 'error' | 'warning' | 'info';
+  line?: number;         // 0-based
+  message: string;
+  suggestion?: string;
+  blocksExport: boolean;
 }
 
 // ===== 印钞机三刀：版式配方 / 主题配方 / 平台注册表（施工图 §三）=====

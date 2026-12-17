@@ -37,17 +37,52 @@ function gridAndAxes(spec: ChartSpec, scale: NiceScale, plot: PlotBox, token: De
   return parts.join('');
 }
 
-function legend(spec: ChartSpec, colors: string[], plot: PlotBox, token: DesignToken, y: number): string {
+/** 图例单项宽度（估算与实绘同源） */
+function legendItemW(name: string, fs: number): number {
+  return Math.min(240, textWidth(name, fs) + fs + 24);
+}
+
+/**
+ * A1-7：图例行数估算——按可用宽度贪心换行，与 legend() 用同一套宽度。
+ * chartHeight 用它预留高度，估算与实绘同源。
+ */
+export function countLegendRows(spec: ChartSpec, token: DesignToken, plotW: number): number {
+  if (spec.series.length <= 1) return 0;
+  const fs = token.type.scale[0];
+  let x = 0;
+  let rows = 1;
+  for (const s of spec.series) {
+    const w = legendItemW(s.name, fs);
+    if (x > 0 && x + w > plotW) { x = 0; rows++; }
+    x += w;
+  }
+  return rows;
+}
+
+/**
+ * A1-7：图例必须覆盖每个系列——超宽时换行，绝不 break 丢系列。
+ * 这是内容正确性（系列消失=数据丢失），不是视觉偏好。
+ * 多行时整体上移，底部仍对齐 bottomY，保证落在画布内。
+ * 默认单行时输出与旧版逐字节一致。
+ */
+function legend(spec: ChartSpec, colors: string[], plot: PlotBox, token: DesignToken, bottomY: number): string {
   const fs = token.type.scale[0];
   const parts: string[] = [];
+  const rowH = fs * 1.8;
+  const rows = countLegendRows(spec, token, plot.w);
   let x = plot.x;
+  let y = bottomY - (rows - 1) * rowH;
   for (let i = 0; i < spec.series.length; i++) {
     const name = spec.series[i].name;
-    const nameW = textWidth(name, fs);
-    const w = Math.min(240, nameW + fs + 24);
-    if (x + w > plot.x + plot.w) break;
+    const w = legendItemW(name, fs);
+    if (x > plot.x && x + w > plot.x + plot.w) { x = plot.x; y += rowH; }
     parts.push(`<rect x="${f(x)}" y="${f(y - fs * 0.8)}" width="${f(fs)}" height="${f(fs * 0.6)}" fill="${colors[i]}"/>`);
-    parts.push(textEl(x + fs + 8, y, name, token.color.fg, fs));
+    // 默认短名走 textEl，输出与旧版逐字节一致；只有超长需省略时才手写并挂 <title> 保全长（A1-7）
+    if (w >= 240) {
+      parts.push(`<text x="${f(x + fs + 8)}" y="${f(y)}" fill="${token.color.fg}" font-size="${f(fs)}" font-weight="400" text-anchor="start" font-family="Noto Sans CJK SC, sans-serif"><title>${escapeXml(name)}</title>${escapeXml(ellipsize(name, 240 - fs - 24, fs))}</text>`);
+    } else {
+      parts.push(textEl(x + fs + 8, y, name, token.color.fg, fs));
+    }
     x += w;
   }
   return parts.join('');

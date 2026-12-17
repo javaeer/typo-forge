@@ -14,6 +14,29 @@ interface GenericSpec {
   separator?: string;      // 块间分隔符
 }
 
+/**
+ * A1-6：把一个超长块按「句子边界 → 计数器安全切」拆成多段，避免首块超限正文全丢。
+ * ① 先按中英文句末标点切句；句子本身超限才走 ② 按 Unicode 码点安全切（不切 emoji 代理对）。
+ * 确定性：同样的输入永远得到同样的切分，无随机、无平台状态。
+ */
+function splitOversize(line: string, max: number): string[] {
+  if (line.length <= max) return [line];
+  // 句末标点后切（保留标点）；中英文常用终结符
+  const sentences = line.match(/[^。！？!?；;]*[。！？!?；;]+|[^。！？!?；;]+$/g) || [line];
+  const out: string[] = [];
+  let buf = '';
+  for (const s of sentences) {
+    if ((buf + s).length <= max) { buf += s; continue; }
+    if (buf) { out.push(buf); buf = ''; }
+    if (s.length <= max) { buf = s; continue; }
+    // 单句仍超限：按码点安全切成 max 大小的段
+    const cps = Array.from(s);
+    for (let i = 0; i < cps.length; i += max) out.push(cps.slice(i, i + max).join(''));
+  }
+  if (buf) out.push(buf);
+  return out.length ? out : [line];
+}
+
 // 通用适配器工厂：参数 → 完整 PlatformAdapter
 function genericAdapter(spec: GenericSpec): PlatformAdapter {
   return {
@@ -28,7 +51,11 @@ function genericAdapter(spec: GenericSpec): PlatformAdapter {
         // 处理表格/指令块/定义列表/脚注/列表树，不再用正则裸剥标签丢内容。
         const { blockPlain } = require('../adapters') as typeof import('../adapters');
         const sep = spec.separator || '\n\n';
-        const lines = ir.blocks.map((b) => blockPlain(b)).filter(Boolean);
+        let lines = ir.blocks.map((b) => blockPlain(b)).filter(Boolean);
+        // A1-6：单块超限不得让正文整块消失。按「完整块 → 按句拆 → 按计数器安全切」三级处理，
+        // 先把超长块拆成若干句片段，后续块级累加就能正常容纳。
+        const maxChars = spec.maxChars;
+        if (maxChars) lines = lines.flatMap((line) => splitOversize(line, maxChars));
         let text = lines.join(sep);
         if (spec.heading) text = `${spec.heading}\n\n${text}`;
         if (spec.maxChars && text.length > spec.maxChars) {

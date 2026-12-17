@@ -228,7 +228,10 @@ const b = parseMarkdown("1. 甲\n   1. 甲一\n2. 乙\n   1. 乙一\n3. 丙\n4. 
 const parts = splitBlock(b, t, 300);
 if (!parts) process.exit(1);
 const total = parts.head.listTree.length + parts.tail.listTree.length;
-process.exit(total === b.listTree.length && parts.tail.listStart === 1 + parts.head.listTree.length ? 0 : 1);
+// A1-2：续号按顶层项数（子项不占号）
+const topDepth = Math.min(...parts.head.listTree.map((t) => t.depth));
+const topCount = parts.head.listTree.filter((t) => t.depth === topDepth).length;
+process.exit(total === b.listTree.length && parts.tail.listStart === 1 + topCount ? 0 : 1);
 ' ; then ok "列表可跨页拆分，续页序号接着数"; else echo "  ✗ 列表跨页拆分异常"; exit 1; fi
 
 # 边界：只有表头没有分隔行，不能当表格（否则任何带竖线的段落都会变表格）

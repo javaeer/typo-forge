@@ -307,6 +307,29 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
   }
 
   const titleBlock = blocks.find((b) => b.type === 'heading' && b.level === 1);
+
+  // A1-8：正文 [^id] 引用若无对应定义，产出 FN-001 诊断。
+  // 未定义引用仍保留上标（不静默消失），但 check/预检能报出来。
+  // 定义行已被 collectFootnotes 清空，这里扫到的都是正文引用。
+  const defined = new Set(fn.notes.map((n) => n.id));
+  const diagnostics: import('./types').Diagnostic[] = [];
+  lines.forEach((ln, i) => {
+    const re = /\[\^([^\]\s]{1,40})\]/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(ln)) !== null) {
+      if (!defined.has(m[1])) {
+        diagnostics.push({
+          rule: 'FN-001',
+          severity: 'warning',
+          line: i,
+          message: `未定义脚注引用 [^${m[1]}]：正文有上标，但文末没有对应注文`,
+          suggestion: `补一行 [^${m[1]}]: 注文，或删除该引用`,
+          blocksExport: false,
+        });
+      }
+    }
+  });
+
   return {
     version: '1',
     meta: {
@@ -315,6 +338,7 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
       source,
     },
     blocks,
+    diagnostics,
   };
 }
 

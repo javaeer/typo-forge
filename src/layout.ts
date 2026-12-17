@@ -3,6 +3,39 @@ import { Block, DesignToken, LayoutPlan, LayoutSlot, StatParts, ListItem } from 
 import { Plugin, applyVariantPlugins } from './plugin';
 import { chartHeight } from './chart/render';
 
+/**
+ * A1-3：单块溢出是可诊断的硬错误，不是"塞进页面被页脚裁掉"的静默事故。
+ * 带结构化 detail，CLI/Studio/check 都能按字段渲染，错误码 LAYOUT_OVERFLOW 供 B4 复用。
+ */
+export interface OverflowDetail {
+  blockType: string;
+  variant: string;
+  line?: number;        // 0-based 源码行（展示时 +1）
+  estimated: number;
+  usable: number;
+  suggestion: string;
+}
+
+export class LayoutOverflowError extends Error {
+  readonly code = 'LAYOUT_OVERFLOW';
+  constructor(readonly detail: OverflowDetail) {
+    const at = detail.line !== undefined ? `源码第 ${detail.line + 1} 行` : '源码位置未知';
+    super(`排版溢出：${detail.blockType} 块估算 ${Math.round(detail.estimated)}px，超过页面可用 ${Math.round(detail.usable)}px（${at}）。${detail.suggestion}`);
+    this.name = 'LayoutOverflowError';
+  }
+}
+
+/** 按块类型给出可操作建议（不是一句"内容太长"就完事） */
+export function overflowSuggestion(blockType: string, variant: string): string {
+  if (blockType === 'code') return '请按空行或语句手动分成多个代码块，或开启代码块分页（A3）。';
+  if (blockType === 'table') return '请减少列数或拆成多张表，宽表降级见 check 诊断。';
+  if (blockType === 'heading') return '标题过长：请拆成标题 + 正文，或缩短标题文字。';
+  if (blockType === 'list') return '嵌套层级过深：请减少层级或拆成多个列表。';
+  if (variant.startsWith('chart-')) return '图表过高：请减少类别数或换用更宽松的画幅。';
+  if (blockType === 'image') return '图片过高：请压缩图片或换用更宽松的画幅。';
+  return '请把这段内容拆成多个段落，或换用更高的画幅。';
+}
+
 const DIRECTIVE_VARIANT = { stat: 'stat', quote: 'quote-hero', steps: 'steps' } as const;
 
 export function decideVariant(block: Block, plugins: Plugin[] = []): string {
@@ -227,7 +260,12 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
   // 图片块：同样与渲染共用 imageBox()，估算偏差为 0
   if (variant === 'image' && block.image) {
     const box = imageBox(block.image, token);
-    const cap = block.text ? small * 1.6 + 16 : 0;
+    // A1-4：题注按实际折行数估高，不再固定一行。
+    // figcaption 的宽度受图盒约束（figure 与 img 同宽），字号 small、行高 1.6、上边距 16，
+    // 与 renderer/html.ts 的 .img-slot figcaption 同一组数。长题注以前只算一行，
+    // 实绘折成多行后就侵入后续内容/页脚——这是内容被裁掉的前兆。
+    const capLines = block.text ? wrapLines(block.text, small, box.width) : 0;
+    const cap = capLines ? capLines * small * 1.6 + 16 : 0;
     return box.height + cap + gap;
   }
   // 指令块：三处高度全部由 metrics 推出，改字号只改一处
@@ -369,6 +407,33 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
   const gap = slotGap(token);
   const cw = token.canvas.width - token.space.cardPadding * 2;
 
+  // A1-3：超长正文段落按「视觉行（句子边界）」拆分，各留至少 2 行。
+  // 句子边界优先取中英文句末标点，拆不出句子再按码点切，保证任何正文块都能安全跨页，
+  // 而不是整块塞进一页被页脚裁掉。默认文档段落都装得下，不会走这里。
+  if (block.type === 'paragraph' && !block.image && !block.table) {
+    const [, , body] = token.type.scale;
+    const perLine = Math.max(1, Math.floor(cw / body));
+    // 估算行数用已有口径：textWidth / cw
+    const lineH = token.type.lineHeight;
+    const sentences = block.text.match(/[^。！？!?；;\n]*[。！？!?；;\n]+|[^。！？!?；;\n]+$/g) || [block.text];
+    if (sentences.length < 2) return null;
+    const hOf = (s: string) => Math.max(1, wrapLines(s, body, cw)) * body * lineH;
+    for (let cut = sentences.length - 1; cut >= 1; cut--) {
+      const headText = sentences.slice(0, cut).join('');
+      const tailText = sentences.slice(cut).join('');
+      const headLines = Math.max(1, Math.ceil(textWidth(headText, body) / cw));
+      const tailLines = Math.max(1, Math.ceil(textWidth(tailText, body) / cw));
+      if (headLines < 2 || tailLines < 2) continue;       // 孤行保护
+      const need = gap + hOf(headText);
+      if (need > maxH) continue;
+      return {
+        head: { ...block, id: `${block.id}a`, text: headText },
+        tail: { ...block, id: `${block.id}b`, text: tailText },
+      };
+    }
+    return null;
+  }
+
   if (block.type === 'list' && block.listTree && block.listTree.length >= 4) {
     const list = block.listTree;
     const heights = list.map((it) => listItemHeight(it, token));
@@ -383,6 +448,10 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
       const headTree = list.slice(0, cut);
       const tailTree = list.slice(cut);
       const base = Math.min(...tailTree.map((t) => t.depth));
+      // A1-2：有序列表续号按「顶层项数」递增，不是扁平索引 cut。
+      // cut 含子项，用它当序号会让续页从错误数字起（如 4 项各带 2 子项，切在 5 处应为第 3 项却成了第 6）。
+      const topDepth = Math.min(...headTree.map((t) => t.depth));
+      const topCount = headTree.reduce((n, t) => n + (t.depth === topDepth ? 1 : 0), 0);
       return {
         head: { ...block, id: `${block.id}a`, listTree: headTree, items: headTree.map((t) => t.text) },
         tail: {
@@ -390,7 +459,7 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
           id: `${block.id}b`,
           listTree: tailTree.map((t) => ({ ...t, depth: t.depth - base })),
           items: tailTree.map((t) => t.text),
-          listStart: (block.listStart ?? 1) + cut,
+          listStart: (block.listStart ?? 1) + topCount,
         },
       };
     }
@@ -450,10 +519,12 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
 
   if (block.type === 'table' && block.table && block.table.rows.length >= 4) {
     const m = tableMetrics(token);
-    const cols = Math.max(1, block.table.head.length);
-    const cellW = Math.max(40, cw / cols) - m.padX * 2;
+    // A1-1：拆页判断必须与估算/渲染用同一组列宽。
+    // 以前这里用 cw/cols 等宽，而 estimateHeight 与 <colgroup> 用 tableColWidths 内容加权，
+    // 于是一行"看起来很矮"就塞进页，实绘时宽列折成多行直接溢出页脚。统一到同一个函数。
+    const widths = tableColWidths(block.table.head, block.table.rows, cw, m.size);
     const rowH = (cells: string[]) =>
-      Math.max(1, ...cells.map((c) => wrapLines(c, m.size, cellW))) * m.size * m.lh + m.padY * 2 + 1;
+      Math.max(1, ...cells.map((c, k) => wrapLines(c, m.size, Math.max(24, widths[k] - m.padX * 2)))) * m.size * m.lh + m.padY * 2 + 1;
     const headH = rowH(block.table.head) + 2 + gap;
     const heights = block.table.rows.map(rowH);
     for (let cut = block.table.rows.length - 2; cut >= 2; cut--) {
@@ -531,6 +602,24 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
     const reserve = next && slot.variant === 'section'
       ? Math.min(next.estimated, Math.round(usable * 0.6))
       : 0;
+
+    // A1-3：单个块本身就超过整页可用高度时，换页也救不了它——会被页脚裁掉。
+    // 先尝试拆；拆不开就明确拒绝并给出诊断，绝不静默塞进一页。
+    // 注意：这段只在 estimated > usable 时触发，现有所有文档的最大块都 < usable，
+    // 因此默认路径的字节结果完全不变。
+    if (slot.estimated > usable) {
+      const parts = splitBlock(slot.block, token, usable);
+      if (!parts || estimateHeight({ block: parts.head, variant: slot.variant }, token) > usable) {
+        throw new LayoutOverflowError({
+          blockType: slot.block.type,
+          variant: slot.variant,
+          line: slot.block.src?.start,
+          estimated: slot.estimated,
+          usable,
+          suggestion: overflowSuggestion(slot.block.type, slot.variant),
+        });
+      }
+    }
 
     // 放不下时先试拆：列表/表格可以按项跨页，比整块换页留下半页空白体面得多
     while (page.length && used + slot.estimated + reserve > usable) {
