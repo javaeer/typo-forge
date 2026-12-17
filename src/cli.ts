@@ -12,6 +12,7 @@ import { assetDirs, resolveAsset, searchedHint } from './paths';
 import { fontManifest, missingChars } from './design/subsets';
 import { supportLines } from './support';
 import { ARCHETYPE_IDS, DENSITY_IDS } from './design/recipe';
+import { runGeneralRules } from './check/rules';
 
 const args = process.argv.slice(2);
 const cmd = args[0];
@@ -517,17 +518,19 @@ async function main() {
     } else if (mf) {
       console.log('  缺字：无（全部字符都在内置子集内，跨机字形一致）');
     }
-    // A1-8：解析期诊断（未定义脚注引用等），每条含规则号/行号/原因/建议
-    const diags = ir.diagnostics || [];
-    if (diags.length) {
-      console.log(`  诊断：${diags.length} 条`);
-      for (const d of diags) {
-        const at = d.line !== undefined ? `第 ${d.line + 1} 行` : '?';
-        console.log(`    [${d.severity}] ${d.rule} · ${at}：${d.message}${d.suggestion ? `\n        建议：${d.suggestion}` : ''}`);
-      }
-    } else {
-      console.log('  诊断：无');
+    // A4-2：规则化预检报告（含 FN-001 解析期诊断），三级严重度 / 规则号 / 行号 / 建议 / 是否阻止导出
+    const diags = runGeneralRules(ir, plan, token);
+    const errs = diags.filter((d) => d.severity === 'error');
+    const warns = diags.filter((d) => d.severity === 'warning');
+    const infos = diags.filter((d) => d.severity === 'info');
+    console.log(`  预检：${errs.length} 错误 / ${warns.length} 警告 / ${infos.length} 建议${errs.length ? ' · 不可交付' : ''}`);
+    for (const d of diags) {
+      const at = d.line !== undefined ? `第 ${d.line + 1} 行` : '?';
+      const block = d.blocksExport ? ' · 阻止导出' : '';
+      console.log(`    [${d.severity}] ${d.rule} · ${at}：${d.message}${block}`);
+      if (d.suggestion) console.log(`        建议：${d.suggestion}`);
     }
+    if (!diags.length) console.log('    无问题');
     console.log(`  预计页数：${plan.pages.length}`);
     plan.pages.forEach((p, i) => {
       const h = p.reduce((s, x) => s + x.estimated, 0);
