@@ -39,7 +39,7 @@
     "@types/node": "^22.0.0",
     "electron": "^38.8.6",
     "electron-builder": "^26.18.0",
-    "typescript": "^5.7.0"
+    "typescript": "^7.0.2"
   },
   "optionalDependencies": {
     "playwright": "^1.49.0"
