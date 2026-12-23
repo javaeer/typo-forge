@@ -100,42 +100,21 @@ jobs:
             echo "  资产对得上：$URL"
           done
 
-  # 老系统专用包：Electron 32（Chromium 128）是最后一个支持 macOS 10.15 的大版本，
-  # 33 起要求 macOS 11。主包继续用当前的 Electron，这条通道只为 10.15–11.x 的机器存在。
-  # 版本号钉在 electron-builder.legacy.cjs 里，不在这里传参 —— 免得两处不一致。
-  build-legacy:
-    name: 构建 · macOS 10.15+（Legacy）
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: 12.16.1
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: 安装依赖
-        run: pnpm install --frozen-lockfile
-
-      - name: 编译
-        run: pnpm build
-
-      # 这里刻意不跑 setup-electron：legacy 要的是 32.3.3，electron-builder 会自己去下，
-      # 先下 38 的 100MB 纯属浪费。
-      - name: 构建安装包
+      # ── 以下为 macOS 专属：主包与 Legacy 串行，减少一次 macOS runner 排队 ──
+      # 老系统专用包：Electron 32（Chromium 128）是最后一个支持 macOS 10.15 的大版本，
+      # 33 起要求 macOS 11。主包继续用当前的 Electron，这条通道只为 10.15–11.x 的机器存在。
+      # 版本号钉在 electron-builder.legacy.cjs 里，不在这里传参 —— 免得两处不一致。
+      - name: 构建老系统安装包（macOS 10.15+ Legacy）
+        if: runner.os == 'macOS'
         run: pnpm exec electron-builder --config electron-builder.legacy.cjs --mac --x64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+          # legacy 不跑 setup-electron：它要的是 32.3.3，electron-builder 会自己下
           ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
 
       # 不许「应该能装」：从产物里读最低系统版本，主版本 ≤ 10 才算真的支持 10.15
-      - name: 验证最低系统版本
+      - name: 验证 legacy 最低系统版本
+        if: runner.os == 'macOS'
         run: |
           set -euo pipefail
           APP=$(ls -d release-legacy/mac/*.app | head -1)
@@ -154,6 +133,7 @@ jobs:
       # legacy 绝不能带更新能力：升到主包 Electron 38 后 10.15 直接打不开。
       # 渠道标记必须注入，且不许生成任何 latest 元数据。
       - name: 验证 legacy 无自动更新
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
@@ -173,7 +153,8 @@ jobs:
           fi
           echo "legacy 无更新元数据，确认隔离"
 
-      - name: 上传构建产物
+      - name: 上传 legacy 构建产物
+        if: runner.os == 'macOS'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-macos-legacy
@@ -184,7 +165,7 @@ jobs:
 
   publish:
     name: 发布
-    needs: [build, build-legacy]
+    needs: [build]
     if: startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run
     runs-on: ubuntu-latest
     permissions:

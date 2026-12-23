@@ -42,14 +42,14 @@ jobs:
       - name: 版本一致性闸门
         run: node scripts/version-gate.mjs
 
-  # ── 1. 单元测试：三平台都跑 ────────────────────────────────────────────────
+  # ── 1. 单元测试：Linux + Windows（macOS 并入末尾 macos-suite，只申请一次 runner） ──
   test:
     name: 测试 · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -115,14 +115,14 @@ jobs:
           path: .ci-logs/
           if-no-files-found: warn
 
-  # ── 2. 跨平台哈希：结构层必须逐字节一致（§30 的核心验收） ──────────────────
+  # ── 2. 跨平台哈希：结构层必须逐字节一致（§30 的核心验收；macOS 在 macos-suite） ──
   determinism:
     name: 结构哈希 · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -223,14 +223,14 @@ jobs:
             .verify/
           if-no-files-found: warn
 
-  # ── 4. Electron 打包冒烟：三平台各打一次 dir ──────────────────────────────
+  # ── 4. Electron 打包冒烟：Linux + Windows（macOS 在 macos-suite） ──────────
   electron:
     name: 打包冒烟 · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -353,4 +353,187 @@ jobs:
             smoke.png
             smoke.log
             build-electron.log
+          if-no-files-found: ignore
+
+  # ── 5. macOS 合并 job：一次申请 runner，串起单测 / 结构哈希 / Electron 打包冒烟 ──
+  # 起因：GitHub 公共 macOS runner 容量紧张时，排队满 15 分钟会被平台直接取消
+  # （官方注解是 capacity 约束，不是代码失败）。原先 test / determinism / electron
+  # 各要一次 macOS runner，三次排队只要有一次失手整套 CI 就红，只能空提交重跑。
+  # 收拢成单个 job 后 macOS runner 只申请一次，排队失败面降到 1/3；代价是步骤串行。
+  macos-suite:
+    name: macOS 全套（单测 · 结构哈希 · 打包冒烟）
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 环境快照
+        shell: bash
+        run: |
+          mkdir -p "$CI_LOG_DIR"
+          {
+            echo "os: $RUNNER_OS / $RUNNER_ARCH"
+            echo "node: $(node -v)"
+            echo "npm: $(npm -v)"
+            echo "pnpm: $(pnpm -v)"
+            echo "tz: ${TZ:-<unset>} / $(date +%Z) / $(date -u +%FT%TZ)"
+            echo "locale: ${LANG:-<unset>} ${LC_ALL:-<unset>}"
+            echo "cores: $(sysctl -n hw.ncpu 2>/dev/null || echo '?')"
+            echo "git: $(git rev-parse --short HEAD)"
+          } | tee "$CI_LOG_DIR/env.txt"
+
+      - name: 安装依赖
+        shell: bash
+        run: pnpm install --frozen-lockfile 2>&1 | tee "$CI_LOG_DIR/install.log"
+
+      - name: 依赖审计（prod）
+        shell: bash
+        run: pnpm audit --prod --audit-level=high 2>&1 | tee "$CI_LOG_DIR/audit.log"
+
+      - name: 编译
+        shell: bash
+        run: pnpm build 2>&1 | tee "$CI_LOG_DIR/build.log"
+
+      - name: 安装 Chromium
+        shell: bash
+        run: pnpm exec playwright install chromium 2>&1 | tee "$CI_LOG_DIR/pw.log"
+
+      - name: 单元测试
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test --test-reporter=spec tests/*.test.mjs 2>&1 | tee "$CI_LOG_DIR/test.log"
+
+      - name: CLI 自检
+        shell: bash
+        run: node dist/cli.js selftest 2>&1 | tee "$CI_LOG_DIR/selftest.log"
+
+      # 比对页数 + 结构哈希。像素哈希只在同平台有意义，这里刻意不比。
+      - name: 基线比对（页数 + 结构哈希）
+        shell: bash
+        run: |
+          set -o pipefail
+          node dist/cli.js doctor || true
+          bash scripts/baseline.sh --check 2>&1 | tee "$CI_LOG_DIR/baseline.log"
+          # 只看退出码不够：macOS 上脚本曾死在最后的 echo 上、退出码却传不出去，
+          # 于是 CI 绿着、比对其实没走完。断言输出里有"基线一致"，绿才算真的验过。
+          grep -q "基线一致" "$CI_LOG_DIR/baseline.log"
+
+      - name: 同平台双次渲染像素一致
+        shell: bash
+        run: |
+          set -euo pipefail
+          node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o run-a
+          node dist/cli.js render examples/markdown-demo.md --platform xhs --theme editorial -o run-b
+          a=$(node scripts/hashdir.mjs run-a | cut -d' ' -f1)
+          b=$(node scripts/hashdir.mjs run-b | cut -d' ' -f1)
+          # 变量必须写 ${a}：macOS 上 LANG 未设、locale 退化为 C 时，
+          # bash 会把紧跟其后的全角括号字节当成变量名的一部分，
+          # 于是 set -u 报 "a?: unbound variable" —— 在 Linux 上永远复现不了。
+          if [ "${a}" = "${b}" ]; then
+            echo "✓ 同平台双次渲染字节一致: ${a}"
+          else
+            echo "✗ 双次渲染不一致: ${a} vs ${b}"
+            exit 1
+          fi
+
+      # pnpm install 默认不跑 electron 的 postinstall（见 pnpm-workspace.yaml：
+      # 那 100MB 不该挡住只想用 CLI / Studio 的人）。打包必须显式补，且带镜像重试 ——
+      # 否则 GitHub 到 electron 下载源偶发 ECONNRESET，整个 job 白跑。
+      - name: 补 Electron 二进制
+        shell: bash
+        run: node scripts/setup-electron.mjs 2>&1 | tee "$CI_LOG_DIR/setup-electron.log"
+
+      - name: 打包（dir，只验证装得起来）
+        shell: bash
+        run: pnpm exec electron-builder --dir --publish never 2>&1 | tee "$CI_LOG_DIR/build-electron.log"
+
+      # 用户问「10.15 能不能装」时，答案不该来自回忆，而该来自产物本身：
+      # LSMinimumSystemVersion 是系统真正会读的那一行，lipo 说明这张包能喂给哪些 CPU。
+      # 顺便在这里打一次 x64，证明交叉架构打包是可行的（Intel Mac 才有 x64 包可用）。
+      - name: 系统要求核查（macOS：架构 + 最低系统版本）
+        run: |
+          set -uo pipefail
+          pnpm exec electron-builder --mac --x64 --dir --publish never 2>&1 | tail -5
+          for app in release/mac*/TypoForge.app; do
+            [ -d "$app" ] || continue
+            echo "== $app"
+            echo -n "   LSMinimumSystemVersion: "
+            /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist" || echo "(未设置)"
+            echo -n "   archs: "
+            lipo -archs "$app/Contents/MacOS/TypoForge"
+          done
+
+      # 老系统包（Electron 32）不能等到打 tag 才发现配置错了 —— 那时 release 已经发了。
+      # 这里每次 CI 都打一份 dir 包，并从 Info.plist 里读它自己声明的最低系统版本。
+      - name: 老系统包核查（Legacy = Electron 32）
+        run: |
+          set -uo pipefail
+          pnpm exec electron-builder --config electron-builder.legacy.cjs --mac --x64 --dir --publish never 2>&1 | tail -5
+          APP=$(ls -d release-legacy/mac*/TypoForge.app | head -1)
+          [ -d "$APP" ] || { echo "::error::找不到 legacy 产物 —— 构建没成功"; exit 1; }
+          echo "== $APP"
+          MIN=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")
+          [ -n "$MIN" ] || { echo "::error::Info.plist 里没有 LSMinimumSystemVersion"; exit 1; }
+          echo "   LSMinimumSystemVersion: $MIN"
+          echo -n "   archs: "; lipo -archs "$APP/Contents/MacOS/TypoForge"
+          MAJ=${MIN%%.*}
+          if [ "$MAJ" -ge 11 ]; then
+            echo "::error::Legacy 包最低系统版本是 ${MIN}，不支持 macOS 10.15 —— 检查 electron-builder.legacy.cjs"
+            exit 1
+          fi
+
+      - name: 冒烟启动（macOS）
+        run: |
+          # macOS 自带 bash 环境里没有 coreutils 的 timeout（Linux/Windows 有），
+          # 直接调会得到 "timeout: command not found" —— 首跑就是这么红的。
+          # 改成"后台启动 + 轮询 + 到点强杀"，三平台通用，且 stderr 一并收进日志：
+          # 之前只 tee stdout，应用崩在 stderr 上时日志是空的，等于没日志。
+          set -uo pipefail
+          # 上面还打了一份 x64，这里明确挑本机架构那份
+          APP=$(ls -d release/mac-arm64/TypoForge.app 2>/dev/null || find release -maxdepth 3 -name "TypoForge.app" | head -1)
+          echo "APP=$APP"
+          [ -x "$APP/Contents/MacOS/TypoForge" ] || { echo "✗ 找不到可执行文件"; ls -R release | head -50; exit 1; }
+          env TYPEFORGE_SMOKE="$PWD/smoke.png" "$APP/Contents/MacOS/TypoForge" > smoke.log 2>&1 &
+          pid=$!
+          for _ in $(seq 1 180); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          kill -9 "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          echo "----- smoke.log -----"
+          cat smoke.log
+          echo "--------------------"
+          grep -q "SMOKE_OK" smoke.log || { echo "✗ 未见 SMOKE_OK"; exit 1; }
+
+      - name: 上传诊断日志
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: logs-macos
+          path: |
+            .ci-logs/
+            run-a/
+            run-b/
+            .baseline/
+          if-no-files-found: warn
+
+      - name: 上传冒烟产物
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: smoke-macos
+          path: |
+            smoke.png
+            smoke.log
+            .ci-logs/build-electron.log
           if-no-files-found: ignore
