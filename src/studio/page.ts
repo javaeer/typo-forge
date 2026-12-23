@@ -145,6 +145,16 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   .source-tag{font-size:10px;color:#6a9a6a;white-space:nowrap}
   .source-tag.copy{color:#a08a60}
   .source-tag.dirty{color:#e0a060}
+  .export-progress{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .export-progress .bar{flex:1;height:6px;background:#2c3a2c;border-radius:3px;overflow:hidden}
+  .export-progress .bar i{display:block;height:100%;background:#7fd67f;transition:width .2s}
+  .export-card.err{background:#2a1414;border-top:1px solid #6a2020}
+  .export-card .err-title{color:#ff9a9a;font-weight:700;margin-bottom:6px}
+  .export-card .err-msg{color:#f0d0d0;margin-bottom:4px}
+  .export-card .err-tip{color:#bcd;margin-bottom:6px}
+  .export-card .err-actions{display:flex;gap:10px;align-items:center;margin-top:6px}
+  .export-card .err-actions button{font-size:11px;padding:4px 10px;border:1px solid #6a3030;background:#3a1c1c;color:#ffd0d0;cursor:pointer;border-radius:4px}
+  .export-card pre.diag{max-height:140px;overflow:auto;background:#1a1010;padding:8px;font-size:10px;color:#d99;margin-top:8px;white-space:pre-wrap}
   .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#2a2a2a;border:1px solid #444;color:#fff;padding:9px 18px;border-radius:6px;font-size:12px;opacity:0;pointer-events:none;transition:all .2s}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   .hide{display:none!important}
@@ -1044,19 +1054,60 @@ $('btnSaveTheme').onclick = async () => {
   } catch (e) { setStatus(e.message, true); }
 };
 
-// ---- 导出 ----
+// ---- 导出：轮询阶段进度 + 结构化错误面板（B5）----
+let exportPollTimer = null;
+async function pollExport(id, startedAt) {
+  try {
+    const r = await fetch('/api/export/status?id=' + encodeURIComponent(id));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '查询导出状态失败');
+    const waited = d.waitedSec == null ? Math.round((Date.now() - startedAt) / 1000) : d.waitedSec;
+    const last = d.stages[d.stages.length - 1];
+    const pct = last ? last.pct : 5;
+    const card = $('exportCard');
+    card.className = 'export-card show' + (d.status === 'error' ? ' err' : '');
+    if (d.status === 'running') {
+      const trail = d.stages.slice(-4).map(s => s.stage + (s.detail ? ' ' + s.detail : '')).join(' → ');
+      card.innerHTML = '<div class="export-progress"><b>导出中…</b><span class="bar"><i style="width:' + pct + '%"></i></span><span>' + pct + '% · 已等待 ' + waited + 's</span></div>'
+        + '<div class="path">' + trail + '</div>';
+      setStatus('导出中：' + (last ? last.stage + ' ' + last.detail : '准备中') + '（' + waited + 's）');
+      exportPollTimer = setTimeout(() => pollExport(id, startedAt), 350);
+      return;
+    }
+    clearTimeout(exportPollTimer);
+    if (d.status === 'error') {
+      const e = d.error || { code: 'UNKNOWN', title: '导出失败', message: '未知错误', suggestion: '重试' };
+      const diag = String(d.diagnostic || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      card.innerHTML = '<div class="err-title">[' + e.code + '] ' + e.title + '</div>'
+        + '<div class="err-msg">' + e.message + '</div>'
+        + '<div class="err-tip">建议：' + e.suggestion + '</div>'
+        + (e.pathOrLine ? '<div class="path">位置：' + e.pathOrLine + '</div>' : '')
+        + '<div class="err-actions"><button id="btnExportRetry">重试</button><button id="btnCopyDiag">复制诊断</button><span class="path">已等待 ' + waited + 's</span></div>'
+        + '<pre class="diag">' + diag + '</pre>';
+      $('btnExportRetry').onclick = () => $('btnExport').click();
+      $('btnCopyDiag').onclick = () => navigator.clipboard.writeText(d.diagnostic || '').then(() => toast('诊断已复制'));
+      setStatus('导出失败：' + e.title, true);
+      return;
+    }
+    const res = d.result || {};
+    const links = (res.outputs || []).map(o => '<a href="' + o.url + '" target="_blank">' + o.name + '</a>').join('');
+    card.innerHTML = '<div>' + links + '<a href="' + res.zipUrl + '"><b>⤓ 全部打包 .zip</b></a></div>' +
+      '<div class="path">' + res.outDir + ' · 用时 ' + waited + 's</div>';
+    setStatus('导出完成：' + (res.outputs || []).length + ' 个文件');
+  } catch (e) {
+    clearTimeout(exportPollTimer);
+    setStatus(e.message, true);
+  }
+}
 $('btnExport').onclick = async () => {
-  const btn = $('btnExport'); btn.disabled = true; setStatus('导出中…');
+  const btn = $('btnExport'); btn.disabled = true; setStatus('提交导出任务…');
   try {
     const r = await fetch('/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ markdown: md.value, state: S }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || '导出失败');
-    const links = d.outputs.map(o => '<a href="' + o.url + '" target="_blank">' + o.name + '</a>').join('');
-    $('exportCard').className = 'export-card show';
-    $('exportCard').innerHTML = '<div>' + links + '<a href="' + d.zipUrl + '"><b>⤓ 全部打包 .zip</b></a></div>' +
-      '<div class="path">' + d.outDir + '</div>';
-    setStatus('导出完成：' + d.outputs.length + ' 个文件');
+    clearTimeout(exportPollTimer);
+    await pollExport(d.id, Date.now());
   } catch (e) { setStatus(e.message, true); }
   finally { btn.disabled = false; }
 };

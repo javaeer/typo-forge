@@ -346,9 +346,10 @@ export async function dispatch(
   ir: ContentIR,
   plan: LayoutPlan,
   token: DesignToken,
-  outDir: string
+  outDir: string,
+  onStage?: (stage: string, detail: string) => void
 ): Promise<AdaptResult> {
-  return registryDispatch(platform, { ir, plan, token, outDir });
+  return registryDispatch(platform, { ir, plan, token, outDir, onStage });
 }
 
 export function buildManifest(

@@ -174,6 +174,7 @@ export interface AdaptContext {
   plan: LayoutPlan;
   token: DesignToken;
   outDir: string;
+  onStage?: (stage: string, detail: string) => void;
 }
 
 export interface PlatformAdapter {

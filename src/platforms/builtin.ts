@@ -9,8 +9,10 @@ import { adaptWechat, adaptX } from '../adapters';
 // 小红书：3:4 卡片 PNG
 const xhs: PlatformAdapter = {
   id: 'xhs', label: '小红书 · 3:4 卡片', kind: 'image',
-  async render({ plan, token, outDir }): Promise<AdaptResult> {
-    const files = await renderPages(plan, token, outDir, 'xhs');
+  async render({ plan, token, outDir, onStage }): Promise<AdaptResult> {
+    const files = await renderPages(plan, token, outDir, 'xhs', onStage
+      ? (done, total) => onStage('渲染', `${done} / ${total} 页`)
+      : undefined);
     return { outputs: files.map((f) => ({ file: f.file, width: f.width, height: f.height })) };
   },
 };

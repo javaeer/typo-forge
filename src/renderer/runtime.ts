@@ -201,7 +201,8 @@ export async function renderPages(
   plan: { pages: LayoutSlot[][] },
   token: DesignToken,
   outDir: string,
-  prefix = 'card'
+  prefix = 'card',
+  onPage?: (done: number, total: number) => void
 ): Promise<{ file: string; width: number; height: number }[]> {
   fs.mkdirSync(outDir, { recursive: true });
   const browser = await launchBrowser();
@@ -220,6 +221,7 @@ export async function renderPages(
       await page.screenshot({ path: file, fullPage: false, animations: 'disabled' });
       outputs.push({ file, width: token.canvas.width, height: token.canvas.height });
       console.log(`  ✓ ${path.basename(file)}`);
+      if (onPage) onPage(i + 1, total);
     }
   } finally {
     await browser.close();

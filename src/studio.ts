@@ -25,6 +25,9 @@ import { insertAfter, appendSnippet, deleteBlock, retypeBlock, swapBlocks, MdBlo
 import { zipDir } from './zip';
 import { assetDirs } from './paths';
 import { pageHTML, StudioConfig } from './studio/page';
+import { SourceConflictError } from './studio-types';
+export { SourceConflictError };
+import { classifyExportError, ExportErrorInfo, ExportStage } from './export-stage';
 
 // 工作根：CLI 下就是当前目录；桌面版（Electron）由主进程在启动前改到
 // 「文稿/TypoForge」—— 打包后 process.cwd() 可能是 / 或应用安装目录，写不进去。
@@ -70,15 +73,6 @@ function sourceOf(file?: string): { source: string; baseDir?: string; realPath?:
 // 工作根切到「文稿/TypoForge」，那时写死的旧路径已经失效 —— 上传的图会落到
 // 安装目录（常常只读），而 Markdown 在工作根里永远找不到它。
 const uploadDir = () => path.join(ROOT, '.studio', 'uploads');
-
-export class SourceConflictError extends Error {
-  readonly code = 'SOURCE_CONFLICT';
-  readonly currentHash: string;
-  constructor(currentHash: string) {
-    super('源文件已被外部修改，拒绝覆盖');
-    this.currentHash = currentHash;
-  }
-}
 
 export interface SourceSaveResult { hash: string; backup?: string; bytes: number }
 
@@ -288,6 +282,33 @@ function safeBase(name: string, taken?: Set<string>): string {
   return b;
 }
 
+// ---------- B5：导出任务状态（内存 Map，轮询消费） ----------
+interface ExportJob {
+  id: string;
+  status: 'running' | 'done' | 'error';
+  stages: ExportStage[];
+  startedAt: number;
+  finishedAt?: number;
+  result?: Record<string, unknown>;
+  error?: ExportErrorInfo;
+  diagnostic?: string;
+}
+const exportJobs = new Map<string, ExportJob>();
+const EXPORT_JOB_MAX = 20;
+function pushExportStage(id: string, stage: string, detail: string) {
+  const job = exportJobs.get(id);
+  if (!job) return;
+  let pct = stage === '完成' ? 100
+    : stage === '检查环境' ? 5 : stage === '编译' ? 15 : stage === '分页' ? 25
+    : stage === '生成产物' ? 85 : stage === '打包' ? 95 : 50;
+  const m = detail.match(/^(\d+)\s*\/\s*(\d+)/);
+  if (stage === '渲染' && m && Number(m[2]) > 0) pct = 30 + Math.round((Number(m[1]) / Number(m[2])) * 50);
+  const last = job.stages[job.stages.length - 1];
+  if (last && last.stage === stage && last.detail === detail) return;
+  job.stages.push({ stage, detail, pct });
+  if (job.stages.length > 120) job.stages.shift();
+}
+
 // ---------- 服务 ----------
 
 export interface StudioServer {
@@ -458,29 +479,79 @@ export function createStudioServer(): StudioServer {
       if (p === '/api/export' && req.method === 'POST') {
         const body = JSON.parse(await readBody(req));
         const st = normalizeState(body.state);
-        const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-        const dirName = `studio-${stamp}`;
-        const outDir = path.join(outRoot(), dirName);
-        const sc = sourceOf(st.file);
-        const manifest = await compileAndRender(body.markdown || '', {
-          theme: st.theme,
-          platform: st.platform,
-          brand: st.brand || undefined,
-          outDir,
-          source: sc.source,
-          baseDir: sc.baseDir,
-          roots: [ROOT],
-          ...stateToOptions(st),
-        });
-        const outputs = manifest.outputs.map((o) => ({
-          name: path.basename(o.file),
-          url: `/api/file?d=${encodeURIComponent(dirName)}&f=${encodeURIComponent(path.basename(o.file))}`,
-        }));
+        const id = randomBytes(8).toString('hex');
+        const job: ExportJob = { id, status: 'running', stages: [], startedAt: Date.now() };
+        exportJobs.set(id, job);
+        if (exportJobs.size > EXPORT_JOB_MAX) {
+          const oldest = [...exportJobs.keys()].find((k) => exportJobs.get(k)?.status !== 'running');
+          if (oldest) exportJobs.delete(oldest);
+        }
+        // 异步执行，立即返回 id；前端轮询 /api/export/status 获取阶段与可复制诊断
+        (async () => {
+          try {
+            const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+            const dirName = `studio-${stamp}`;
+            const outDir = path.join(outRoot(), dirName);
+            const sc = sourceOf(st.file);
+            pushExportStage(id, '检查环境', `主题 ${st.theme} · 平台 ${st.platform}`);
+            const manifest = await compileAndRender(body.markdown || '', {
+              theme: st.theme,
+              platform: st.platform,
+              brand: st.brand || undefined,
+              outDir,
+              source: sc.source,
+              baseDir: sc.baseDir,
+              roots: [ROOT],
+              ...stateToOptions(st),
+              onStage: (stage, detail) => pushExportStage(id, stage, detail),
+            });
+            pushExportStage(id, '打包', '生成产物清单与压缩包');
+            const outputs = manifest.outputs.map((o) => ({
+              name: path.basename(o.file),
+              url: `/api/file?d=${encodeURIComponent(dirName)}&f=${encodeURIComponent(path.basename(o.file))}`,
+            }));
+            pushExportStage(id, '完成', `${outputs.length} 个文件`);
+            job.result = {
+              outDir: path.relative(ROOT, outDir),
+              outputs,
+              zipUrl: `/api/zip?d=${encodeURIComponent(dirName)}`,
+              cli: stateToCli(st),
+            };
+            job.status = 'done';
+          } catch (e: any) {
+            const err = classifyExportError(e);
+            console.error('[studio:export]', err.code, err.message);
+            job.error = err;
+            job.diagnostic = [
+              'TypoForge 导出诊断',
+              `时间：${new Date().toISOString()}`,
+              `错误码：${err.code}`,
+              `标题：${err.title}`,
+              `原因：${err.message}`,
+              `建议：${err.suggestion}`,
+              `阶段：${job.stages.map((s) => s.stage + ' ' + s.detail).join(' → ')}`,
+              `技术详情：${err.technical || ''}`,
+            ].join('\n');
+            job.status = 'error';
+          } finally {
+            job.finishedAt = Date.now();
+          }
+        })();
+        return json(res, 200, { id });
+      }
+
+      if (p === '/api/export/status' && req.method === 'GET') {
+        const id = url.searchParams.get('id') || '';
+        const job = exportJobs.get(id);
+        if (!job) return json(res, 404, { error: '导出任务不存在' });
         return json(res, 200, {
-          outDir: path.relative(ROOT, outDir),
-          outputs,
-          zipUrl: `/api/zip?d=${encodeURIComponent(dirName)}`,
-          cli: stateToCli(st),
+          id: job.id,
+          status: job.status,
+          stages: job.stages,
+          waitedSec: Math.round(((job.finishedAt || Date.now()) - job.startedAt) / 1000),
+          result: job.result,
+          error: job.error,
+          diagnostic: job.diagnostic,
         });
       }
 

@@ -146,14 +146,20 @@ export async function compileAndRender(
   opts: {
     theme: string; platform: string; outDir: string; source?: string; brand?: string; plugins?: boolean; pluginAllow?: string[]; pluginDeny?: string[];
     baseDir?: string; roots?: string[];
+    onStage?: (stage: string, detail: string) => void;
   } & ApplyOptions
 ): Promise<RenderManifest> {
+  const stage = opts.onStage || (() => {});
+  stage('检查环境', `主题 ${opts.theme} · 平台 ${opts.platform}`);
   const token = resolveToken(opts);
+  stage('编译', '解析 Markdown 与图片资源');
   const { ir, plan, token: docToken } = compileToPlan(md, token, opts.source, { plugins: opts.plugins, pluginAllow: opts.pluginAllow, pluginDeny: opts.pluginDeny, baseDir: opts.baseDir, roots: opts.roots, overrides: opts });
   console.log(`  解析：${ir.blocks.length} 个块 / 主题 ${token.name} / 平台 ${opts.platform}`);
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);
+  stage('分页', `${plan.pages.length} 页 · ${ir.blocks.length} 块`);
 
-  const result = await dispatch(opts.platform as Platform, ir, plan, docToken, opts.outDir);
+  const result = await dispatch(opts.platform as Platform, ir, plan, docToken, opts.outDir, stage);
+  stage('生成产物', `${result.outputs.length} 个文件`);
   // A3-2：宽表降级策略写入 manifest（default 路径无宽表时为空，note 里不多一个字）
   const wideTables = ir.blocks.filter((b) => b.type === 'table' && b.table)
     .map((b) => wideTableDiagnosis(b.table!, token)).filter((d) => d.tooWide);
