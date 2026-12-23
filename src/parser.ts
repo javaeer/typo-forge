@@ -457,12 +457,15 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
 
     // ④ 图片：独占一行的 ![alt](src "title") 成块（编译期内嵌 data URI）
     //    夹在文字中间的走行内图，不抢块位
-    const img = line.match(/^\s*!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"([^"]*)")?\s*\)\s*$/);
+    //    目标支持 <含空格路径> 与未包裹的含空格路径；无空格路径输出逐字节不变。
+    const img = line.match(/^\s*!\[([^\]]*)\]\(\s*(<[^>]+>|[^)]+?)(?:\s+"([^"]*)")?\s*\)\s*$/);
     if (img) {
       const alt = img[1] || '';
+      const rawSrc = img[2].trim();
+      const src = rawSrc.startsWith('<') && rawSrc.endsWith('>') ? rawSrc.slice(1, -1) : rawSrc;
       push({
         type: 'image', text: renderInline(alt),
-        image: { src: img[2], alt, width: 0, height: 0 },
+        image: { src, alt, width: 0, height: 0 },
         src: { start: i, end: i },
       });
       i++;

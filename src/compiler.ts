@@ -93,9 +93,16 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
     if (b.type !== 'image' || !b.image) continue;
     const { src } = b.image;
     assertLocalImage(src);
-    const candidate = path.isAbsolute(src)
-      ? [src]
-      : [...bases, ...fallback].map((d) => path.resolve(d, src));
+    // 路径可能来自 URL 编码（如 %E4%B8%AD%E6%96%87、%20）或 Windows 反斜杠；
+    // 先按原文找，未命中再解码并统一分隔符，非法编码按原文处理（不静默吞）。
+    let decoded = src;
+    try { decoded = decodeURIComponent(src); } catch { /* 静默：非法的 % 序列保留原文，避免误伤字面量 */ }
+    decoded = decoded.replace(/\\/g, '/');
+    assertLocalImage(decoded);
+    const variants = [src, decoded].filter((s, i, a) => a.indexOf(s) === i);
+    const candidate = variants.some((s) => path.isAbsolute(s))
+      ? variants.filter((s) => path.isAbsolute(s))
+      : variants.flatMap((s) => [...bases, ...fallback].map((d) => path.resolve(d, s)));
     const hit = candidate.find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
     if (!hit) {
       throw new Error(

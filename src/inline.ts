@@ -61,11 +61,23 @@ function findClose(s: string, from: number, open: string, close: string): number
 }
 
 // 拆 "[文字](目标 "标题")" → 三段
+// 注意：takeLinks 运行在 HTML 转义之后，所以 <...> 到这里已是 &lt;...&gt;。
+// 支持 <含空格路径> 与未包裹的含空格路径；无空格路径输出逐字节不变。
 function splitTarget(raw: string): { url: string; title?: string } {
   const t = raw.trim();
-  const m = t.match(/^(\S+)\s+"([^"]*)"$/);
-  if (m) return { url: m[1].replace(/^<|>$/g, ''), title: m[2] };
-  return { url: t.replace(/^<|>$/g, '') };
+  const unwrap = (s: string) => s
+    .replace(/^(?:&lt;|<)/, '')
+    .replace(/(?:&gt;|>)$/, '')
+    .replace(/&amp;/g, '&');
+  const m = t.match(/^(&lt;.*?&gt;|<[^>]+>|\S+)\s+"([^"]*)"$/);
+  if (m) return { url: unwrap(m[1]), title: m[2] };
+  if (t.startsWith('&lt;') || t.startsWith('<')) {
+    const open = t.startsWith('&lt;') ? '&lt;' : '<';
+    const close = t.startsWith('&lt;') ? '&gt;' : '>';
+    const end = t.indexOf(close, open.length);
+    if (end > 0) return { url: unwrap(t.slice(0, end + close.length)) };
+  }
+  return { url: unwrap(t) };
 }
 
 function takeLinks(src: string, store: Store): string {

@@ -3,7 +3,7 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { randomBytes } from 'crypto';
+import { randomBytes, createHash } from 'crypto';
 import { spawn } from 'child_process';
 import { compileAndRender, compileToPlan, loadTheme } from './compiler';
 import { buildHTML } from './renderer';
@@ -50,15 +50,19 @@ export function setStudioRoot(dir: string): string {
  * 把真实路径传进来（realpath），服务端用它当图片解析基准。
  * key 用相对路径，与 state.file（契约要求相对）对得上。
  */
-const sourceOrigins = new Map<string, string>();
+const sourceOrigins = new Map<string, { realPath: string; openedHash: string; writable: boolean }>();
 const originKey = (file: string) => file.replace(/\\/g, '/').replace(/^\.\//, '');
+const sha256 = (buf: Buffer | string) => createHash('sha256').update(buf).digest('hex');
 
 /** Markdown 来源：文件名 + 所在目录。目录用来解析相对图片路径，缺了它图片就只在 cwd 下找 */
-function sourceOf(file?: string): { source: string; baseDir?: string } {
+function sourceOf(file?: string): { source: string; baseDir?: string; realPath?: string; openedHash?: string; writable?: boolean } {
   if (!file) return { source: 'studio.md' };
-  const real = sourceOrigins.get(originKey(file));
-  if (real && fs.existsSync(real)) {
-    return { source: path.basename(real), baseDir: path.dirname(real) };
+  const rec = sourceOrigins.get(originKey(file));
+  if (rec && fs.existsSync(rec.realPath)) {
+    return {
+      source: path.basename(rec.realPath), baseDir: path.dirname(rec.realPath),
+      realPath: rec.realPath, openedHash: rec.openedHash, writable: rec.writable,
+    };
   }
   return { source: path.basename(file), baseDir: path.dirname(file) };
 }
@@ -205,9 +209,26 @@ function buildToken(s: StudioState): { token: ReturnType<typeof loadTheme>; note
   return { token, notes, baseColors };
 }
 
-function safeBase(name: string): string {
-  const b = path.basename(name).replace(/[^\w.\-()\u4e00-\u9fa5]/g, '_');
-  return b || 'upload.bin';
+/**
+ * 上传文件名保真：只替换真正不能出现在文件名里的字符（斜杠/控制字符/NUL/
+ * Windows 非法字符），保留空格与全部合法 Unicode（中文、全角标点、繁体、emoji）。
+ * 前导点、Windows 设备保留名、空名全部挡住；同名冲突按调用方传入的 taken 加 -2 后缀。
+ */
+function safeBase(name: string, taken?: Set<string>): string {
+  let b = String(name || '').replace(/\\/g, '/').split('/').pop() || '';
+  b = b.replace(/[\x00-\x1f\x7f/\\<>:"|?*]/g, '_');
+  b = b.replace(/^\.+/, '').replace(/[. ]+$/, '');
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(b.replace(/\..*$/, ''))) b = '_' + b;
+  if (!b) b = 'upload.bin';
+  if (taken) {
+    const ext = path.extname(b);
+    const stem = ext ? b.slice(0, -ext.length) : b;
+    let n = 1, cand = b;
+    while (taken.has(cand.toLowerCase())) { n++; cand = `${stem}-${n}${ext}`; }
+    taken.add(cand.toLowerCase());
+    b = cand;
+  }
+  return b;
 }
 
 // ---------- 服务 ----------
@@ -439,7 +460,8 @@ export function createStudioServer(): StudioServer {
       }
 
       if (p === '/api/upload' && req.method === 'POST') {
-        const name = safeBase(url.searchParams.get('name') || 'upload.bin');
+        const originalName = url.searchParams.get('name') || 'upload.bin';
+        let savedName = safeBase(originalName);
         const buf = await readRaw(req);
         if (!buf.length) return json(res, 400, { error: '空文件' });
 
@@ -459,15 +481,28 @@ export function createStudioServer(): StudioServer {
         const dir = uploadDir();
         fs.mkdirSync(dir, { recursive: true });
         // S4 纵深兜底：safeBase 已剥掉目录成分，这里确保解析后仍在 uploads/ 内。
-        const target = path.resolve(dir, name);
+        let target = path.resolve(dir, savedName);
         if (!target.startsWith(dir + path.sep)) return json(res, 400, { error: '路径非法' });
+        // 同名同内容幂等复用；同名不同内容才加 -2 后缀，绝不静默覆盖已上传的图
+        if (fs.existsSync(target) && !fs.readFileSync(target).equals(buf)) {
+          const taken = new Set(fs.readdirSync(dir).map((x) => x.toLowerCase()));
+          savedName = safeBase(originalName, taken);
+          target = path.resolve(dir, savedName);
+          if (!target.startsWith(dir + path.sep)) return json(res, 400, { error: '路径非法' });
+        }
         fs.writeFileSync(target, buf);
         // 必须返回相对工作根的路径：normalizeState / stateToCli 的契约只认这种形式，
         // 绝对路径会被判为不合法并悄悄回退到 examples/demo.md —— 这正是
         // 「上传了文件却每次都渲染成示例」的根因。
         const rel = path.relative(ROOT, target);
-        if (realFile) sourceOrigins.set(originKey(rel), realFile);
-        return json(res, 200, { path: rel, originDir: realFile ? path.dirname(realFile) : undefined });
+        if (realFile) sourceOrigins.set(originKey(rel), { realPath: realFile, openedHash: sha256(buf), writable: true });
+        return json(res, 200, {
+          path: rel,
+          originDir: realFile ? path.dirname(realFile) : undefined,
+          originalName,
+          savedName,
+          contentHash: sha256(buf),
+        });
       }
 
       if (p === '/api/theme/save' && req.method === 'POST') {

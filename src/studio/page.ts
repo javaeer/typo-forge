@@ -196,6 +196,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
     <option value="fast">简洁</option><option value="fine">完整</option><option value="src">源码</option>
   </select>
   <button id="btnUndo" title="撤销上一步块编辑（Ctrl/⌘ + Z）">撤销</button>
+  <button id="btnRedo" title="重做（Ctrl/⌘ + Shift + Z）">重做</button>
   <button id="btnPanel" title="显示/隐藏参数台">参数台</button>
   <button id="btnLink" title="复制当前配置的分享链接">链接</button>
   <button id="btnSupport" title="这个引擎支持哪些 Markdown 语法">支持</button>
@@ -215,10 +216,12 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
       <select id="insKind" class="mini" title="在光标处插入指令块">
         <option value="">插入指令块…</option>${MD_SNIPPETS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}
       </select>
+      <button class="mini" id="btnInsertImg" title="上传图片并插入到光标处（支持中文/空格文件名）">插入图片</button>
       <button class="mini" id="btnOpenMd" title="打开本地 .md 文件（也可直接拖进来，或用 Ctrl/⌘+O）">打开 .md</button></span>
     </div>
     <textarea id="md" spellcheck="false" placeholder="在这里写内容，或把 .md 文件拖进来…"></textarea>
     <input type="file" id="mFile" accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain" class="hide">
+    <input type="file" id="mImgFile" accept="image/*" class="hide">
   </section>
   <section class="pane outline-pane">
     <div class="pane-title"><span>块大纲</span><span id="outline-count">—</span></div>
@@ -382,9 +385,22 @@ const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '',
 
 // 撤销栈（§26.1）：只存 md 字符串快照。不需要逆操作 —— 每次操作产出的就是完整新串
 const UNDO = [];
+const REDO = [];
 const UNDO_MAX = 20;
+function syncUndo() {
+  $('btnUndo').disabled = UNDO.length === 0;
+  $('btnRedo').disabled = REDO.length === 0;
+}
 function pushUndo(prev) { UNDO.push(prev); if (UNDO.length > UNDO_MAX) UNDO.shift(); syncUndo(); }
-function syncUndo() { $('btnUndo').disabled = UNDO.length === 0; }
+// 正文唯一改写入口：所有块操作/插入/写回/模板切换都收敛到这里（B3 统一）
+function commitMarkdown(next, reason) {
+  if (next === md.value) return;
+  pushUndo(md.value);
+  REDO.length = 0;
+  md.value = next;
+  currentBlock = null; editPanel.classList.remove('show');
+  renderOutline(); touched();
+}
 
 // 三模式：只切 body 类名，不销毁任何控件 —— syncControls() 读 .value 依旧正常
 function applyMode() {
@@ -882,7 +898,9 @@ function openMd(file) {
       const r2 = await fetch(u, { method: 'POST', body: file });
       const d2 = await r2.json();
       if (r2.ok && d2.path) {
+        // 以服务端保真后的 savedName 为准，避免同名冲突产生 -2 后缀时 S.file 错位
         S.file = d2.path;
+        $('fileTag').textContent = d2.savedName || file.name;
         $('fileTag').title = d2.path + (d2.originDir ? ' · 图片目录：' + d2.originDir : ' · 浏览器模式：同目录图片无法自动加载');
         saveHash(); preview();
       }
@@ -908,14 +926,34 @@ window.addEventListener('drop', (e) => {
   if (f) openMd(f);
 });
 
-// ---- 上传：图片 / 字体文件都落到 .studio/uploads ----
+// ---- 上传：图片 / 字体文件都落到 .studio/uploads（文件名保真，支持中文/空格/全角标点） ----
 async function upload(file, onDone) {
-  const fd = file;
-  const r = await fetch('/api/upload?name=' + encodeURIComponent(file.name), { method: 'POST', body: fd });
+  const r = await fetch('/api/upload?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
   const d = await r.json();
-  if (!r.ok) { toast(d.error || '上传失败'); return; }
-  onDone(d.path); toast('已上传：' + d.path);
+  if (!r.ok) { toast(d.error || '上传失败'); return null; }
+  if (onDone) onDone(d.path);
+  toast('已上传：' + (d.savedName || d.path));
+  return d;
 }
+function insertAtCursor(text, reason) {
+  const start = md.selectionStart == null ? md.value.length : md.selectionStart;
+  const end = md.selectionEnd == null ? start : md.selectionEnd;
+  commitMarkdown(md.value.slice(0, start) + text + md.value.slice(end), reason || '插入');
+  md.focus();
+  md.selectionStart = md.selectionEnd = start + text.length;
+}
+$('btnInsertImg').onclick = () => $('mImgFile').click();
+$('mImgFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const d = await upload(f, null);
+    if (!d || !d.path) return;
+    const label = (d.savedName || f.name).replace(/\\.[^.]+$/, '');
+    // 用 <...> 包裹真实相对路径：中文、空格、全角标点都能被块/行内图片解析
+    insertAtCursor('![' + label + '](<' + d.path + '>)\\n', '插入图片');
+  } catch (err) { toast('图片插入失败：' + (err.message || err)); }
+};
 $('pUpload').onclick = () => $('pFile').click();
 $('pFile').onchange = (e) => { if (e.target.files[0]) upload(e.target.files[0], (p) => { S.paperOpts.image = p; syncControls(); touched(); }); };
 $('fUpload').onclick = () => $('fFile').click();
