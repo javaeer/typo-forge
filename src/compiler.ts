@@ -94,9 +94,7 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
   const fallback = [path.join(cwd, 'examples'), path.join(cwd, 'examples', 'assets'), path.join(cwd, 'assets')]
     .filter((d, i, a) => a.indexOf(d) === i && !bases.includes(d));
 
-  for (const b of blocks) {
-    if (b.type !== 'image' || !b.image) continue;
-    const { src } = b.image;
+  const resolveSrc = (src: string) => {
     assertLocalImage(src);
     // 路径可能来自 URL 编码（如 %E4%B8%AD%E6%96%87、%20）或 Windows 反斜杠；
     // 先按原文找，未命中再解码并统一分隔符，非法编码按原文处理（不静默吞）。
@@ -128,9 +126,51 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
     if (restricted && !isInsideRoots(realOrResolved(hit), roots)) {
       throw new Error(`图片路径越界：${src}\n  只允许工作目录或 Markdown 所在目录内的图片`);
     }
-    const inl = inlineImage(hit);
-    b.image = { ...b.image, uri: inl.uri, width: inl.width, height: inl.height };
-  }
+    return inlineImage(hit);
+  };
+
+  const unescapeAttr = (s: string) =>
+    s.replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+  // C17：行内图 data-src 只是编译期占位 —— 这里按同一套解析/越界/存在性校验换成 data URI，
+  // 否则 `![图](x.svg)` 会带着原始相对路径导出成破图（v2.4.2 实测）。
+  const inlineText = (text: string): string => {
+    if (!text || text.indexOf('inline-img') < 0) return text;
+    return text.replace(/<img\b[^>]*>/g, (tag) => {
+      const m = /\bdata-src="([^"]*)"/.exec(tag);
+      if (!m) return tag;
+      const inl = resolveSrc(unescapeAttr(m[1]));
+      return tag.replace(/(?<![-\w])src="[^"]*"/, `src="${inl.uri}"`);
+    });
+  };
+
+  const walk = (bs: ContentIR['blocks']): void => {
+    for (const b of bs) {
+      if (b.type === 'image' && b.image) {
+        const inl = resolveSrc(b.image.src);
+        b.image = { ...b.image, uri: inl.uri, width: inl.width, height: inl.height };
+      }
+      if (b.text) b.text = inlineText(b.text);
+      if (b.items) b.items = b.items.map(inlineText);
+      if (b.listTree) for (const it of b.listTree) it.text = inlineText(it.text);
+      if (b.directive) {
+        const d = b.directive;
+        d.label = inlineText(d.label);
+        d.value = inlineText(d.value);
+        d.note = inlineText(d.note);
+        d.items = d.items.map(inlineText);
+      }
+      if (b.table) {
+        b.table.head = b.table.head.map(inlineText);
+        b.table.rows = b.table.rows.map((r) => r.map(inlineText));
+      }
+      if (b.defList) {
+        b.defList = b.defList.map((x) => ({ term: inlineText(x.term), def: inlineText(x.def) }));
+      }
+      if (b.footnotes) b.footnotes = b.footnotes.map((n) => ({ ...n, text: inlineText(n.text) }));
+      if (b.children?.length) walk(b.children);
+    }
+  };
+  walk(blocks);
 }
 
 export function compileToPlan(
@@ -169,6 +209,10 @@ export async function compileAndRender(
   const token = resolveToken(opts);
   stage('编译', '解析 Markdown 与图片资源');
   const { ir, plan, token: docToken } = compileToPlan(md, token, opts.source, { plugins: opts.plugins, pluginAllow: opts.pluginAllow, pluginDeny: opts.pluginDeny, baseDir: opts.baseDir, roots: opts.roots, overrides: opts });
+  // C16：未闭合代码块等解析期警告必须可见（check 列诊断，render 不静默）
+  for (const d of ir.diagnostics || []) {
+    if (d.rule === 'MD-001') console.warn(`  ⚠ 第 ${(d.line ?? 0) + 1} 行：${d.message}`);
+  }
   console.log(`  解析：${ir.blocks.length} 个块 / 主题 ${token.name} / 平台 ${opts.platform}`);
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);
   stage('分页', `${plan.pages.length} 页 · ${ir.blocks.length} 块`);

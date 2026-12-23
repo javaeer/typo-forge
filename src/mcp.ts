@@ -123,8 +123,20 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<{ 
       const type = String(args.type || 'bar');
       const data = String(args.data || '');
       let raw = data;
-      if (args.title && !/^\s*[{[]/.test(data)) {
-        raw = `title=${args.title}\n${data}`;
+      if (args.title) {
+        if (/^\s*[{[]/.test(data)) {
+          // C21：JSON 模式的 title 注入到 spec 根上（不再被静默忽略）
+          try {
+            const obj = JSON.parse(data);
+            if (obj && typeof obj === 'object' && !Array.isArray(obj) && !obj.title
+                && !(obj.options && obj.options.title)) {
+              obj.title = String(args.title);
+              raw = JSON.stringify(obj);
+            }
+          } catch { /* 静默：非法 JSON 交给 parseChart 统一报错，不在这里吞掉 */ }
+        } else if (!/^\s*title\s*=/.test(data)) {
+          raw = `title=${args.title}\n${data}`;
+        }
       }
       const spec = parseChart(raw, 'chart ' + type);
       const w = Number(args.width || 900);

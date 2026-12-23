@@ -92,12 +92,15 @@ function parseJSON(raw: string, type: ChartType, optOverrides: Partial<ChartOpti
   }
   const resolvedType = (obj.type as ChartType) || type;
   if (!VALID_TYPES.includes(resolvedType)) throw new Error(`未知图表类型：${resolvedType}`);
+  const options: ChartOptions = { ...DEFAULT_OPTIONS, ...((obj.options as Partial<ChartOptions>) || {}), ...optOverrides };
+  // C21：JSON 模式的 title 以前被忽略（CSV 走选项行）—— 这里补上，显式覆盖仍优先
+  if (obj.title !== undefined && options.title === undefined) options.title = String(obj.title);
   return validateSpec({
     type: resolvedType,
     categories: (obj.categories as string[]) || [],
     series: (obj.series as ChartSpec['series']) || [],
     values: (obj.values as number[][]) || [],
-    options: { ...DEFAULT_OPTIONS, ...optOverrides, ...((obj.options as Partial<ChartOptions>) || {}) },
+    options,
     sourceFormat: 'json',
   });
 }

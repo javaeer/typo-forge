@@ -2,7 +2,7 @@
 import { Block, DesignToken, LayoutPlan, LayoutSlot, StatParts, ListItem } from './types';
 import { Plugin, applyVariantPlugins } from './plugin';
 import { chartHeight } from './chart/render';
-import { textWidthCoarse, titleScaleFor } from './metrics';
+import { textWidthCoarse, titleScaleFor, charWidthCoarse } from './metrics';
 
 /**
  * A1-3：单块溢出是可诊断的硬错误，不是"塞进页面被页脚裁掉"的静默事故。
@@ -228,6 +228,95 @@ export function wrapLines(text: string, size: number, contentW: number): number 
   return Math.max(1, Math.ceil(textWidth(text, size) / Math.max(1, contentW)));
 }
 
+/** C1：封面标题度量（估算与实绘唯一真源）—— 基准字号统一取 scale[4]，不再与 scale[5] 打架 */
+export function coverTitleMetrics(token: DesignToken): { titleSize: number; contentW: number } {
+  const [, , , , title] = token.type.scale;
+  return { titleSize: title, contentW: token.canvas.width - token.space.cardPadding * 2 };
+}
+
+/** C2：段落里的 <br> 必须分段估行；无 <br> 时与 wrapLines 逐字等价（默认路径不变） */
+export function blockLineCount(text: string, size: number, width: number): number {
+  const segs = text.split(/<br\s*\/?>/i);
+  if (segs.length === 1) return wrapLines(text, size, width);
+  return segs.reduce((n, seg) => n + Math.max(1, Math.ceil(textWidth(seg, size) / Math.max(1, width))), 0);
+}
+
+/**
+ * C4：按「HTML 安全切点」拆句。直接对已渲染 HTML 做正则切分会腰斩标签/属性/实体
+ * （`href="...?a=1;b=2"`、半截 `<strong>`）。这里扫描器跟踪标签栈与实体，
+ * 只在文本节点里的句末标点 / 换行 / <br> 处给候选切点，并为每个切点补齐：
+ * head 末尾闭合当前打开的行内标签、tail 开头重新打开它们。
+ */
+export function safeSentenceCuts(html: string): { at: number; closes: string; opens: string }[] {
+  const cuts: { at: number; closes: string; opens: string }[] = [];
+  const stack: { name: string; open: string }[] = [];
+  const snap = (at: number) => ({
+    at,
+    closes: stack.slice().reverse().map((s) => `</${s.name}>`).join(''),
+    opens: stack.map((s) => s.open).join(''),
+  });
+  let i = 0;
+  while (i < html.length) {
+    const ch = html[i];
+    if (ch === '<') {
+      const end = html.indexOf('>', i);
+      if (end < 0) { i++; continue; }
+      const raw = html.slice(i, end + 1);
+      if (/^<\//.test(raw)) {
+        const name = raw.slice(2, -1).trim().toLowerCase();
+        for (let k = stack.length - 1; k >= 0; k--) if (stack[k].name === name) { stack.splice(k, 1); break; }
+      } else if (/^<[a-zA-Z]/.test(raw)) {
+        const m = /^<([a-zA-Z][a-zA-Z0-9]*)/.exec(raw);
+        const name = m ? m[1].toLowerCase() : '';
+        if (name === 'br') cuts.push(snap(end + 1));
+        else if (!/\/>$/.test(raw) && !['img', 'hr', 'input'].includes(name)) stack.push({ name, open: raw });
+      }
+      i = end + 1;
+      continue;
+    }
+    if (ch === '&') {
+      const semi = html.indexOf(';', i);
+      if (semi > i && semi - i <= 12 && /^&[#\w]+;$/.test(html.slice(i, semi + 1))) { i = semi + 1; continue; }
+    }
+    if ('。！？!?；;\n'.includes(ch)) {
+      let j = i + 1;
+      while (j < html.length && '。！？!?；;\n'.includes(html[j])) j++;
+      cuts.push(snap(j));
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return cuts;
+}
+
+/**
+ * C5：代码块的「视觉行」—— pre-wrap 会把超宽长行折行，估算与拆分都必须按同一口径。
+ * 返回每个视觉行对应的源码结束偏移，供拆分时按视觉行边界切（必要时切在长行中间）。
+ */
+export function codeVisualLines(text: string, fontSize: number, innerW: number): { text: string; end: number }[] {
+  const out: { text: string; end: number }[] = [];
+  const w = Math.max(1, innerW);
+  let offset = 0;
+  for (const raw of text.split('\n')) {
+    if (!raw) { out.push({ text: '', end: offset }); offset += 1; continue; }
+    let cur = '';
+    let curW = 0;
+    let consumed = 0;
+    for (const ch of raw) {
+      const cw = charWidthCoarse(ch, fontSize);
+      if (cur && curW + cw > w) {
+        out.push({ text: cur, end: offset + consumed });
+        cur = ''; curW = 0;
+      }
+      cur += ch; curW += cw; consumed += ch.length;
+    }
+    out.push({ text: cur, end: offset + consumed });
+    offset += raw.length + 1; // 跳过换行符
+  }
+  return out;
+}
+
 /**
  * 图片占位盒子：估算与渲染同源（改一处两处同时变，绝不出现「算 300 画 500」）。
  * 宽吃满内容区，高按原图宽高比，上限画布高的 62%（否则一页只剩一张图）。
@@ -339,12 +428,13 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
       // kicker（正文长 + 28 下边距）+ 标题 + 装饰块（上边距 48 + 6 高）
       const kicker = body * 1.4 + 28;
       const rule = 48 + 6;
-      // A2-2：长标题确定性降档，估算与渲染共用 titleScaleFor（同源）。
+      // A2-2：长标题确定性降档，估算与渲染共用 titleScaleFor + coverTitleMetrics（同源 scale[4]）。
       // scale=1（1-2 行）时完全走旧路径，字节不变；仅长标题降档。
-      const ts = titleScaleFor(block.text, title, cw);
-      if (ts.scale === 1) return kicker + lines(block.text, title) * title * 1.35 + rule + gap;
-      const titleSize = title * ts.scale;
-      const titleLines = Math.max(1, Math.ceil(textWidth(block.text, titleSize) / cw));
+      const cm = coverTitleMetrics(token);
+      const ts = titleScaleFor(block.text, cm.titleSize, cm.contentW);
+      if (ts.scale === 1) return kicker + lines(block.text, cm.titleSize) * cm.titleSize * 1.35 + rule + gap;
+      const titleSize = cm.titleSize * ts.scale;
+      const titleLines = Math.max(1, Math.ceil(textWidth(block.text, titleSize) / cm.contentW));
       return kicker + titleLines * titleSize * 1.35 + rule + gap;
     }
     case 'section':
@@ -385,13 +475,13 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
       return 32 + innerH + gap;   // 32 = blockquote 上下各 16 内边距
     }
     case 'pull-quote': {
-      // blockquote：字号 body+2、行高 1.9、上下各 16 padding
-      const n = block.text.split('\n').reduce((s2, l) => s2 + wrapLines(l, body + 2, cw - 36), 0);
+      // blockquote：字号 body+2、行高 1.9、上下各 16 padding；段落内的 <br> 分段估行
+      const n = block.text.split('\n').reduce((s2, l) => s2 + blockLineCount(l, body + 2, cw - 36), 0);
       return Math.max(1, n) * (body + 2) * 1.9 + 32 + gap;
     }
     case 'code-block': {
-      // pre：上下各 36 内边距，标签字号 × 1.6 行高
-      const n = block.text.split('\n').length;
+      // pre：上下各 36 内边距，标签字号 × 1.6 行高；C5 按视觉行（pre-wrap 折行）估高
+      const n = codeVisualLines(block.text, small, cw - 72).length;
       // A3-1：续页"代码续"标记高度（与渲染 CSS 同源，只在续块出现）
       const cont = block.codeContinued ? Math.round(small * 1.4 + 8) : 0;
       return n * small * 1.6 + 72 + cont + gap;
@@ -400,13 +490,14 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
       // 一条 2px 线 + 上下各 24 外边距
       return 2 + 48 + gap;
     case 'callout': {
-      // 32 内边距 ×2 + 6 顶部强调线
-      const n = lines(block.text, body);
+      // 32 内边距 ×2 + 6 顶部强调线；段落内 <br> 分段估行
+      const n = blockLineCount(block.text, body, cw);
       return n * body * token.type.lineHeight + 64 + 6 + gap;
     }
     default: {
-      // 正文：行数按像素宽折，只用行数 × 行高，不再预扣任何画布内边距
-      return Math.max(1, Math.ceil(textWidth(block.text, body) / cw)) * body * token.type.lineHeight + gap;
+      // 正文：行数按像素宽折，只用行数 × 行高，不再预扣任何画布内边距；
+      // C2：<br> 分段求和（多行短标签不再被按总宽估成 1 行）
+      return blockLineCount(block.text, body, cw) * body * token.type.lineHeight + gap;
     }
   }
 }
@@ -436,17 +527,18 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
   // 而不是整块塞进一页被页脚裁掉。默认文档段落都装得下，不会走这里。
   if (block.type === 'paragraph' && !block.image && !block.table) {
     const [, , body] = token.type.scale;
-    const perLine = Math.max(1, Math.floor(cw / body));
-    // 估算行数用已有口径：textWidth / cw
     const lineH = token.type.lineHeight;
-    const sentences = block.text.match(/[^。！？!?；;\n]*[。！？!?；;\n]+|[^。！？!?；;\n]+$/g) || [block.text];
-    if (sentences.length < 2) return null;
-    const hOf = (s: string) => Math.max(1, wrapLines(s, body, cw)) * body * lineH;
-    for (let cut = sentences.length - 1; cut >= 1; cut--) {
-      const headText = sentences.slice(0, cut).join('');
-      const tailText = sentences.slice(cut).join('');
-      const headLines = Math.max(1, Math.ceil(textWidth(headText, body) / cw));
-      const tailLines = Math.max(1, Math.ceil(textWidth(tailText, body) / cw));
+    // C4：用 HTML 安全切点，不再对已渲染 HTML 直接正则切（会腰斩标签/属性/实体）
+    const cuts = safeSentenceCuts(block.text);
+    if (!cuts.length) return null;
+    const hOf = (s: string) => blockLineCount(s, body, cw) * body * lineH;
+    for (let ci = cuts.length - 1; ci >= 0; ci--) {
+      const c = cuts[ci];
+      const headText = block.text.slice(0, c.at) + c.closes;
+      const tailText = c.opens + block.text.slice(c.at);
+      if (!headText.trim() || !tailText.trim()) continue;
+      const headLines = blockLineCount(headText, body, cw);
+      const tailLines = blockLineCount(tailText, body, cw);
       if (headLines < 2 || tailLines < 2) continue;       // 孤行保护
       const need = gap + hOf(headText);
       if (need > maxH) continue;
@@ -494,18 +586,24 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
   // 只在代码行数足够且两边各留至少 2 行时拆；拆不开则由 A1-3 明确拒绝。
   if (block.type === 'code' && block.text) {
     const small = token.type.scale[0];
-    const linesArr = block.text.split('\n');
-    if (linesArr.length >= 4) {
+    // C5：按视觉行（pre-wrap 折行后的行）拆，长行也能切在视觉行边界
+    const vis = codeVisualLines(block.text, small, cw - 72);
+    if (vis.length >= 4) {
       const lineH = small * 1.6;
       // 续块会加"代码续"标记高度（与 estimateHeight 同源），拆页判断要预留，
       // 否则拆出的下一片带着标记就超高了。
       const contH = Math.round(small * 1.4 + 8);
-      for (let cut = linesArr.length - 2; cut >= 2; cut--) {
+      for (let cut = vis.length - 2; cut >= 2; cut--) {
+        const end = vis[cut - 1].end;
+        const headText = block.text.slice(0, end);
+        let tailText = block.text.slice(end);
+        if (tailText.startsWith('\n')) tailText = tailText.slice(1);
+        if (!headText || !tailText) continue;
         const need = gap + cut * lineH + 72 + contH;
         if (need > maxH) continue;
         return {
-          head: { ...block, id: `${block.id}a`, text: linesArr.slice(0, cut).join('\n') },
-          tail: { ...block, id: `${block.id}b`, text: linesArr.slice(cut).join('\n'), codeContinued: true },
+          head: { ...block, id: `${block.id}a`, text: headText },
+          tail: { ...block, id: `${block.id}b`, text: tailText, codeContinued: true },
         };
       }
     }

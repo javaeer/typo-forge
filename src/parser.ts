@@ -13,19 +13,20 @@ import { renderInline, joinSoftLines, hasHardBreak } from './inline';
 
 const DIRECTIVES: DirectiveKind[] = ['stat', 'quote', 'steps'];
 
-// 行首加粗标签保留换行（v2.4.2）：
-// 中文排版里「**时令条**：… / **章眉**：…」这种一行一个的 run-in 标签，
-// 源码换行就是视觉换行；按软换行直连会粘成「备年食章眉：…」一段。
-// 规则只有两条，都是确定性的：新行以完整 **…** 片段开头，或上一行整体就是 **…**。
-function startsWithBoldLabel(s: string): boolean {
-  return /^\s*\*\*(?=\S)[\s\S]*?\S\*\*/.test(s);
+// 行首加粗标签保留换行（v2.4.2；v2.5.0 收窄为「标签行」规则）：
+// 只认 `**标签**：…` 这种带冒号的 run-in 标签（1–24 字），且必须上一行整体是 **…**
+// 或上一行也是同形标签行 —— 否则普通段落续行恰好以 **粗体** 开头会被误断行。
+function boldLabelOf(s: string): string | null {
+  const m = /^\s*(\*\*[^*\n]{1,24}\*\*)\s*[：:]/.exec(s);
+  return m ? m[1] : null;
 }
 function isBoldOnlyLine(s: string): boolean {
   const t = s.trim().replace(/[：:]\s*$/, '');
   return /^\*\*(?=\S)[\s\S]*?\S\*\*$/.test(t);
 }
 function keepsBoldLineBreak(prev: string, next: string): boolean {
-  return startsWithBoldLabel(next) || isBoldOnlyLine(prev);
+  if (isBoldOnlyLine(prev)) return true;
+  return boldLabelOf(next) !== null && boldLabelOf(prev) !== null;
 }
 
 // 段落/引用内的多行拼装：硬换行（两空格/反斜杠）与加粗标签换行都用 <br> 占位，
@@ -217,7 +218,7 @@ function isBlockStartInQuote(line: string, next: string | undefined): boolean {
 const MAX_QUOTE_DEPTH = 6;
 
 function parseQuote(
-  lines: string[], start: number, id: () => string, depth: number,
+  lines: string[], start: number, id: () => string, depth: number, outerOffset = 0, diags?: Diagnostic[],
 ): { text: string; end: number; asList?: ParsedList; children?: Block[] } {
   const buf: { lvl: number; text: string; one: string }[] = [];
   let i = start;
@@ -259,8 +260,9 @@ function parseQuote(
         `（再深也没有视觉出口，且会炸栈）`
       );
     } else {
-      // 行号映射（坑 23-b）：剥前缀不删行，第 k 行仍是原文件的 start + k 行
-      const children = parseBlocks(stripped, id, { lineOffset: start, depth: depth + 1, quoteDepth: depth + 1 });
+      // 行号映射（坑 23-b）：剥前缀不删行，第 k 行仍是原文件的 start + k 行；
+      // C13：还要叠加外层 frontmatter / 引用偏移，否则含 frontmatter 的引用内子块整体少 offset 行
+      const children = parseBlocks(stripped, id, { lineOffset: start + outerOffset, depth: depth + 1, quoteDepth: depth + 1, diagnostics: diags });
       // 退化成"只有段落"时仍走老路径：保住 v1.0 的字节基线
       if (children.some((c) => c.type !== 'paragraph')) {
         return { text: '', end, children };
@@ -293,11 +295,40 @@ function parseQuote(
  * 直接删行会让后面所有块的 src 整体上移，回写就切错行了（坑 23-b 的同一类）。
  * 返回的 at 记录"定义区在原文件里的行区间"，给合成出来的注块当 src。
  */
+/** 遮掉围栏代码块与行内代码跨度：脚注扫描不能把代码里的 `[^1]` 当真（C15） */
+function maskCodeForScan(lines: string[]): string[] {
+  const out: string[] = [];
+  let fence: { ch: string; len: number } | null = null;
+  for (const line of lines) {
+    const fl = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fl) {
+      const mark = fl[1];
+      if (!fence) { fence = { ch: mark[0], len: mark.length }; out.push(''); continue; }
+      if (mark[0] === fence.ch && mark.length >= fence.len && /^ {0,3}[`~]+\s*$/.test(line)) {
+        fence = null; out.push(''); continue;
+      }
+    }
+    if (fence) { out.push(''); continue; }
+    out.push(line.replace(/`+[^`]*`+/g, ' '));
+  }
+  return out;
+}
+
 function collectFootnotes(lines: string[]): { lines: string[]; notes: { id: string; text: string }[]; at?: { start: number; end: number } } {
   const notes: { id: string; text: string }[] = [];
   const out = lines.slice();
   let at: { start: number; end: number } | undefined;
+  let fence: { ch: string; len: number } | null = null;
   for (let i = 0; i < out.length; i++) {
+    // C15：围栏代码块里的 `[^1]: ...` 是示例文本，不是脚注定义
+    const fl = out[i].match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fl) {
+      const mark = fl[1];
+      if (!fence) fence = { ch: mark[0], len: mark.length };
+      else if (mark[0] === fence.ch && mark.length >= fence.len && /^ {0,3}[`~]+\s*$/.test(out[i])) fence = null;
+      continue;
+    }
+    if (fence) continue;
     const m = out[i].match(/^\[\^([^\]\s]{1,40})\]:\s*(.*)$/);
     if (!m) continue;
     const start = i;
@@ -371,7 +402,9 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
   const lines = fn.lines;
   let n = 0;
   const id = () => `b${(++n).toString().padStart(3, '0')}`;
-  const blocks = parseBlocks(lines, id, { lineOffset: fm.lineOffset, depth: 0, quoteDepth: 0 });
+  // C16：解析期诊断（MD-001 未闭合代码块等）由解析器收集，随 IR 返回给 check / render
+  const diagnostics: Diagnostic[] = [...fm.diagnostics];
+  const blocks = parseBlocks(lines, id, { lineOffset: fm.lineOffset, depth: 0, quoteDepth: 0, diagnostics });
 
   // 文末注：合成一块，src 指回定义区（回写时能定位，不会当成"没有源码位置"）
   if (fn.notes.length) {
@@ -390,8 +423,9 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
   // 未定义引用仍保留上标（不静默消失），但 check/预检能报出来。
   // 定义行已被 collectFootnotes 清空，这里扫到的都是正文引用。
   const defined = new Set(fn.notes.map((n) => n.id));
-  const diagnostics: Diagnostic[] = [...fm.diagnostics];
-  lines.forEach((ln, i) => {
+  // C15：扫引用前先遮掉围栏代码块与行内代码（代码里的 `[^1]` 不是引用）
+  const scanLines = maskCodeForScan(lines);
+  scanLines.forEach((ln, i) => {
     const re = /\[\^([^\]\s]{1,40})\]/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(ln)) !== null) {
@@ -428,6 +462,8 @@ interface ParseCtx {
   depth: number;
   /** 当前这批块被几层 `>` 包着；回写时要把前缀补回去 */
   quoteDepth: number;
+  /** C16：解析期诊断收集槽（MD-001 等）；由 parseMarkdown 注入，递归共享 */
+  diagnostics?: Diagnostic[];
 }
 
 /**
@@ -457,12 +493,24 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
       const lang = info;
       const buf: string[] = [];
       i++;
+      let closed = false;
       while (i < lines.length) {
         const close = lines[i].match(/^ {0,3}(`{3,}|~{3,})\s*$/);
-        if (close && close[1][0] === marker[0] && close[1].length >= marker.length) break;
+        if (close && close[1][0] === marker[0] && close[1].length >= marker.length) { closed = true; break; }
         buf.push(lines[i++]);
       }
-      if (i < lines.length) i++;
+      if (closed) i++;
+      else {
+        // C16：未闭合围栏以前静默吞到文末 —— 现在给诊断（输出不变，但必须可见）
+        ctx.diagnostics?.push({
+          rule: 'MD-001',
+          severity: 'warning',
+          line: start + ctx.lineOffset,
+          message: `代码块未闭合：第 ${start + ctx.lineOffset + 1} 行的围栏缺少收尾（已按到文末处理）`,
+          suggestion: '在代码结束处补一行 ``` 或 ~~~',
+          blocksExport: false,
+        });
+      }
       const raw = buf.join('\n');
       if (/^chart\b|^chart:/i.test(info)) {
         const chart = parseChart(raw, info);
@@ -517,7 +565,8 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
       }
       i++;
       const block = buildDirective(kind, dir[2].trim(), buf, start + 1);
-      blocks.push({ ...block, id: id(), src: { start, end: i - 1 } });
+      // C14：走 push() 才能带上 quoteDepth（引用里的 :::stat 回写时才知道要补 `>` 前缀）
+      push({ ...block, src: { start, end: i - 1 } });
       continue;
     }
 
@@ -618,7 +667,7 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
     // ⑧ 引用：内部若含块级元素，递归成 children（§23）
     if (RE_QUOTE.test(line)) {
       const start = i;
-      const q = parseQuote(lines, i, id, ctx.depth);
+      const q = parseQuote(lines, i, id, ctx.depth, ctx.lineOffset, ctx.diagnostics);
       i = q.end + 1;
       if (q.asList) {
         push({

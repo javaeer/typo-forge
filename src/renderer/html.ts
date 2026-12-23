@@ -3,7 +3,7 @@
 import { LayoutSlot, DesignToken, LayoutRecipe, ListItem } from '../types';
 import { chartToSVG, chartHeight } from '../chart/render';
 import { defaultRecipe, densityMultiplier } from '../design/recipe';
-import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, tableColRatios, defMetrics, decideVariant, footerMetrics, contentUsableHeight } from '../layout';
+import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, tableColRatios, defMetrics, decideVariant, footerMetrics, contentUsableHeight, coverTitleMetrics } from '../layout';
 import { titleScaleFor } from '../metrics';
 import { paperCSS } from '../design/paper';
 import { fontStack } from '../design/fonts';
@@ -170,11 +170,11 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
       // 短标题（scale=1）不加 style，输出与旧版逐字节一致。
       let h1 = `<h1>${safeHtml(block.text)}</h1>`;
       if (token) {
-        const titleBase = token.type.scale[5];
-        const cw = token.canvas.width - token.space.cardPadding * 2;
-        const ts = titleScaleFor(block.text, titleBase, cw);
+        // C1：与估算共用 coverTitleMetrics（scale[4]），不再用 scale[5] 估、scale[4] 画
+        const cm = coverTitleMetrics(token);
+        const ts = titleScaleFor(block.text, cm.titleSize, cm.contentW);
         if (ts.scale !== 1) {
-          const px = Math.round(titleBase * scale * ts.scale);
+          const px = Math.round(cm.titleSize * scale * ts.scale);
           h1 = `<h1 style="font-size:${px}px">${safeHtml(block.text)}</h1>`;
         }
       }
