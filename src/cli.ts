@@ -120,8 +120,8 @@ async function main() {
   --next          下一章导航；'' 移除，缺省跟随 frontmatter.next
 
 文档 frontmatter（纯规则子集，首行 --- 到下一个 ---，单行 key: value）:
-  title / series / chapter / season / badge / prev / next / date 及任意自定义键；
-  默认绑定：badge→封面标识、series·chapter·season→页眉、prev/next→章节导航；
+  title / series / chapter / season / badge / footer / prev / next / date 及任意自定义键；
+  默认绑定：badge→封面标识、series·chapter·season→页眉、footer→页脚、prev/next→章节导航；
   文案模板支持 {title} {date} 及任意 frontmatter 键（如 {series}），未定义键会报 FM-003；
   优先级：命令行覆盖 > frontmatter > 主题默认。
 

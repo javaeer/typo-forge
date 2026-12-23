@@ -409,7 +409,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
             <span class="resolved" id="nextVal"></span>
             <input type="text" id="nextText" placeholder="如 第四章 · 接先人" spellcheck="false"></div>
           <div class="field hide" id="fmSlots"><label>文档字段</label><div class="fm-slots" id="fmSlotList"></div></div>
-          <div class="note">八项各自独立：跟随主题/文档 / 移除 / 自定义。文档含 YAML frontmatter 时自动绑定封面标识（badge）、页眉（series·chapter·season）与章节导航（prev/next）；文案模板支持 {title} 与任意 frontmatter 键（{date} 需在 frontmatter 提供 date，否则报 FM-003）。优先级：自定义 &gt; frontmatter &gt; 主题。</div>
+          <div class="note">八项各自独立：跟随主题/文档 / 移除 / 自定义。文档含 YAML frontmatter 时自动绑定封面标识（badge）、页眉（series·chapter·season）、页脚（footer）与章节导航（prev/next）；文案模板支持 {title} 与任意 frontmatter 键（{date} 需在 frontmatter 提供 date，否则报 FM-003）。优先级：自定义 &gt; frontmatter &gt; 主题。</div>
         </div>
       </details>
 

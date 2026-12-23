@@ -13,6 +13,36 @@ import { renderInline, joinSoftLines, hasHardBreak } from './inline';
 
 const DIRECTIVES: DirectiveKind[] = ['stat', 'quote', 'steps'];
 
+// 行首加粗标签保留换行（v2.4.2）：
+// 中文排版里「**时令条**：… / **章眉**：…」这种一行一个的 run-in 标签，
+// 源码换行就是视觉换行；按软换行直连会粘成「备年食章眉：…」一段。
+// 规则只有两条，都是确定性的：新行以完整 **…** 片段开头，或上一行整体就是 **…**。
+function startsWithBoldLabel(s: string): boolean {
+  return /^\s*\*\*(?=\S)[\s\S]*?\S\*\*/.test(s);
+}
+function isBoldOnlyLine(s: string): boolean {
+  const t = s.trim().replace(/[：:]\s*$/, '');
+  return /^\*\*(?=\S)[\s\S]*?\S\*\*$/.test(t);
+}
+function keepsBoldLineBreak(prev: string, next: string): boolean {
+  return startsWithBoldLabel(next) || isBoldOnlyLine(prev);
+}
+
+// 段落/引用内的多行拼装：硬换行（两空格/反斜杠）与加粗标签换行都用 <br> 占位，
+// 其余行仍按 joinSoftLines 的「中文直连、拉丁补空格」拼。
+function joinLinesWithBreaks(rawLines: string[], hard?: boolean[]): string {
+  let text = '';
+  for (let k = 0; k < rawLines.length; k++) {
+    const cur = hard ? rawLines[k].replace(/( {2,}|\\)\s*$/, '') : rawLines[k];
+    if (k === 0) { text = cur; continue; }
+    const br = (hard ? hard[k - 1] : false) || keepsBoldLineBreak(rawLines[k - 1], cur);
+    text = br
+      ? `${text.replace(/\s+$/, '')}\u0000BR\u0000${cur.replace(/^\s+/, '')}`
+      : joinSoftLines([text, cur]);
+  }
+  return text;
+}
+
 /**
  * 指令块：把「大数字 / 金句 / 步骤」这三类最常见的卡片叙事，从段落里救出来。
  * 写成段落时它们只能得到正文字号 —— 一个 87% 和一句"我们做得不错"排得一样大，
@@ -246,14 +276,14 @@ function parseQuote(
   for (const l of buf) {
     const isBlank = l.text.trim() === '';
     if (isBlank || l.lvl !== curLvl) {
-      if (cur.length) { paras.push(joinSoftLines(cur)); cur = []; }
+      if (cur.length) { paras.push(joinLinesWithBreaks(cur)); cur = []; }
       curLvl = l.lvl;
       if (isBlank) continue;
     }
     cur.push(l.text);
   }
-  if (cur.length) paras.push(joinSoftLines(cur));
-  return { text: paras.map((p) => renderInline(p)).join('\n'), end };
+  if (cur.length) paras.push(joinLinesWithBreaks(cur));
+  return { text: paras.map((p) => renderInline(p).replace(/\u0000BR\u0000/g, '<br>')).join('\n'), end };
 }
 
 /**
@@ -634,14 +664,9 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
       buf.push(cur);
       i++;
     }
-    // 硬换行：行尾两空格/反斜杠 → <br>，其余按软换行拼（中文直连、拉丁补空格）
-    let text = '';
-    for (let k = 0; k < buf.length; k++) {
-      const cur = buf[k].replace(/( {2,}|\\)\s*$/, '');
-      if (k === 0) { text = cur; continue; }
-      text = joinSoftLines([text, cur]);
-      if (hard[k - 1]) text += '\u0000BR\u0000';
-    }
+    // 硬换行：行尾两空格/反斜杠 → <br>；行首加粗标签（**…**）同样保留换行；
+    // 其余仍按软换行拼（中文直连、拉丁补空格）
+    const text = joinLinesWithBreaks(buf, hard);
     push({
       type: 'paragraph',
       text: renderInline(text).replace(/\u0000BR\u0000/g, '<br>'),

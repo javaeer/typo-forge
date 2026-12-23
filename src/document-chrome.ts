@@ -34,7 +34,7 @@ export function applyDocumentChrome(base: DesignToken, ir: ContentIR, overrides?
   };
 
   // 默认绑定：只填既非显式覆盖、又无 frontmatter 专属值的槽位；'' 表示显式移除，同样不被覆盖。
-  const bind = (slot: 'brand' | 'coverKicker' | 'prev' | 'next', value: string | undefined, from: string) => {
+  const bind = (slot: 'brand' | 'footer' | 'coverKicker' | 'prev' | 'next', value: string | undefined, from: string) => {
     if (value === undefined || isExplicit(slot)) return;
     chrome[slot] = value;
     bindings[slot] = from;
@@ -42,6 +42,8 @@ export function applyDocumentChrome(base: DesignToken, ir: ContentIR, overrides?
   if (fm.badge !== undefined) bind('coverKicker', fm.badge, 'badge');
   const headerParts = [fm.series, fm.chapter, fm.season].filter(Boolean);
   if (headerParts.length) bind('brand', headerParts.join(' · '), 'series/chapter/season');
+  // v2.4.2：页脚左侧文案也可由 frontmatter.footer 驱动（与显式 --footer 同一优先级规则）
+  bind('footer', fm.footer, 'footer');
   bind('prev', fm.prev, 'prev');
   bind('next', fm.next, 'next');
 
