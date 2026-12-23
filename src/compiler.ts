@@ -12,6 +12,7 @@ import { loadBrand, applyBrand } from './ecosystem';
 import { resolveAsset, searchedHint } from './paths';
 import { registerAllPlatforms } from './platforms';
 import { applyOverrides, ApplyOptions } from './design/override';
+import { applyDocumentChrome } from './document-chrome';
 import { subsetFontFaceCSS, missingChars } from './design/subsets';
 import { inlineImage, assertLocalImage } from './assets';
 
@@ -121,17 +122,23 @@ export function compileToPlan(
   md: string,
   token: DesignToken,
   source?: string,
-  opts?: { plugins?: boolean; pluginAllow?: string[]; pluginDeny?: string[]; baseDir?: string; roots?: string[] }
-): { ir: ContentIR; plan: LayoutPlan } {
+  opts?: { plugins?: boolean; pluginAllow?: string[]; pluginDeny?: string[]; baseDir?: string; roots?: string[]; overrides?: ApplyOptions }
+): { ir: ContentIR; plan: LayoutPlan; token: DesignToken } {
   // 插件（默认关闭，显式开启才加载，保证默认路径的确定性）；S5 支持按名单过滤
   const plugins = opts?.plugins ? loadPlugins({ allow: opts.pluginAllow, deny: opts.pluginDeny }) : [];
   if (plugins.length) console.log(`  插件：已加载 ${plugins.length} 个 [${plugins.map((p) => p.name).join(', ')}]`);
 
   const ir = parseMarkdown(md, source);
   resolveImages(ir.blocks, source, opts?.baseDir, opts?.roots);
-  const blocks = annotateAll(ir.blocks, plugins);
-  const plan = buildPlan(blocks, token, plugins);
-  return { ir: { ...ir, blocks }, plan };
+  // frontmatter 绑定在显式覆盖之后：显式 > frontmatter > 主题默认。
+  // 无 frontmatter 时 applyDocumentChrome 原样返回 token，默认路径逐字节不变。
+  const { token: docToken, diagnostics } = applyDocumentChrome(token, ir, opts?.overrides);
+  const mergedIR: ContentIR = diagnostics.length
+    ? { ...ir, diagnostics: [...(ir.diagnostics || []), ...diagnostics] }
+    : ir;
+  const blocks = annotateAll(mergedIR.blocks, plugins);
+  const plan = buildPlan(blocks, docToken, plugins);
+  return { ir: { ...mergedIR, blocks }, plan, token: docToken };
 }
 
 export async function compileAndRender(
@@ -142,11 +149,11 @@ export async function compileAndRender(
   } & ApplyOptions
 ): Promise<RenderManifest> {
   const token = resolveToken(opts);
-  const { ir, plan } = compileToPlan(md, token, opts.source, { plugins: opts.plugins, pluginAllow: opts.pluginAllow, pluginDeny: opts.pluginDeny, baseDir: opts.baseDir, roots: opts.roots });
+  const { ir, plan, token: docToken } = compileToPlan(md, token, opts.source, { plugins: opts.plugins, pluginAllow: opts.pluginAllow, pluginDeny: opts.pluginDeny, baseDir: opts.baseDir, roots: opts.roots, overrides: opts });
   console.log(`  解析：${ir.blocks.length} 个块 / 主题 ${token.name} / 平台 ${opts.platform}`);
   console.log(`  分页：${plan.pages.length} 页，约束 [${plan.constraints.join(', ')}]`);
 
-  const result = await dispatch(opts.platform as Platform, ir, plan, token, opts.outDir);
+  const result = await dispatch(opts.platform as Platform, ir, plan, docToken, opts.outDir);
   // A3-2：宽表降级策略写入 manifest（default 路径无宽表时为空，note 里不多一个字）
   const wideTables = ir.blocks.filter((b) => b.type === 'table' && b.table)
     .map((b) => wideTableDiagnosis(b.table!, token)).filter((d) => d.tooWide);

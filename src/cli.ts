@@ -62,6 +62,9 @@ function overrideArgs() {
     coverKicker: has('--cover-kicker') ? arg('--cover-kicker', '') : undefined,
     pageNumber: has('--page-number') ? arg('--page-number', '') : undefined,
     pageCode: has('--page-code') ? arg('--page-code', '') : undefined,
+    badge: has('--badge') ? arg('--badge', '') : undefined,
+    prev: has('--prev') ? arg('--prev', '') : undefined,
+    next: has('--next') ? arg('--next', '') : undefined,
   };
 }
 
@@ -112,6 +115,15 @@ async function main() {
   --cover-kicker  封面小标题（默认 "FEATURE / 专题"），传空字符串则移除
   --page-number   页码右段（默认 "n / total"）；'' 移除，或模板如 "第 {n} / {total} 页"
   --page-code     页脚编号右段（默认 "TF·nn"）；'' 移除，或模板如 "P{n}"
+  --badge         封面徽标；'' 移除，缺省跟随 frontmatter.badge
+  --prev          上一章导航；'' 移除，缺省跟随 frontmatter.prev
+  --next          下一章导航；'' 移除，缺省跟随 frontmatter.next
+
+文档 frontmatter（纯规则子集，首行 --- 到下一个 ---，单行 key: value）:
+  title / series / chapter / season / badge / prev / next / date 及任意自定义键；
+  默认绑定：badge→封面标识、series·chapter·season→页眉、prev/next→章节导航；
+  文案模板支持 {title} {date} 及任意 frontmatter 键（如 {series}），未定义键会报 FM-003；
+  优先级：命令行覆盖 > frontmatter > 主题默认。
 
 纸张与背景:
   --paper      ${PAPER_PRESETS.map((p) => p.id).join(' | ')}
@@ -503,7 +515,7 @@ async function main() {
 
   if (cmd === 'check') {
     const token = resolveToken({ theme, brand: has('--brand') ? arg('--brand', '') : undefined, ...ov });
-    const { ir, plan } = compileToPlan(md, token, file === '-' ? 'stdin' : file);
+    const { ir, plan } = compileToPlan(md, token, file === '-' ? 'stdin' : file, { overrides: ov });
     console.log(`体检报告 · ${file === '-' ? 'stdin' : path.basename(file)}`);
     console.log(`  标题：${ir.meta.title || '(无)'}`);
     console.log(`  块数：${ir.blocks.length}`);

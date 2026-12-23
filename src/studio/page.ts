@@ -133,6 +133,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   .export-card a{color:#7fd67f;text-decoration:none;margin-right:12px;border-bottom:1px dashed #3a5a3a}
   .export-card a:hover{color:#b6ffb6}
   .export-card .path{color:#6a8a6a;font-family:monospace;font-size:10px}
+  .fm-slots{display:flex;flex-wrap:wrap;gap:6px}
+  .fm-slots button{font-size:10px;padding:3px 8px;border:1px solid var(--line);border-radius:4px;background:#222;color:#bcd;cursor:pointer}
+  .fm-slots button:hover{border-color:var(--accent);color:#fff}
   .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#2a2a2a;border:1px solid #444;color:#fff;padding:9px 18px;border-radius:6px;font-size:12px;opacity:0;pointer-events:none;transition:all .2s}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   .hide{display:none!important}
@@ -325,7 +328,17 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
           <div class="field"><label>页脚编号</label>
             <select id="pageCodeMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
             <input type="text" id="pageCodeText" placeholder="默认 TF·nn，可写 P{n}" spellcheck="false"></div>
-          <div class="note">六项各自独立：跟随主题 / 移除 / 自定义。页码模板支持 {n} 当前页、{total} 总页数。选「自定义」后直接输入，留空等同移除。</div>
+          <div class="field"><label>徽标</label>
+            <select id="badgeMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <input type="text" id="badgeText" placeholder="跟随 frontmatter.badge" spellcheck="false"></div>
+          <div class="field"><label>上一章</label>
+            <select id="prevMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <input type="text" id="prevText" placeholder="跟随 frontmatter.prev" spellcheck="false"></div>
+          <div class="field"><label>下一章</label>
+            <select id="nextMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <input type="text" id="nextText" placeholder="跟随 frontmatter.next" spellcheck="false"></div>
+          <div class="field hide" id="fmSlots"><label>文档字段</label><div class="fm-slots" id="fmSlotList"></div></div>
+          <div class="note">九项各自独立：跟随主题/文档 / 移除 / 自定义。文档含 YAML frontmatter 时自动绑定封面标识（badge）、页眉（series·chapter·season）与章节导航（prev/next）；文案模板支持 {title} {date} 及任意 frontmatter 键（如 {series}），未定义键报 FM-003。优先级：自定义 &gt; frontmatter &gt; 主题。</div>
         </div>
       </details>
 
@@ -380,8 +393,8 @@ let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，�
 const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '', paper: 'solid',
             paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '',
             header: undefined, footer: undefined, coverKicker: undefined,
-            pageNumber: undefined, pageCode: undefined,
-            file: '', panel: true, mode: 'fast' };
+            pageNumber: undefined, pageCode: undefined, badge: undefined, prev: undefined, next: undefined,
+            file: '', panel: true, mode: 'fast', sourceFile: '', openedHash: '' };
 
 // 撤销栈（§26.1）：只存 md 字符串快照。不需要逆操作 —— 每次操作产出的就是完整新串
 const UNDO = [];
@@ -422,8 +435,9 @@ function setStatus(msg, isErr) {
 }
 // ---- 状态序列化进 URL，刷新/分享不丢配置 ----
 function saveHash() {
-  const s = JSON.stringify(S);
-  history.replaceState(null, '', '#' + encodeURIComponent(s));
+  // 内部追踪字段（真实源文件路径/哈希）不进 URL，避免泄露本地路径与污染分享链接
+  const { sourceFile, openedHash, ...pub } = S;
+  history.replaceState(null, '', '#' + encodeURIComponent(JSON.stringify(pub)));
 }
 function loadHash() {
   if (!location.hash || location.hash.length < 3) return false;
@@ -479,6 +493,9 @@ function syncControls() {
   chromeSync('footer', 'footerMode', 'footerText');
   chromeSync('pageNumber', 'pageNumberMode', 'pageNumberText');
   chromeSync('pageCode', 'pageCodeMode', 'pageCodeText');
+  chromeSync('badge', 'badgeMode', 'badgeText');
+  chromeSync('prev', 'prevMode', 'prevText');
+  chromeSync('next', 'nextMode', 'nextText');
   const po = S.paperOpts || {};
   $('pSize').value = po.size == null ? '' : po.size;
   $('pAngle').value = po.angle == null ? '' : po.angle;
@@ -515,7 +532,8 @@ function updateBadges() {
   // 徽章读 DOM 当前的选中态，不读 S[key]：自定义但还没输入时 S[key] 是 ''，
   // 从数据看和「移除」一样，但用户实际选的是自定义 —— 徽章必须反映 UI，不能反推。
   const ch = [['headerMode', 'header'], ['kickerMode', '封面标识'], ['footerMode', '页脚'],
-              ['pageNumberMode', '页码'], ['pageCodeMode', '编号']]
+              ['pageNumberMode', '页码'], ['pageCodeMode', '编号'], ['badgeMode', '徽标'],
+              ['prevMode', '上一章'], ['nextMode', '下一章']]
     .map(([id]) => $(id).value).filter((v) => v !== '');
   $('bdChrome').textContent = ch.length ? ch.map((v) => (v === '__remove__' ? '移除' : '自定义')).join('·') : '跟随主题';
 }
@@ -546,9 +564,18 @@ async function preview() {
     $('iFont').textContent = meta.font;
     $('iPages').textContent = meta.pages + ' 页 · ' + meta.platform;
     renderOutline();
+    renderFrontmatterSlots(d.frontmatter);
     const sums = d.summary || [];
     setStatus(sums.length ? '已同步 · ' + sums.join(' · ') : '已同步 · 全程跟随主题');
   } catch (e) { setStatus(e.message, true); }
+}
+function renderFrontmatterSlots(fm) {
+  const box = $('fmSlots'), list = $('fmSlotList');
+  const keys = fm ? Object.keys(fm) : [];
+  box.classList.toggle('hide', !keys.length);
+  if (!keys.length) { list.innerHTML = ''; return; }
+  list.innerHTML = keys.map(k => '<button data-fm="' + k + '" title="' + String(fm[k] || '').replace(/"/g, '&quot;') + '">{' + k + '}</button>').join('');
+  list.querySelectorAll('button').forEach(b => b.onclick = () => insertAtCursor('{' + b.getAttribute('data-fm') + '}', '插入模板变量'));
 }
 function renderCards(d) {
   const w = d.meta.canvas.width, h = d.meta.canvas.height;
@@ -843,11 +870,14 @@ chromeBind('coverKicker', 'kickerMode', 'kickerText');
 chromeBind('footer', 'footerMode', 'footerText');
 chromeBind('pageNumber', 'pageNumberMode', 'pageNumberText');
 chromeBind('pageCode', 'pageCodeMode', 'pageCodeText');
+chromeBind('badge', 'badgeMode', 'badgeText');
+chromeBind('prev', 'prevMode', 'prevText');
+chromeBind('next', 'nextMode', 'nextText');
 $('btnReset').onclick = () => {
   S.ratio = ''; S.size = ''; S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
   S.font = ''; S.mono = ''; S.fontFiles = []; S.archetype = ''; S.density = ''; S.brand = '';
   S.header = undefined; S.footer = undefined; S.coverKicker = undefined;
-  S.pageNumber = undefined; S.pageCode = undefined;
+  S.pageNumber = undefined; S.pageCode = undefined; S.badge = undefined; S.prev = undefined; S.next = undefined;
   syncControls(); touched(); toast('已回到主题默认');
 };
 // ---- 参数台展开/收起（状态进 URL，刷新后保持；断点列模板见 CSS 媒体查询）----

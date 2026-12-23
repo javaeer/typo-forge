@@ -7,7 +7,7 @@
 // 前面是空行时它才是分隔线。顺序放反，`标题\n---` 就会被拆成「段落 + 分隔线」。
 //
 // 纯函数、无 IO，保证确定性。
-import { ContentIR, Block, Directive, DirectiveKind, ListItem, TableSpec, TableAlign } from './types';
+import { ContentIR, Block, Directive, DirectiveKind, ListItem, TableSpec, TableAlign, Diagnostic } from './types';
 import { parseChart } from './chart/parse';
 import { renderInline, joinSoftLines, hasHardBreak } from './inline';
 
@@ -287,13 +287,61 @@ function collectFootnotes(lines: string[]): { lines: string[]; notes: { id: stri
   return { lines: out, notes, at };
 }
 
+/**
+ * 抽取 YAML frontmatter 的**纯规则子集**：仅首行 `---` 到下一个 `---`，
+ * 单行 `key: value`，支持成对单/双引号，不引入 YAML 库（确定性优先）。
+ * 未闭合的 `---` 不当 frontmatter（避免误伤水平线）；非法行产 FM-002 诊断而不静默吞。
+ * 返回剩余行与 lineOffset：后续块的 src 仍是原文件绝对行号，回写定位不会错位。
+ */
+function extractFrontmatter(lines: string[]): {
+  lines: string[]; lineOffset: number; frontmatter?: Record<string, string>; diagnostics: Diagnostic[];
+} {
+  if (!lines.length || lines[0].trim() !== '---') return { lines, lineOffset: 0, diagnostics: [] };
+  let end = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (/^\s*---\s*$/.test(lines[i])) { end = i; break; }
+  }
+  if (end < 0) return { lines, lineOffset: 0, diagnostics: [] };
+  const frontmatter: Record<string, string> = {};
+  const diagnostics: Diagnostic[] = [];
+  for (let i = 1; i < end; i++) {
+    const raw = lines[i];
+    if (!raw.trim()) continue;
+    const m = raw.match(/^([A-Za-z_][\w.-]*)\s*:\s*(.*)$/);
+    if (!m) {
+      diagnostics.push({
+        rule: 'FM-002', severity: 'warning', line: i,
+        message: `frontmatter 第 ${i + 1} 行不是合法 key: value`,
+        suggestion: '写成 key: value（纯规则子集，不支持嵌套/列表等复杂 YAML）',
+        blocksExport: false,
+      });
+      continue;
+    }
+    let val = m[2].trim();
+    if (val.length >= 2 && ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))) {
+      val = val.slice(1, -1);
+    }
+    if (Object.prototype.hasOwnProperty.call(frontmatter, m[1])) {
+      diagnostics.push({
+        rule: 'FM-002', severity: 'warning', line: i,
+        message: `frontmatter 重复键 ${m[1]}`,
+        suggestion: '删除重复行，后写的值会覆盖先写的',
+        blocksExport: false,
+      });
+    }
+    frontmatter[m[1]] = val;
+  }
+  return { lines: lines.slice(end + 1), lineOffset: end + 1, frontmatter, diagnostics };
+}
+
 export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
   const original = md.replace(/\r\n/g, '\n').split('\n');
-  const fn = collectFootnotes(original);
+  const fm = extractFrontmatter(original);
+  const fn = collectFootnotes(fm.lines);
   const lines = fn.lines;
   let n = 0;
   const id = () => `b${(++n).toString().padStart(3, '0')}`;
-  const blocks = parseBlocks(lines, id, { lineOffset: 0, depth: 0, quoteDepth: 0 });
+  const blocks = parseBlocks(lines, id, { lineOffset: fm.lineOffset, depth: 0, quoteDepth: 0 });
 
   // 文末注：合成一块，src 指回定义区（回写时能定位，不会当成"没有源码位置"）
   if (fn.notes.length) {
@@ -302,7 +350,7 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
       type: 'footnotes',
       text: '',
       footnotes: fn.notes.map((n) => ({ id: n.id, text: renderInline(n.text) })),
-      src: fn.at || { start: 0, end: 0 },
+      src: fn.at ? { start: fn.at.start + fm.lineOffset, end: fn.at.end + fm.lineOffset } : { start: 0, end: 0 },
     });
   }
 
@@ -312,7 +360,7 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
   // 未定义引用仍保留上标（不静默消失），但 check/预检能报出来。
   // 定义行已被 collectFootnotes 清空，这里扫到的都是正文引用。
   const defined = new Set(fn.notes.map((n) => n.id));
-  const diagnostics: import('./types').Diagnostic[] = [];
+  const diagnostics: Diagnostic[] = [...fm.diagnostics];
   lines.forEach((ln, i) => {
     const re = /\[\^([^\]\s]{1,40})\]/g;
     let m: RegExpExecArray | null;
@@ -321,7 +369,7 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
         diagnostics.push({
           rule: 'FN-001',
           severity: 'warning',
-          line: i,
+          line: i + fm.lineOffset,
           message: `未定义脚注引用 [^${m[1]}]：正文有上标，但文末没有对应注文`,
           suggestion: `补一行 [^${m[1]}]: 注文，或删除该引用`,
           blocksExport: false,
@@ -333,9 +381,10 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
   return {
     version: '1',
     meta: {
-      title: titleBlock ? titleBlock.text.replace(/<[^>]+>/g, '') : undefined,
+      title: fm.frontmatter?.title || (titleBlock ? titleBlock.text.replace(/<[^>]+>/g, '') : undefined),
       locale: 'zh-CN',
       source,
+      ...(fm.frontmatter ? { frontmatter: fm.frontmatter } : {}),
     },
     blocks,
     diagnostics,

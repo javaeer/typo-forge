@@ -32,6 +32,11 @@ export interface ApplyOptions {
   // 模板占位：{n}=当前页码、{total}=总页数；不写占位则按字面输出。
   pageNumber?: string;
   pageCode?: string;
+  // 徽标 / 上一章 / 下一章：三态同上，默认 undefined（不渲染、字节不变）。
+  // 未显式覆盖时由文档 frontmatter 的 badge/prev/next 填充（见 document-chrome.ts）。
+  badge?: string;
+  prev?: string;
+  next?: string;
 }
 
 // 画幅比例表（宽:高）—— 真相在 catalog.ts，这里只做查表与像素换算
@@ -154,25 +159,44 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
 
   // ⑤ 文案覆盖（页眉 / 页脚 / 封面 kicker）—— undefined 表示没传，保持主题原值。
   // 传 '' 表示移除，非空即自定义；三者独立，互不影响。
+  // 同时以不可枚举标记记录哪些槽位被显式覆盖，供 document-chrome 判定
+  // 「显式覆盖 > frontmatter > 主题默认」（JSON.stringify 不会带上此标记）。
+  const explicit: Record<string, boolean> = {};
   if (o.header !== undefined) {
     token.chrome.brand = o.header;
+    explicit.brand = true;
     notes.push(`页眉：${o.header === '' ? '移除' : o.header}`);
   }
   if (o.footer !== undefined) {
     token.chrome.footer = o.footer;
+    explicit.footer = true;
     notes.push(`页脚：${o.footer === '' ? '移除' : o.footer}`);
   }
   if (o.coverKicker !== undefined) {
     token.chrome.coverKicker = o.coverKicker;
+    explicit.coverKicker = true;
     notes.push(`封面标识：${o.coverKicker === '' ? '移除' : o.coverKicker}`);
   }
   if (o.pageNumber !== undefined) {
     token.chrome.pageNumber = o.pageNumber;
+    explicit.pageNumber = true;
     notes.push(`页码：${o.pageNumber === '' ? '移除' : o.pageNumber}`);
   }
   if (o.pageCode !== undefined) {
     token.chrome.pageCode = o.pageCode;
+    explicit.pageCode = true;
     notes.push(`页脚编号：${o.pageCode === '' ? '移除' : o.pageCode}`);
+  }
+  for (const [key, label] of [['badge', '徽标'], ['prev', '上一章'], ['next', '下一章']] as const) {
+    const v = o[key];
+    if (v !== undefined) {
+      token.chrome[key] = v;
+      explicit[key] = true;
+      notes.push(`${label}：${v === '' ? '移除' : v}`);
+    }
+  }
+  if (Object.keys(explicit).length) {
+    Object.defineProperty(token, '__tfExplicitChrome', { value: explicit, enumerable: false, configurable: true });
   }
 
   return { token, notes };

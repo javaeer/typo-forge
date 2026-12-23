@@ -107,9 +107,9 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<{ 
     }
     case 'typoforge_preview': {
       const token = loadTheme(String(args.theme || 'editorial'));
-      const { ir, plan } = compileToPlan(String(args.markdown || ''), token, 'mcp.md');
+      const { ir, plan, token: docToken } = compileToPlan(String(args.markdown || ''), token, 'mcp.md');
       const total = plan.pages.length;
-      const html = plan.pages.map((slots, i) => buildHTML(slots, token, i + 1, total, 1));
+      const html = plan.pages.map((slots, i) => buildHTML(slots, docToken, i + 1, total, 1));
       return {
         text: JSON.stringify(
           { blocks: ir.blocks.length, pages: total, theme: token.id, html },

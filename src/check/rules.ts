@@ -79,7 +79,18 @@ export function runGeneralRules(ir: ContentIR, plan: LayoutPlan, token: DesignTo
     }
   }
 
-  // 合并解析期诊断（FN-001 等）
+  // B2 frontmatter：FM-001 必填字段缺失（FM-002 语法、FM-003 未定义占位符由解析/绑定期产出并合并）
+  const fm = ir.meta.frontmatter;
+  if (fm) {
+    if (!fm.title) {
+      out.push({ rule: 'FM-001', severity: 'info', line: 0, message: 'frontmatter 缺少 title 字段', suggestion: '在 --- 块里补 title: …（当前回退到一级标题）', blocksExport: false });
+    }
+    if (fm.series && !fm.chapter) {
+      out.push({ rule: 'FM-001', severity: 'info', line: 0, message: 'frontmatter 有 series 但缺 chapter', suggestion: '连载稿建议补 chapter: …，页眉会更完整', blocksExport: false });
+    }
+  }
+
+  // 合并解析期诊断（FN-001、FM-002 等）
   out.push(...(ir.diagnostics || []));
   return out;
 }

@@ -154,10 +154,16 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
   const mark = token ? (token.recipe || defaultRecipe()).ornament.coverMark : 'solid-bar';
   // 封面 kicker：默认（undefined / 主题未设）仍是 'FEATURE / 专题'，老基线逐字节不变；
   // 显式 '' = 移除整块；非空 = 自定义文案。三态语义与 chrome.brand/footer 一致。
+  // badge 非 undefined 时在 kicker 行内追加徽标；均默认 undefined，零字节影响。
   const kicker = token?.chrome?.coverKicker;
-  const kickerHTML = kicker === ''
+  const badge = token?.chrome?.badge;
+  const badgeHTML = badge === undefined || badge === ''
     ? ''
-    : `<div class="kicker">${esc(kicker === undefined ? 'FEATURE / 专题' : kicker)}</div>`;
+    : `<span class="fm-badge">${esc(badge)}</span>`;
+  const kickerText = kicker === undefined ? 'FEATURE / 专题' : kicker;
+  const kickerHTML = kicker === '' && !badgeHTML
+    ? ''
+    : `<div class="kicker">${kickerText ? esc(kickerText) : ''}${badgeHTML ? (kickerText ? ' ' : '') + badgeHTML : ''}</div>`;
   switch (variant) {
     case 'cover': {
       // A2-2：长标题确定性降档。估算层用同一 titleScaleFor，同源。
@@ -477,7 +483,23 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   const pad2 = (n: number) => String(n).padStart(2, '0');
   const pageCodeHTML = pageCodeRaw === ''
     ? ''
-    : `<span>${esc(pageCodeRaw === undefined ? `TF·${pad2(pageNo)}` : pageCodeRaw.replaceAll('{n}', String(pageNo)))}</span>`;
+    : `<span>${esc(pageCodeRaw === undefined ? `TF·${pad2(pageNo)}` : pageCodeRaw.replaceAll('{n}', String(pageNo)).replaceAll('{total}', String(total)))}</span>`;
+  // 章节导航（prev/next）：仅当显式设置或 frontmatter 绑定时注入独立导航行，
+  // 位于页脚上方的安全区；默认全 undefined，一个字节都不多。
+  const prevRaw = token.chrome.prev;
+  const nextRaw = token.chrome.next;
+  const navItems = [
+    prevRaw === undefined || prevRaw === '' ? '' : `<span>← ${esc(prevRaw)}</span>`,
+    nextRaw === undefined || nextRaw === '' ? '' : `<span>${esc(nextRaw)} →</span>`,
+  ].filter(Boolean);
+  const navHTML = navItems.length ? `<div class="fm-nav">${navItems.join('')}</div>` : '';
+  const navCSS = navHTML
+    ? `\n    .fm-nav { position:absolute; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px; bottom:${footerBottom + 38}px; display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted}; font-family:${sansStack}; }`
+    : '';
+  const badgeRaw = token.chrome.badge;
+  const badgeCSS = badgeRaw !== undefined && badgeRaw !== ''
+    ? `\n    .fm-badge { display:inline-block; margin-left:12px; padding:2px 10px; border:1px solid ${token.color.accent}; border-radius:${token.radius}px; font-size:${s}px; }`
+    : '';
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${fontFace}
     * { margin:0; padding:0; box-sizing:border-box; }
     html,body { width:${token.canvas.width}px; background:${token.color.bg}; }
@@ -529,10 +551,10 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       color:${token.color.muted}; letter-spacing:.3px; border-left:3px solid ${token.color.accent}; padding-left:12px; }` : ''}${dirCSS}${mdCSS}
     .footer { position:absolute; bottom:${footerBottom}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
-      border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}
+      border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}${navCSS}${badgeCSS}
   </style></head><body>
     <div class="chrome">${brandHTML}${pageNumberHTML}</div>
     <div class="content">${body}</div>
-    <div class="footer">${footerHTML}${pageCodeHTML}</div>
+    <div class="footer">${footerHTML}${pageCodeHTML}</div>${navHTML}
   </body></html>`;
 }

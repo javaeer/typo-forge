@@ -300,7 +300,7 @@ export function createStudioServer(): StudioServer {
         const st = normalizeState(body.state);
         const { token, notes, baseColors } = buildToken(st);
         const sc = sourceOf(st.file);
-        const { ir, plan } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir, roots: [ROOT] });
+        const { ir, plan, token: docToken } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir, roots: [ROOT], overrides: stateToOptions(st) });
         const total = plan.pages.length;
         // 预览是**浏览器**渲染的，拿不到 playwright 的 route —— 假域名在这里必然 404，
         // 结果就是"预览用系统字体、导出用内置字集"，所见非所得。
@@ -308,7 +308,7 @@ export function createStudioServer(): StudioServer {
         // 端口从请求的 Host 头拿：listen(0) 时真实端口只有这里知道
         const fontBase = `http://${req.headers.host || '127.0.0.1'}/fonts/`;
         const pages = plan.pages.map((slots, i) =>
-          buildHTML(slots, token, i + 1, total, 1).split(FONT_URL_BASE).join(fontBase));
+          buildHTML(slots, docToken, i + 1, total, 1).split(FONT_URL_BASE).join(fontBase));
         return json(res, 200, {
           blocks: ir.blocks.length,
           pages: total,
@@ -326,6 +326,8 @@ export function createStudioServer(): StudioServer {
           },
           baseColors,
           themeColors: token.color,
+          frontmatter: ir.meta.frontmatter,
+          diagnostics: ir.diagnostics,
           summary: summarize(st),
           cli: stateToCli(st),
         });

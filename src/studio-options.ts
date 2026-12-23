@@ -35,6 +35,9 @@ export interface StudioState {
   coverKicker?: string;
   pageNumber?: string;
   pageCode?: string;
+  badge?: string;
+  prev?: string;
+  next?: string;
   file?: string;           // 载入的 Markdown 文件（.studio/uploads/xxx.md），用于导出与等价命令
 }
 
@@ -90,7 +93,7 @@ export function normalizeState(raw: any): StudioState {
   s.density = str(raw?.density) || '';
   // 文案三态：键不存在 → undefined（跟随）；存在则 ''=移除，非空=自定义。
   // 用 `in` 判断键是否存在，不能靠 `||`（那会把 '' 吞掉）。
-  for (const key of ['header', 'footer', 'coverKicker', 'pageNumber', 'pageCode'] as const) {
+  for (const key of ['header', 'footer', 'coverKicker', 'pageNumber', 'pageCode', 'badge', 'prev', 'next'] as const) {
     if (raw && Object.prototype.hasOwnProperty.call(raw, key)) {
       const v = str(raw[key]);
       if (v.length > 200) continue;                 // 超长视为非法，保留 undefined
@@ -124,6 +127,9 @@ export function stateToOptions(s: StudioState): ApplyOptions {
     coverKicker: s.coverKicker,
     pageNumber: s.pageNumber,
     pageCode: s.pageCode,
+    badge: s.badge,
+    prev: s.prev,
+    next: s.next,
   };
 }
 
@@ -142,7 +148,7 @@ export function stateToCli(s: StudioState, input?: string, outDir = 'output'): s
   if (o.archetype) parts.push(`--archetype ${q(o.archetype)}`);
   if (o.density) parts.push(`--density ${q(o.density)}`);
   // 文案三态：undefined 不写（跟随主题）；'' 写空串参数表示移除；非空写值
-  for (const [flag, v] of [['--header', s.header], ['--footer', s.footer], ['--cover-kicker', s.coverKicker], ['--page-number', s.pageNumber], ['--page-code', s.pageCode]] as const) {
+  for (const [flag, v] of [['--header', s.header], ['--footer', s.footer], ['--cover-kicker', s.coverKicker], ['--page-number', s.pageNumber], ['--page-code', s.pageCode], ['--badge', s.badge], ['--prev', s.prev], ['--next', s.next]] as const) {
     if (v === undefined) continue;
     parts.push(v === '' ? `${flag} ''` : `${flag} ${q(v)}`);
   }
@@ -175,6 +181,9 @@ export function summarize(s: StudioState): string[] {
   if (s.coverKicker !== undefined) chromeBits.push(s.coverKicker === '' ? '无封面标识' : '封面标识');
   if (s.pageNumber !== undefined) chromeBits.push(s.pageNumber === '' ? '无页码' : '页码');
   if (s.pageCode !== undefined) chromeBits.push(s.pageCode === '' ? '无编号' : '编号');
+  if (s.badge !== undefined) chromeBits.push(s.badge === '' ? '无徽标' : '徽标');
+  if (s.prev !== undefined) chromeBits.push(s.prev === '' ? '无上一章' : '上一章');
+  if (s.next !== undefined) chromeBits.push(s.next === '' ? '无下一章' : '下一章');
   if (chromeBits.length) bits.push(chromeBits.join('·'));
   return bits;
 }
