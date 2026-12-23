@@ -402,10 +402,6 @@ jobs:
         shell: bash
         run: pnpm build 2>&1 | tee "$CI_LOG_DIR/build.log"
 
-      - name: 安装 Chromium
-        shell: bash
-        run: pnpm exec playwright install chromium 2>&1 | tee "$CI_LOG_DIR/pw.log"
-
       - name: 单元测试
         shell: bash
         run: |
@@ -415,6 +411,12 @@ jobs:
       - name: CLI 自检
         shell: bash
         run: node dist/cli.js selftest 2>&1 | tee "$CI_LOG_DIR/selftest.log"
+
+      # 必须放在单元测试之后：自举/doctor 测试断言「未装 playwright 浏览器时只能找到系统浏览器」，
+      # 先装会让 actual=playwright 与 expected=system 对不上（原 test job 在单测前不装 Chromium）。
+      - name: 安装 Chromium
+        shell: bash
+        run: pnpm exec playwright install chromium 2>&1 | tee "$CI_LOG_DIR/pw.log"
 
       # 比对页数 + 结构哈希。像素哈希只在同平台有意义，这里刻意不比。
       - name: 基线比对（页数 + 结构哈希）
