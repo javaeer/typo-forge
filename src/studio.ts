@@ -43,7 +43,7 @@ export function setStudioRoot(dir: string): string {
   fs.mkdirSync(outRoot(), { recursive: true });
   fs.mkdirSync(uploadDir(), { recursive: true });
   // 上传接口返回相对路径，纸张背景图得知道该拿哪个目录当基准
-  setPaperRoots([ROOT]);
+  setPaperRoots([ROOT], { enforce: true });
   return ROOT;
 }
 
@@ -87,6 +87,16 @@ export function isAuthorizedSource(realPath: string): boolean {
   return false;
 }
 
+/** S3：图片解析允许的根目录 —— 工作根 + 已关联源文件所在目录（无 frontmatter/无关联时只有工作根） */
+function rootsFor(sc: { baseDir?: string }): string[] {
+  const roots = [ROOT];
+  if (sc.baseDir) {
+    const abs = path.resolve(sc.baseDir);
+    if (!roots.includes(abs)) roots.push(abs);
+  }
+  return roots;
+}
+
 /**
  * 显式写回源文件（B4）：冲突检测 → 备份 → 原子写 → 返回新哈希。
  * 绝不做静默覆盖：磁盘哈希与 baseHash 不一致时抛 SourceConflictError。
@@ -97,9 +107,11 @@ export function saveSourceFile(
 ): SourceSaveResult {
   const abs = path.resolve(realPath);
   if (!isAuthorizedSource(abs)) throw new Error('未授权的源文件路径');
+  // S10：baseHash 必填 —— 空基线写回等于绕过冲突检测，宁拒勿覆盖
+  if (typeof baseHash !== 'string' || !baseHash.trim()) throw new Error('缺少 baseHash，拒绝无基线写回');
   const current = fs.readFileSync(abs);
   const currentHash = sha256(current);
-  if (!opts?.force && baseHash && currentHash !== baseHash) throw new SourceConflictError(currentHash);
+  if (!opts?.force && currentHash !== baseHash) throw new SourceConflictError(currentHash);
   // 备份：源文件同目录 .typoforge-backups/<timestamp>.md
   const backupRoot = path.join(path.dirname(abs), '.typoforge-backups');
   fs.mkdirSync(backupRoot, { recursive: true });
@@ -123,7 +135,11 @@ export function saveSourceFile(
 }
 
 function json(res: http.ServerResponse, code: number, data: unknown): void {
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
   res.end(JSON.stringify(data));
 }
 
@@ -149,13 +165,19 @@ function readBody(req: http.IncomingMessage, limit = BODY_LIMIT): Promise<string
 // 威胁模型：恶意网页用 fetch 打本地服务的 CSRF/DNS-rebinding。
 // 本地 CLI/测试用 Node fetch 直连、无 Origin 头 —— 这些是可信本地进程，不强制令牌。
 const SESSION_TOKEN = randomBytes(24).toString('hex');
+// S11：统一用 URL 解析 Host/Origin 的 hostname（IPv6 带方括号自动规范化），
+// 既修 `[::1]:4321` 被误拒，也避免手工 split(':') 把 IPv6 地址切碎。
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+function hostNameOf(host: string): string {
+  try { return new URL(`http://${host}`).hostname.toLowerCase(); } catch { return ''; /* 静默：畸形 Host 视为非法，入口统一 403 */ }
+}
 function isOriginAllowed(origin: string, host: string): boolean {
   if (!origin || origin === 'null') return true; // 非浏览器请求没有 Origin
   try {
     const u = new URL(origin);
-    const h = (host || '').split(':')[0].toLowerCase();
+    const h = hostNameOf(host);
     return (u.protocol === 'http:' || u.protocol === 'https:')
-      && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1' || u.hostname === h);
+      && (LOCAL_HOSTS.has(u.hostname.toLowerCase()) || (!!h && u.hostname.toLowerCase() === h));
   } catch { return false; /* 静默：畸形 Origin 按不合法处理，下面统一 403 */ }
 }
 
@@ -165,7 +187,8 @@ function readRaw(req: http.IncomingMessage, limit = 12 * 1024 * 1024): Promise<B
     let size = 0;
     req.on('data', (c: Buffer) => {
       size += c.length;
-      if (size > limit) { reject(new Error('文件过大（上限 12MB）')); req.destroy(); return; }
+      // E3：超限走 BodyTooLargeError → 统一 413，不再落到 500
+      if (size > limit) { reject(new BodyTooLargeError('文件过大（上限 12MB）')); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
@@ -254,7 +277,10 @@ function readConfig(): StudioConfig {
 
 function buildToken(s: StudioState): { token: ReturnType<typeof loadTheme>; notes: string[]; baseColors: Record<string, string> } {
   const base = loadTheme(s.theme, s.brand || undefined);
-  const { token, notes } = applyOverrides(base, stateToOptions(s));
+  // S1：字体文件限定在工作根内（CLI 不传 assetRoots，保留任意本机字体能力）
+  const { token, notes } = applyOverrides(base, { ...stateToOptions(s), assetRoots: [ROOT] });
+  const dropped = (s as any).__tfNotes;
+  if (Array.isArray(dropped) && dropped.length) notes.push(...dropped);
   const baseColors: Record<string, string> = {};
   for (const { key } of COLOR_SLOTS) baseColors[key] = base.color[key];
   return { token, notes, baseColors };
@@ -317,6 +343,8 @@ export interface StudioServer {
 }
 
 export function createStudioServer(): StudioServer {
+  // 每次起服务都把纸张图片根目录锁到当前工作根（防任意文件读取；setStudioRoot 会同步更新）
+  setPaperRoots([ROOT], { enforce: true });
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
@@ -325,8 +353,8 @@ export function createStudioServer(): StudioServer {
       // S3 入口守卫：Host 必须是环回；Origin 若存在必须同源；浏览器 API 请求必须带令牌。
       // Node 直连（CLI/测试/verify）没有 Origin 头，视为可信本地进程，不强制令牌。
       const host = String(req.headers.host || '');
-      const hostName = host.split(':')[0].toLowerCase().replace(/^\[|\]$/g, '');
-      if (hostName !== '127.0.0.1' && hostName !== 'localhost' && hostName !== '::1') {
+      const hostName = hostNameOf(host);
+      if (!LOCAL_HOSTS.has(hostName)) {
         return json(res, 403, { error: '仅允许本机访问' });
       }
       const origin = String(req.headers.origin || '');
@@ -338,7 +366,11 @@ export function createStudioServer(): StudioServer {
       }
 
       if (p === '/' || p === '/index.html') {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
         res.end(pageHTML(readConfig(), SESSION_TOKEN));
         return;
       }
@@ -346,8 +378,12 @@ export function createStudioServer(): StudioServer {
       // 预览用字体字节：只暴露清单里的文件名（白名单，防穿越）
       if (p.startsWith('/fonts/')) {
         const file = faceFileFromUrl(`http://x${p}`);
-        if (!file) { res.writeHead(404); res.end('font not found'); return; }
-        res.writeHead(200, { 'Content-Type': 'font/woff2', 'Cache-Control': 'public, max-age=86400' });
+        if (!file) { res.writeHead(404, { 'X-Content-Type-Options': 'nosniff' }); res.end('font not found'); return; }
+        res.writeHead(200, {
+          'Content-Type': 'font/woff2',
+          'Cache-Control': 'public, max-age=86400',
+          'X-Content-Type-Options': 'nosniff',
+        });
         res.end(fs.readFileSync(file));
         return;
       }
@@ -368,7 +404,7 @@ export function createStudioServer(): StudioServer {
         const demo = path.join(ROOT, 'examples', 'demo.md');
         let text = '# 标题\n\n正文';
         try { text = await fs.promises.readFile(demo, 'utf-8'); } catch { /* 静默：示例缺失时用占位正文，保持原有降级 */ }
-        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
         res.end(text);
         return;
       }
@@ -378,7 +414,7 @@ export function createStudioServer(): StudioServer {
         const st = normalizeState(body.state);
         const { token, notes, baseColors } = buildToken(st);
         const sc = sourceOf(st.file);
-        const { ir, plan, token: docToken, bindings } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir, roots: [ROOT], overrides: stateToOptions(st) });
+        const { ir, plan, token: docToken, bindings } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir, roots: rootsFor(sc), overrides: stateToOptions(st) });
         const total = plan.pages.length;
         // 预览是**浏览器**渲染的，拿不到 playwright 的 route —— 假域名在这里必然 404，
         // 结果就是"预览用系统字体、导出用内置字集"，所见非所得。
@@ -418,7 +454,7 @@ export function createStudioServer(): StudioServer {
         const st = normalizeState(body.state);
         const { token } = buildToken(st);
         const sc = sourceOf(st.file);
-        const { ir } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir, roots: [ROOT] });
+        const { ir } = compileToPlan(body.markdown || '', token, sc.source, { baseDir: sc.baseDir, roots: rootsFor(sc) });
         const find = (bs: any[]): any => {
           for (const b of bs) {
             if (b.id === body.id) return b;
@@ -441,7 +477,7 @@ export function createStudioServer(): StudioServer {
         const { token } = buildToken(st);
         const sc = sourceOf(st.file);
         const markdown = String(body.markdown ?? '');
-        const { ir } = compileToPlan(markdown, token, sc.source, { baseDir: sc.baseDir, roots: [ROOT] });
+        const { ir } = compileToPlan(markdown, token, sc.source, { baseDir: sc.baseDir, roots: rootsFor(sc) });
         const find = (id: string): any => {
           const walk = (bs: any[]): any => {
             for (const b of bs) {
@@ -503,7 +539,7 @@ export function createStudioServer(): StudioServer {
               outDir,
               source: sc.source,
               baseDir: sc.baseDir,
-              roots: [ROOT],
+              roots: rootsFor(sc),
               ...stateToOptions(st),
               onStage: (stage, detail) => pushExportStage(id, stage, detail),
             });
@@ -570,7 +606,14 @@ export function createStudioServer(): StudioServer {
           : ext === '.pdf' ? 'application/pdf' : ext === '.html' ? 'text/html; charset=utf-8'
           : ext === '.json' ? 'application/json; charset=utf-8' : ext === '.svg' ? 'image/svg+xml'
           : 'text/plain; charset=utf-8';
-        res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-store' });
+        const headers: Record<string, string> = {
+          'Content-Type': mime, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        };
+        // S7：导出产物里的 HTML/SVG 是同源内联可执行文档 —— 一律强制下载，绝不在 Studio 源下渲染
+        if (ext === '.html' || ext === '.htm' || ext === '.svg') {
+          headers['Content-Disposition'] = `attachment; filename="${path.basename(file).replace(/["\\\r\n]/g, '_')}"`;
+        }
+        res.writeHead(200, headers);
         res.end(fs.readFileSync(file));
         return;
       }
@@ -586,6 +629,7 @@ export function createStudioServer(): StudioServer {
           'Content-Disposition': `attachment; filename="${d}.zip"`,
           'Content-Length': String(buf.length),
           'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
         });
         res.end(buf);
         return;
@@ -598,16 +642,18 @@ export function createStudioServer(): StudioServer {
         if (!buf.length) return json(res, 400, { error: '空文件' });
 
         // 桌面版选文件时带上真实磁盘路径：服务端不读这个文件的内容（内容仍由前端给），
-        // 只记住它的目录，供相对图片解析用。只接受确实存在的 md 文件，别让任意路径混进来。
+        // 只记住它的目录，供相对图片解析用。S9：来源即内容 —— 磁盘文件 sha256 必须与
+        // 本次上传字节完全一致才登记，无法靠「存在性 + 扩展名」把任意 .md 混进写回白名单。
         let realFile: string | undefined;
         const param = url.searchParams.get('realpath');
         if (param) {
           try {
-            const abs = path.resolve(param);
-            if (/\.(md|markdown|mdx|txt)$/i.test(abs) && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+            const abs = fs.realpathSync(path.resolve(param));
+            if (/\.(md|markdown|mdx|txt)$/i.test(abs) && fs.statSync(abs).isFile() && fs.statSync(abs).size === buf.length
+                && sha256(fs.readFileSync(abs)) === sha256(buf)) {
               realFile = abs;
             }
-          } catch { /* 静默：路径非法就当没带，走原来的降级路径 */ }
+          } catch { /* 静默：路径非法/不存在/内容不一致都按未关联处理，走降级路径 */ }
         }
 
         const dir = uploadDir();
@@ -657,7 +703,9 @@ export function createStudioServer(): StudioServer {
         const rec = st.file ? sourceOrigins.get(originKey(st.file)) : undefined;
         if (!rec || !fs.existsSync(rec.realPath)) return json(res, 400, { error: '当前为副本模式，未关联真实源文件' });
         const markdown = typeof body.markdown === 'string' ? body.markdown : '';
-        const baseHash = typeof body.baseHash === 'string' ? body.baseHash : rec.openedHash;
+        // S10：baseHash 必填 —— 空串不再回退成「无基线直接覆盖」
+        const baseHash = typeof body.baseHash === 'string' ? body.baseHash.trim() : '';
+        if (!baseHash) return json(res, 400, { error: '缺少 baseHash，拒绝无基线写回' });
         const out = saveSourceFile(rec.realPath, markdown, baseHash, { force: !!body.force });
         return json(res, 200, out);
       }

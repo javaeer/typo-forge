@@ -110,6 +110,75 @@ export function inlineImage(file: string): InlineResult {
   };
 }
 
+// ---------- S1/S2 受控本地资源解析 ----------
+// 威胁模型：Studio / MCP 收到的路径来自 state / Markdown / 主题 JSON，按不可信处理。
+// CLI 不传 roots —— 本机用户自己的文件是正当能力，只补扩展名与体积上下界。
+
+export interface SafeAssetOptions {
+  roots?: string[];       // 传入即强制约束在这些根目录内（realpath 前缀，防 ../ 与符号链接逃逸）
+  exts?: string[];        // 扩展名白名单（大小写不敏感，带点）
+  maxBytes?: number;
+  label?: string;         // 报错文案主语，如「字体文件」「图片」
+}
+
+/** 取真实路径；不存在时退回词法解析结果（用于判断候选是否落在根内） */
+export function realOrResolved(p: string): string {
+  try { return fs.realpathSync(p); } catch { /* 静默：文件不存在时退回词法路径，仅用于根目录前缀判定 */ return path.resolve(p); }
+}
+
+/** 路径是否落在任一根目录内（两侧都先 realpath，符号链接不能绕出去） */
+export function isInsideRoots(file: string, roots: string[]): boolean {
+  const real = realOrResolved(file);
+  for (const r of roots) {
+    const rr = realOrResolved(r);
+    if (real === rr || real.startsWith(rr + path.sep)) return true;
+  }
+  return false;
+}
+
+/**
+ * 解析并校验一个本地资源文件：扩展名白名单 + 体积上限 + 可选根目录约束。
+ * 失败一律抛中文错误（不静默降级）。
+ */
+export function safeLocalAsset(file: string, opts: SafeAssetOptions = {}): string {
+  const { roots, exts, maxBytes, label = '文件' } = opts;
+  if (typeof file !== 'string' || !file.trim()) throw new Error(`${label}路径为空`);
+  if (file.includes('\0')) throw new Error(`${label}路径非法：${file}`);
+  const restricted = !!(roots && roots.length);
+  const candidates: string[] = [];
+  if (restricted && !path.isAbsolute(file)) {
+    for (const r of roots as string[]) {
+      const c = path.resolve(r, file);
+      if (!candidates.includes(c)) candidates.push(c);
+    }
+  }
+  const direct = path.resolve(file);
+  if (!candidates.includes(direct)) candidates.push(direct);
+
+  let hit: string | undefined;
+  let sawOutside = false;
+  for (const c of candidates) {
+    if (restricted && !isInsideRoots(c, roots as string[])) { sawOutside = true; continue; }
+    if (fs.existsSync(c) && fs.statSync(c).isFile()) { hit = c; break; }
+  }
+  if (!hit) {
+    if (sawOutside) throw new Error(`${label}路径越界：${file}（只允许工作目录内的文件）`);
+    throw new Error(`${label}不存在：${file}`);
+  }
+  const real = realOrResolved(hit);
+  if (restricted && !isInsideRoots(real, roots as string[])) {
+    throw new Error(`${label}路径越界：${file}（只允许工作目录内的文件）`);
+  }
+  const ext = path.extname(real).toLowerCase();
+  if (exts && exts.length && !exts.map((e) => e.toLowerCase()).includes(ext)) {
+    throw new Error(`${label}类型不支持：${path.basename(real)}（允许 ${exts.join(' / ')}）`);
+  }
+  if (maxBytes && fs.statSync(real).size > maxBytes) {
+    throw new Error(`${label}过大：${path.basename(real)}（上限 ${Math.round(maxBytes / 1024 / 1024)}MB）`);
+  }
+  return real;
+}
+
 /** 远端图片是确定性杀手：同一份 Markdown 在不同时刻可能得到不同字节 */
 export function assertLocalImage(src: string): void {
   if (/^https?:\/\//i.test(src)) {

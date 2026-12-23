@@ -133,7 +133,16 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<{ 
       return { text: JSON.stringify({ type: spec.type, categories: spec.categories.length, series: spec.series.length, width: w, height: h, svg }, null, 2) };
     }
     case 'typoforge_render': {
-      const outDir = path.resolve(process.cwd(), String(args.outDir || 'output/mcp'));
+      // S4：MCP 由外部客户端驱动，outDir 按不可信处理 —— 拒绝绝对路径与 ..，只能落在 cwd 内
+      const cwd = process.cwd();
+      const rawOut = String(args.outDir || 'output/mcp').trim() || 'output/mcp';
+      if (path.isAbsolute(rawOut) || /^[a-zA-Z]:/.test(rawOut) || rawOut.split(/[\\/]/).includes('..')) {
+        throw new Error(`outDir 必须是当前工作目录内的相对路径（禁止绝对路径与 ..）：${rawOut}`);
+      }
+      const outDir = path.resolve(cwd, rawOut);
+      if (!outDir.startsWith(cwd + path.sep)) {
+        throw new Error(`outDir 越出当前工作目录：${rawOut}`);
+      }
       const manifest = await silent(() =>
         compileAndRenderMCP(String(args.markdown || ''), {
           theme: String(args.theme || 'editorial'),

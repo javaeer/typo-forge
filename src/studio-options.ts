@@ -2,6 +2,7 @@
 // 目的：Studio 面板上勾的每一项，都能还原成一条等价 CLI 命令 —— 所见即所得，也能带出去复现
 import { ApplyOptions } from './design/override';
 import { formatPaper, COLOR_SLOTS, ColorSlotKey } from './design/catalog';
+import { PAPER_KINDS, PAPER_FITS, PAPER_BLENDS } from './design/paper';
 
 export interface StudioPaperOpts {
   color?: string;
@@ -63,32 +64,65 @@ function mdPath(v: string): string | undefined {
 /** 把前端传来的任意 JSON 归一化成合法状态；非法值一律丢弃（宁缺勿错，不抛错打断预览） */
 export function normalizeState(raw: any): StudioState {
   const s = emptyState(str(raw?.theme) || 'editorial', str(raw?.platform) || 'xhs');
+  // S8：被丢弃的非法值必须留痕（不静默降级），由 buildToken 汇入 notes 展示给用户
+  const notes: string[] = [];
+  const numIn = (v: unknown, lo: number, hi: number, label: string): number | undefined => {
+    const n = num(v);
+    if (n === undefined) return undefined;
+    if (n < lo || n > hi) { notes.push(`${label}超出范围（${lo}–${hi}），已忽略：${n}`); return undefined; }
+    return n;
+  };
   s.brand = str(raw?.brand) || undefined;
   s.ratio = str(raw?.ratio);
   s.size = str(raw?.size);
   if (!/^\d+\s*[x×]\s*\d+$/i.test(s.size)) s.size = '';
   if (s.size) s.ratio = '';                       // 精确尺寸优先，避免两个来源打架
-  s.paper = str(raw?.paper) || 'solid';
+  const paperRaw = str(raw?.paper) || 'solid';
+  if (!(PAPER_KINDS as string[]).includes(paperRaw)) {
+    notes.push(`未知纸张类型，已回退纯色：${paperRaw}`);
+    s.paper = 'solid';
+  } else s.paper = paperRaw;
   const po = raw?.paperOpts || {};
+  const fitRaw = str(po.fit);
+  const blendRaw = str(po.blend);
+  let imageRaw = str(po.image);
+  if (imageRaw && (imageRaw.length > 8 * 1024 * 1024 || /["'\r\n\0]/.test(imageRaw))) {
+    notes.push('纸张图片路径含非法字符或过长，已忽略');
+    imageRaw = '';
+  }
+  if (fitRaw && !(PAPER_FITS as readonly string[]).includes(fitRaw)) {
+    notes.push(`纸张铺法不支持，已忽略：${fitRaw}`);
+  }
+  if (blendRaw && !(PAPER_BLENDS as readonly string[]).includes(blendRaw)) {
+    notes.push(`纸张混合模式不支持，已忽略：${blendRaw}`);
+  }
   s.paperOpts = {
     color: htmlColor(str(po.color)) || undefined,
-    size: num(po.size),
-    opacity: num(po.opacity),
-    angle: num(po.angle),
+    size: numIn(po.size, 1, 400, '纸张尺寸'),
+    opacity: numIn(po.opacity, 0, 1, '纸张透明度'),
+    angle: numIn(po.angle, -360, 360, '纸张角度'),
     from: htmlColor(str(po.from)) || undefined,
     to: htmlColor(str(po.to)) || undefined,
-    image: str(po.image) || undefined,
-    fit: str(po.fit) || undefined,
-    blend: str(po.blend) || undefined,
+    image: imageRaw || undefined,
+    fit: (PAPER_FITS as readonly string[]).includes(fitRaw) ? fitRaw : undefined,
+    blend: (PAPER_BLENDS as readonly string[]).includes(blendRaw) ? blendRaw : undefined,
   };
   s.colors = {};
   for (const { key } of COLOR_SLOTS) {
     const v = htmlColor(str(raw?.colors?.[key]));
     if (v) s.colors[key] = v;
   }
-  s.font = str(raw?.font) || undefined;
-  s.mono = str(raw?.mono) || undefined;
-  s.fontFiles = Array.isArray(raw?.fontFiles) ? raw.fontFiles.map(str).filter(Boolean) : undefined;
+  // S8：字体族名进 CSS 声明 —— 引号/分号/花括号/尖括号/反斜杠/换行一律判非法
+  const badFamily = (v: string) => /[;"'{}<>\r\n\\]/.test(v);
+  const fRaw = str(raw?.font);
+  if (fRaw && badFamily(fRaw)) { notes.push(`字体名含非法字符，已忽略：${fRaw.slice(0, 40)}`); s.font = undefined; }
+  else s.font = fRaw || undefined;
+  const mRaw = str(raw?.mono);
+  if (mRaw && badFamily(mRaw)) { notes.push(`等宽字体名含非法字符，已忽略：${mRaw.slice(0, 40)}`); s.mono = undefined; }
+  else s.mono = mRaw || undefined;
+  s.fontFiles = Array.isArray(raw?.fontFiles)
+    ? (raw.fontFiles as unknown[]).map(str).filter((f: string) => f && f.length <= 400 && !f.includes('\0'))
+    : undefined;
   s.archetype = str(raw?.archetype) || '';
   s.density = str(raw?.density) || '';
   // 文案三态：键不存在 → undefined（跟随）；存在则 ''=移除，非空=自定义。
@@ -101,6 +135,7 @@ export function normalizeState(raw: any): StudioState {
     }
   }
   s.file = mdPath(str(raw?.file));
+  if (notes.length) Object.defineProperty(s, '__tfNotes', { value: notes, enumerable: false, configurable: true });
   return s;
 }
 

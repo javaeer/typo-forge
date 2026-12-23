@@ -11,6 +11,16 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
+import { safeLocalAsset } from '../assets';
+
+// S1：字体文件白名单与体积上限（Studio 传入 roots 时再叠加根目录约束）
+export const FONT_FILE_EXTS = ['.woff2', '.woff', '.otf', '.ttf', '.ttc'];
+export const FONT_FILE_MAX = 20 * 1024 * 1024;
+
+/** CSS 字符串字面量转义（S8：族名里的引号/反斜杠/换行不能逃出 "..."） */
+export function cssString(s: string): string {
+  return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n\f]/g, ' ');
+}
 
 export interface HostFont {
   family: string;
@@ -112,23 +122,26 @@ function fontMime(ext: string): string {
  * 从本地字体文件生成 @font-face CSS（base64 内嵌）
  * family 缺省用文件名推导
  */
-export function fontFaceFromFile(file: string, family?: string, weight = 400, style = 'normal'): { css: string; family: string } {
-  const p = path.resolve(file);
-  if (!fs.existsSync(p)) throw new Error(`字体文件不存在：${file}`);
+export function fontFaceFromFile(
+  file: string, family?: string, weight = 400, style = 'normal', opts?: { roots?: string[] }
+): { css: string; family: string } {
+  const p = safeLocalAsset(file, {
+    roots: opts?.roots, exts: FONT_FILE_EXTS, maxBytes: FONT_FILE_MAX, label: '字体文件',
+  });
   const ext = path.extname(p);
   const fam = family || path.basename(p, ext).replace(/[-_]/g, ' ');
   const b64 = fs.readFileSync(p).toString('base64');
-  const css = `@font-face{font-family:"${fam}";src:url(data:${fontMime(ext)};base64,${b64}) format("${ext.replace('.', '')}");font-weight:${weight};font-style:${style};font-display:block;}`;
+  const css = `@font-face{font-family:"${cssString(fam)}";src:url(data:${fontMime(ext)};base64,${b64}) format("${ext.replace('.', '')}");font-weight:${weight};font-style:${style};font-display:block;}`;
   return { css, family: fam };
 }
 
 /** 多个字体文件合并成一段 @font-face CSS */
-export function fontFaceFromFiles(files: string[], family?: string): { css: string; family: string } {
+export function fontFaceFromFiles(files: string[], family?: string, opts?: { roots?: string[] }): { css: string; family: string } {
   if (!files.length) throw new Error('未指定字体文件');
   const parts: string[] = [];
   let fam = family || '';
   for (const f of files) {
-    const r = fontFaceFromFile(f, fam || undefined);
+    const r = fontFaceFromFile(f, fam || undefined, 400, 'normal', opts);
     if (!fam) fam = r.family;
     parts.push(r.css);
   }
@@ -153,5 +166,5 @@ export function fontStack(family: string, kind: 'serif' | 'sans' | 'mono'): stri
       : kind === 'sans'
       ? `"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif`
       : `"Noto Serif CJK SC","Songti SC","SimSun",serif`;
-  return `"${family}",${fallback}`;
+  return `"${cssString(family)}",${fallback}`;
 }

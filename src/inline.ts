@@ -80,6 +80,19 @@ function splitTarget(raw: string): { url: string; title?: string } {
   return { url: unwrap(t) };
 }
 
+// S5：链接协议白名单 —— 只放行 http/https/mailto/tel、页内锚点与相对路径。
+// javascript: / data: / vbscript: / file: 等一律不生成 <a>，退化为「文字（url）」。
+const SAFE_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
+function isSafeHref(url: string): boolean {
+  const u = url.trim();
+  if (!u) return false;
+  if (/[\x00-\x1f]/.test(u)) return false;
+  if (u.startsWith('#')) return true;
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(u);
+  if (!m) return true;                       // 无协议：相对路径 / 协议相对 //host
+  return SAFE_SCHEMES.has(m[1].toLowerCase());
+}
+
 function takeLinks(src: string, store: Store): string {
   let out = '';
   let i = 0;
@@ -105,10 +118,13 @@ function takeLinks(src: string, store: Store): string {
       out += store.put(
         `<img class="inline-img" data-src="${escapeAttr(url)}" src="${escapeAttr(url)}" alt="${escapeAttr(label)}"${title ? ` title="${escapeAttr(title)}"` : ''}>`,
       );
-    } else {
+    } else if (isSafeHref(url)) {
       out += store.put(
         `<a href="${escapeAttr(url)}"${title ? ` title="${escapeAttr(title)}"` : ''}>${inner}</a>`,
       );
+    } else {
+      // 危险协议：不生成 <a>，保留可见文字并把目标原样展示（可读、不可执行）
+      out += store.put(`${inner}（${escapeHtml(url)}）`);
     }
     i = targetEnd + 1;
   }

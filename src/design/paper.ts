@@ -4,6 +4,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Paper, DesignToken, PaperKind } from '../types';
 import { hexToRgb } from './color';
+import { probeImage, isInsideRoots, realOrResolved } from '../assets';
+
+// S2/S8：纸张参数白名单（防止 CSS 注入与任意文件读取）
+export const PAPER_FITS = ['cover', 'contain', 'repeat'] as const;
+export const PAPER_BLENDS = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'soft-light'] as const;
+const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'];
+const IMAGE_MAX = 8 * 1024 * 1024;
+const DATA_IMG_RE = /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/;
+const CSS_COLOR_RE = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|rgba?\([\d\s.,%]+\))$/;
 
 // 纹理色转 rgba（hex 无法直接表达透明度，纹理必须能淡而可见）
 function rgba(hex: string, a: number): string {
@@ -39,23 +48,34 @@ function svgToUri(svg: string): string {
 // 返回的是相对工作根的路径。没有额外搜索根时 path.resolve 会去安装目录找，
 // 于是「上传一张背景图」在桌面版上 100% 失败。CLI 不用设，保持原行为。
 let searchRoots: string[] = [];
-export function setPaperRoots(roots: string[]): void {
+let rootsEnforced = false;
+export function setPaperRoots(roots: string[], opts?: { enforce?: boolean }): void {
   searchRoots = roots.map((r) => path.resolve(r));
+  // Studio 传 enforce=true：纸张图片只允许来自工作根内（CLI 不传，保留任意本机路径能力）
+  rootsEnforced = !!(opts && opts.enforce);
 }
 
 export function imageToDataUri(file: string): string {
-  const candidates = [...searchRoots.map((r) => path.resolve(r, file)), path.resolve(file)];
-  const hit = candidates.find((f) => fs.existsSync(f));
-  if (!hit) throw new Error(`纸张图片不存在：${file}\n  查找过：${candidates.join(' / ')}`);
-  const p = hit;
-  const ext = path.extname(p).toLowerCase().replace('.', '');
-  const mime =
-    ext === 'svg' ? 'image/svg+xml'
-    : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg'
-    : ext === 'webp' ? 'image/webp'
-    : ext === 'gif' ? 'image/gif'
-    : 'image/png';
-  return `data:${mime};base64,${fs.readFileSync(p).toString('base64')}`;
+  if (typeof file !== 'string' || !file || /[\0\r\n]/.test(file)) throw new Error('纸张图片路径非法');
+  const candidates = [...searchRoots.map((r) => path.resolve(r, file)), path.resolve(file)]
+    .filter((f, i, a) => a.indexOf(f) === i);
+  const allowed = rootsEnforced ? candidates.filter((f) => isInsideRoots(f, searchRoots)) : candidates;
+  if (!allowed.length) throw new Error(`纸张图片路径越界：${file}（只允许工作目录内的图片）`);
+  const hit = allowed.find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
+  if (!hit) throw new Error(`纸张图片不存在：${file}\n  查找过：${allowed.join(' / ')}`);
+  if (rootsEnforced && !isInsideRoots(realOrResolved(hit), searchRoots)) {
+    throw new Error(`纸张图片路径越界：${file}（只允许工作目录内的图片）`);
+  }
+  const ext = path.extname(hit).toLowerCase();
+  if (!IMAGE_EXTS.includes(ext)) {
+    throw new Error(`纸张图片类型不支持：${path.basename(hit)}（允许 ${IMAGE_EXTS.join(' / ')}）`);
+  }
+  const buf = fs.readFileSync(hit);
+  if (buf.length > IMAGE_MAX) throw new Error(`纸张图片过大：${path.basename(hit)}（上限 8MB）`);
+  // 按真实文件头判定 MIME，不再按扩展名猜（未知内容明确报错）
+  const probe = probeImage(buf, ext);
+  if (!probe) throw new Error(`无法识别的图片格式：${hit}（支持 png/jpg/gif/webp/svg）`);
+  return `data:${probe.mime};base64,${buf.toString('base64')}`;
 }
 
 // 噪点纸：确定性点阵（不是浏览器 feTurbulence，跨机渲染一致）
@@ -90,15 +110,18 @@ export function paperCSS(paper: Paper | undefined, token: DesignToken): string {
   const stroke = userColor || token.color.muted;
   const ink = userColor || rgba(stroke, 0.45);
   const inkSoft = userColor || rgba(stroke, 0.28);
-  const op = paper.opacity ?? 1;
-  const d = paper.size || 24;
-  const angle = paper.angle ?? 0;
+  const op = Number.isFinite(paper.opacity) ? Math.min(1, Math.max(0, paper.opacity as number)) : 1;
+  const d = Number.isFinite(paper.size) && (paper.size as number) > 0 ? Math.min(400, paper.size as number) : 24;
+  const angle = Number.isFinite(paper.angle) ? Math.min(360, Math.max(-360, paper.angle as number)) : 0;
 
   let layers: string[] = [];   // background-image 列表
   let sizes: string[] = [];    // background-size 列表
   let repeat: string[] = [];
   let extra = '';
   let blend = paper.blend || '';
+  if (blend && !(PAPER_BLENDS as readonly string[]).includes(blend)) {
+    throw new Error(`纸张混合模式不支持：${blend}（可选 ${PAPER_BLENDS.join(' / ')}）`);
+  }
 
   switch (paper.kind) {
     case 'grid': {
@@ -149,8 +172,21 @@ export function paperCSS(paper: Paper | undefined, token: DesignToken): string {
     }
     case 'image': {
       if (!paper.image) throw new Error('paper.kind=image 但未提供 image 路径');
-      const uri = paper.image.startsWith('data:') ? `url("${paper.image}")` : `url("${imageToDataUri(paper.image)}")`;
+      let uri: string;
+      if (paper.image.startsWith('data:')) {
+        // S2/S8：data URI 只接受位图/SVG 的 base64，且体积受控 —— 杜绝任意 MIME 与引号逃逸
+        if (!DATA_IMG_RE.test(paper.image)) {
+          throw new Error('纸张图片 data URI 非法：仅允许 data:image/(png|jpeg|webp|gif|svg+xml);base64,');
+        }
+        if (paper.image.length > Math.ceil(IMAGE_MAX * 4 / 3) + 64) throw new Error('纸张图片过大（上限 8MB）');
+        uri = `url("${paper.image}")`;
+      } else {
+        uri = `url("${imageToDataUri(paper.image)}")`;
+      }
       const fit = paper.fit || 'cover';
+      if (!(PAPER_FITS as readonly string[]).includes(fit)) {
+        throw new Error(`纸张图片铺法不支持：${fit}（可选 ${PAPER_FITS.join(' / ')}）`);
+      }
       layers.push(uri);
       if (fit === 'cover') { sizes.push('cover'); repeat.push('no-repeat'); }
       else if (fit === 'contain') { sizes.push('contain'); repeat.push('no-repeat'); }
@@ -164,7 +200,7 @@ export function paperCSS(paper: Paper | undefined, token: DesignToken): string {
   const bgSize = sizes.join(', ');
   const bgRepeat = repeat.length ? repeat.join(', ') : 'repeat';
   if (blend) extra += `mix-blend-mode:${blend};`;
-  if (paper.opacity !== undefined) extra += `opacity:${paper.opacity};`;
+  if (paper.opacity !== undefined) extra += `opacity:${op};`;
 
   return `
     html,body { min-height:${token.canvas.height}px; }
@@ -185,19 +221,54 @@ export function parsePaper(spec: string | undefined, token?: DesignToken): Paper
   const paper: Paper = { kind: kind as PaperKind };
   const kv = rest.join(':');
   if (kv) {
-    for (const pair of kv.split(',')) {
-      const [k, v] = pair.split('=').map((x) => x.trim());
+    // E9：按 `,(?=key=)` 分段，value 只在首个 `=` 处切 —— data: URI 里的逗号与 `=` 不能被截断
+    const segs: string[] = [];
+    let start = 0;
+    for (let i = 0; i < kv.length; i++) {
+      if (kv[i] === ',' && /^[a-z]+\s*=/.test(kv.slice(i + 1))) {
+        segs.push(kv.slice(start, i));
+        start = i + 1;
+      }
+    }
+    segs.push(kv.slice(start));
+    for (const pair of segs) {
+      const eq = pair.indexOf('=');
+      if (eq < 0) continue;
+      const k = pair.slice(0, eq).trim();
+      const v = pair.slice(eq + 1).trim();
       if (!v) continue;
       switch (k) {
-        case 'color': paper.color = v; break;
-        case 'opacity': paper.opacity = Number(v); break;
-        case 'size': paper.size = Number(v); break;
-        case 'angle': paper.angle = Number(v); break;
-        case 'from': paper.from = v; break;
-        case 'to': paper.to = v; break;
+        case 'color': case 'from': case 'to':
+          if (!CSS_COLOR_RE.test(v)) throw new Error(`纸张颜色非法：${v}（需 #RRGGBB / 颜色名 / rgb()）`);
+          if (k === 'color') paper.color = v; else if (k === 'from') paper.from = v; else paper.to = v;
+          break;
+        case 'opacity': {
+          const n = Number(v);
+          if (!Number.isFinite(n) || n < 0 || n > 1) throw new Error(`纸张透明度需在 0–1 之间，收到：${v}`);
+          paper.opacity = n;
+          break;
+        }
+        case 'size': {
+          const n = Number(v);
+          if (!Number.isFinite(n) || n < 1 || n > 400) throw new Error(`纸张纹理尺寸需在 1–400 之间，收到：${v}`);
+          paper.size = n;
+          break;
+        }
+        case 'angle': {
+          const n = Number(v);
+          if (!Number.isFinite(n) || n < -360 || n > 360) throw new Error(`纸张角度需在 -360–360 之间，收到：${v}`);
+          paper.angle = n;
+          break;
+        }
         case 'image': case 'file': paper.image = v; break;
-        case 'fit': paper.fit = v as Paper['fit']; break;
-        case 'blend': paper.blend = v; break;
+        case 'fit':
+          if (!(PAPER_FITS as readonly string[]).includes(v)) throw new Error(`纸张图片铺法不支持：${v}（可选 ${PAPER_FITS.join(' / ')}）`);
+          paper.fit = v as Paper['fit'];
+          break;
+        case 'blend':
+          if (!(PAPER_BLENDS as readonly string[]).includes(v)) throw new Error(`纸张混合模式不支持：${v}（可选 ${PAPER_BLENDS.join(' / ')}）`);
+          paper.blend = v;
+          break;
         default: throw new Error(`纸张参数未知：${k}`);
       }
     }

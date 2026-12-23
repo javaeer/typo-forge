@@ -14,7 +14,7 @@ import { registerAllPlatforms } from './platforms';
 import { applyOverrides, ApplyOptions } from './design/override';
 import { applyDocumentChrome } from './document-chrome';
 import { subsetFontFaceCSS, missingChars } from './design/subsets';
-import { inlineImage, assertLocalImage } from './assets';
+import { inlineImage, assertLocalImage, isInsideRoots, realOrResolved } from './assets';
 
 // 平台注册表在模块加载时初始化一次（16 个适配器）
 registerAllPlatforms();
@@ -70,6 +70,10 @@ export function withSubsetFonts(token: DesignToken): DesignToken {
  * 少了这条基准，「上传图片 → 写进 MD → 出图」在桌面版上是 100% 失败。
  */
 export function resolveImages(blocks: ContentIR['blocks'], source?: string, baseDir?: string, extraBases: string[] = []): void {
+  // S3：调用方传了 roots（Studio）即为强制约束 —— 所有候选（绝对路径 / ../ 相对）都必须落在
+  // 某个 root 的 realpath 前缀内，否则直接拒绝。CLI 不传 roots，保留任意本机路径能力。
+  const roots = extraBases.map((d) => path.resolve(d));
+  const restricted = roots.length > 0;
   const bases: string[] = [];
   for (const d of extraBases) {
     const abs = path.resolve(d);
@@ -104,14 +108,25 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
     const candidate = variants.some((s) => path.isAbsolute(s))
       ? variants.filter((s) => path.isAbsolute(s))
       : variants.flatMap((s) => [...bases, ...fallback].map((d) => path.resolve(d, s)));
-    const hit = candidate.find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
+    let hit: string | undefined;
+    let sawOutside = false;
+    for (const f of candidate) {
+      if (restricted && !isInsideRoots(f, roots)) { sawOutside = true; continue; }
+      if (fs.existsSync(f) && fs.statSync(f).isFile()) { hit = f; break; }
+    }
     if (!hit) {
+      if (sawOutside) {
+        throw new Error(`图片路径越界：${src}\n  只允许工作目录或 Markdown 所在目录内的图片`);
+      }
       throw new Error(
         `找不到图片：${src}\n` +
         `  查找过：${candidate.join(' / ')}\n` +
         `  图片需与 Markdown 同目录，或写绝对路径；` +
         `浏览器版的文件选择器拿不到原目录 —— 请用桌面版打开 MD，或改用 CLI 渲染（pnpm render <file>）`
       );
+    }
+    if (restricted && !isInsideRoots(realOrResolved(hit), roots)) {
+      throw new Error(`图片路径越界：${src}\n  只允许工作目录或 Markdown 所在目录内的图片`);
     }
     const inl = inlineImage(hit);
     b.image = { ...b.image, uri: inl.uri, width: inl.width, height: inl.height };

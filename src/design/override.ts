@@ -37,6 +37,15 @@ export interface ApplyOptions {
   badge?: string;
   prev?: string;
   next?: string;
+  // S1：字体文件（fontFiles）的允许根目录。Studio 传 [工作根]；CLI 不传（本机任意字体是正当能力）
+  assetRoots?: string[];
+}
+
+// S8：字体族名直接进 CSS 声明，分号/花括号/尖括号/换行能截断声明或注入新规则
+const BAD_FAMILY = /[;{}<>\r\n]/;
+function assertSafeFamily(v: string, flag: string): string {
+  if (BAD_FAMILY.test(v)) throw new Error(`${flag} 含非法字符（; { } < > 换行）：${v.slice(0, 60)}`);
+  return v;
 }
 
 // 画幅比例表（宽:高）—— 真相在 catalog.ts，这里只做查表与像素换算
@@ -133,28 +142,30 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
 
   // ④ 字体
   if (o.fontFiles && o.fontFiles.length) {
-    const r = fontFaceFromFiles(o.fontFiles, o.fontFamily);
+    const fam = o.fontFamily ? assertSafeFamily(o.fontFamily, '--font-family') : undefined;
+    const r = fontFaceFromFiles(o.fontFiles, fam, o.assetRoots ? { roots: o.assetRoots } : undefined);
     // 追加而不是替换：子集字面（sans/mono）仍要被引用，用户字体只是又多一族
     token.fontFace = token.fontFace ? `${token.fontFace}\n${r.css}` : r.css;
     token.type.family = r.family;
-    token.type.sansFamily = o.fontFamily || r.family;
+    token.type.sansFamily = fam || r.family;
     notes.push(`字体：内嵌 ${o.fontFiles.length} 个文件 → "${r.family}"`);
   } else if (o.font) {
+    const name = assertSafeFamily(o.font, '--font');
     // 先尝试在宿主机上找到同名字体文件并内嵌（跨机确定性最强）
-    const files = findFontFiles(o.font, listHostFonts());
+    const files = findFontFiles(name, listHostFonts());
     if (files.length) {
-      const r = fontFaceFromFiles(files, o.font);
+      const r = fontFaceFromFiles(files, name);
       token.fontFace = token.fontFace ? `${token.fontFace}\n${r.css}` : r.css;
-      notes.push(`字体："${o.font}"，宿主机内嵌 ${files.length} 个文件`);
+      notes.push(`字体："${name}"，宿主机内嵌 ${files.length} 个文件`);
     } else {
-      notes.push(`字体："${o.font}"（宿主机未找到字体文件，依赖系统已安装该族）`);
+      notes.push(`字体："${name}"（宿主机未找到字体文件，依赖系统已安装该族）`);
     }
-    token.type.family = o.font;
-    token.type.sansFamily = o.font;
+    token.type.family = name;
+    token.type.sansFamily = name;
   }
   if (o.mono) {
-    token.type.monoFamily = o.mono;
-    notes.push(`等宽字体：${o.mono}`);
+    token.type.monoFamily = assertSafeFamily(o.mono, '--mono');
+    notes.push(`等宽字体：${token.type.monoFamily}`);
   }
 
   // ⑤ 文案覆盖（页眉 / 页脚 / 封面 kicker）—— undefined 表示没传，保持主题原值。

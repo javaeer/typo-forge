@@ -450,6 +450,8 @@ window.fetch = (input, init) => {
   return __tfFetch(input, init);
 };
 const $ = (id) => document.getElementById(id);
+// S6：所有拼进 innerHTML 的字符串一律过 esc —— 主题名/模板/大纲/错误信息都可能来自不可信输入
+const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const md = $('md'), cards = $('cards'), statusEl = $('status'), outline = $('outline');
 // 指令块模板由 studio-options 单一维护，这里只负责注入（避免模板字符串二次转义）
 const SNIPS = ${JSON.stringify(Object.fromEntries(MD_SNIPPETS.map((s) => [s.id, s.text])))};
@@ -547,9 +549,9 @@ async function loadThemes(keep) {
     const items = list.filter(t => (t.group || 'template') === g);
     if (!items.length) continue;
     html += '<optgroup label="' + label + '">' +
-      items.map(t => '<option value="' + t.id + '">' + t.name + '</option>').join('') + '</optgroup>';
+      items.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('') + '</optgroup>';
   }
-  $('theme').innerHTML = html || list.map(t => '<option value="' + t.id + '">' + t.name + '</option>').join('');
+  $('theme').innerHTML = html || list.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
   if (keep && list.some(t => t.id === keep)) $('theme').value = keep;
   else if (list.length) $('theme').value = S.theme = list[0].id;
 }
@@ -752,7 +754,7 @@ function renderFrontmatterSlots(fm) {
   updateFmJump();
   box.classList.toggle('hide', !keys.length);
   if (!keys.length) { list.innerHTML = ''; return; }
-  list.innerHTML = keys.map(k => '<button data-fm="' + k + '" title="' + String(fm[k] || '').replace(/"/g, '&quot;') + '">{' + k + '}</button>').join('');
+  list.innerHTML = keys.map(k => '<button data-fm="' + esc(k) + '" title="' + esc(fm[k]) + '">{' + esc(k) + '}</button>').join('');
   list.querySelectorAll('button').forEach(b => b.onclick = () => insertAtCursor('{' + b.getAttribute('data-fm') + '}', '插入模板变量'));
 }
 function renderCards(d) {
@@ -796,7 +798,7 @@ function renderOutline() {
     const canRetype = ['paragraph', 'heading', 'list', 'quote'].includes(b.type);
     // 分页符没有文字：不显示"(空)"、也不给「改」（点了只会把 :::page 覆盖成一段空白）
     const isBreak = b.type === 'page-break';
-    el.innerHTML = '<span class="tag">' + (isBreak ? '分页符' : b.type) + '</span>' + (isBreak ? '' : txt) +
+    el.innerHTML = '<span class="tag">' + esc(isBreak ? '分页符' : b.type) + '</span>' + (isBreak ? '' : esc(txt)) +
       '<span class="btns">' +
       (isBreak ? '' : '<button data-op="edit" title="改文字">改</button>') +
       (canRetype ? '<button data-op="type" title="换类型">型</button>' : '') +
@@ -839,14 +841,14 @@ function popAt(anchor, html) {
 document.addEventListener('click', (e) => { if (popEl && !popEl.contains(e.target)) closePop(); });
 function openTypePop(b, anchor) {
   const el = popAt(anchor || outline, RETYPES.map(([v, l]) =>
-    '<button data-to="' + v + '">' + l + '</button>').join(''));
+    '<button data-to="' + esc(v) + '">' + esc(l) + '</button>').join(''));
   el.querySelectorAll('button[data-to]').forEach(btn => {
     btn.onclick = () => { closePop(); runBlockOp({ op: 'retype', id: b.id, to: btn.getAttribute('data-to') }); };
   });
 }
 function openInsPop(b, anchor) {
   const el = popAt(anchor || outline, MD_BLOCKS.map((x) =>
-    '<button data-sn="' + x.id + '">' + x.label + '</button>').join(''));
+    '<button data-sn="' + esc(x.id) + '">' + esc(x.label) + '</button>').join(''));
   el.querySelectorAll('button[data-sn]').forEach(btn => {
     btn.onclick = () => { closePop(); runBlockOp({ op: 'insert', id: b.id, snippet: btn.getAttribute('data-sn') }); };
   });
@@ -915,7 +917,7 @@ function renderTplCards() {
   TPLS.forEach(t => {
     const b = document.createElement('button');
     b.className = 'tpl-card';
-    b.innerHTML = '<b>' + t.name + '</b><span>' + t.hint + '</span><div class="th">主题 ' + t.theme + '</div>';
+    b.innerHTML = '<b>' + esc(t.name) + '</b><span>' + esc(t.hint) + '</span><div class="th">主题 ' + esc(t.theme) + '</div>';
     b.onclick = () => loadTemplate(t.id);
     g.appendChild(b);
   });
@@ -1218,8 +1220,8 @@ async function pollExport(id, startedAt) {
     card.className = 'export-card show' + (d.status === 'error' ? ' err' : '');
     if (d.status === 'running') {
       const trail = d.stages.slice(-4).map(s => s.stage + (s.detail ? ' ' + s.detail : '')).join(' → ');
-      card.innerHTML = '<div class="export-progress"><b>导出中…</b><span class="bar"><i style="width:' + pct + '%"></i></span><span>' + pct + '% · 已等待 ' + waited + 's</span></div>'
-        + '<div class="path">' + trail + '</div>';
+      card.innerHTML = '<div class="export-progress"><b>导出中…</b><span class="bar"><i style="width:' + esc(pct) + '%"></i></span><span>' + esc(pct) + '% · 已等待 ' + esc(waited) + 's</span></div>'
+        + '<div class="path">' + esc(trail) + '</div>';
       setStatus('导出中：' + (last ? last.stage + ' ' + last.detail : '准备中') + '（' + waited + 's）');
       exportPollTimer = setTimeout(() => pollExport(id, startedAt), 350);
       return;
@@ -1227,12 +1229,12 @@ async function pollExport(id, startedAt) {
     clearTimeout(exportPollTimer);
     if (d.status === 'error') {
       const e = d.error || { code: 'UNKNOWN', title: '导出失败', message: '未知错误', suggestion: '重试' };
-      const diag = String(d.diagnostic || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
-      card.innerHTML = '<div class="err-title">[' + e.code + '] ' + e.title + '</div>'
-        + '<div class="err-msg">' + e.message + '</div>'
-        + '<div class="err-tip">建议：' + e.suggestion + '</div>'
-        + (e.pathOrLine ? '<div class="path">位置：' + e.pathOrLine + '</div>' : '')
-        + '<div class="err-actions"><button id="btnExportRetry">重试</button><button id="btnCopyDiag">复制诊断</button><span class="path">已等待 ' + waited + 's</span></div>'
+      const diag = esc(d.diagnostic || '');
+      card.innerHTML = '<div class="err-title">[' + esc(e.code) + '] ' + esc(e.title) + '</div>'
+        + '<div class="err-msg">' + esc(e.message) + '</div>'
+        + '<div class="err-tip">建议：' + esc(e.suggestion) + '</div>'
+        + (e.pathOrLine ? '<div class="path">位置：' + esc(e.pathOrLine) + '</div>' : '')
+        + '<div class="err-actions"><button id="btnExportRetry">重试</button><button id="btnCopyDiag">复制诊断</button><span class="path">已等待 ' + esc(waited) + 's</span></div>'
         + '<pre class="diag">' + diag + '</pre>';
       $('btnExportRetry').onclick = () => $('btnExport').click();
       $('btnCopyDiag').onclick = () => navigator.clipboard.writeText(d.diagnostic || '').then(() => toast('诊断已复制'));
@@ -1240,9 +1242,9 @@ async function pollExport(id, startedAt) {
       return;
     }
     const res = d.result || {};
-    const links = (res.outputs || []).map(o => '<a href="' + o.url + '" target="_blank">' + o.name + '</a>').join('');
-    card.innerHTML = '<div>' + links + '<a href="' + res.zipUrl + '"><b>⤓ 全部打包 .zip</b></a></div>' +
-      '<div class="path">' + res.outDir + ' · 用时 ' + waited + 's</div>';
+    const links = (res.outputs || []).map(o => '<a href="' + esc(o.url) + '" target="_blank">' + esc(o.name) + '</a>').join('');
+    card.innerHTML = '<div>' + links + '<a href="' + esc(res.zipUrl) + '"><b>⤓ 全部打包 .zip</b></a></div>' +
+      '<div class="path">' + esc(res.outDir) + ' · 用时 ' + esc(waited) + 's</div>';
     setStatus('导出完成：' + (res.outputs || []).length + ' 个文件');
   } catch (e) {
     clearTimeout(exportPollTimer);
