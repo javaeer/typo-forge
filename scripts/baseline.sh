@@ -14,7 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DOCS=(demo markdown-demo all image-demo directive-demo chart-demo)
+DOCS=(demo markdown-demo all image-demo directive-demo chart-demo series-chapter)
 PLATFORM="${TYPEFORGE_BASELINE_PLATFORM:-xhs}"
 THEME="${TYPEFORGE_BASELINE_THEME:-editorial}"
 OUT=".baseline"
