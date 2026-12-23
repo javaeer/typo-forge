@@ -123,7 +123,7 @@ export function compileToPlan(
   token: DesignToken,
   source?: string,
   opts?: { plugins?: boolean; pluginAllow?: string[]; pluginDeny?: string[]; baseDir?: string; roots?: string[]; overrides?: ApplyOptions }
-): { ir: ContentIR; plan: LayoutPlan; token: DesignToken } {
+): { ir: ContentIR; plan: LayoutPlan; token: DesignToken; bindings: Record<string, string> } {
   // 插件（默认关闭，显式开启才加载，保证默认路径的确定性）；S5 支持按名单过滤
   const plugins = opts?.plugins ? loadPlugins({ allow: opts.pluginAllow, deny: opts.pluginDeny }) : [];
   if (plugins.length) console.log(`  插件：已加载 ${plugins.length} 个 [${plugins.map((p) => p.name).join(', ')}]`);
@@ -132,13 +132,13 @@ export function compileToPlan(
   resolveImages(ir.blocks, source, opts?.baseDir, opts?.roots);
   // frontmatter 绑定在显式覆盖之后：显式 > frontmatter > 主题默认。
   // 无 frontmatter 时 applyDocumentChrome 原样返回 token，默认路径逐字节不变。
-  const { token: docToken, diagnostics } = applyDocumentChrome(token, ir, opts?.overrides);
+  const { token: docToken, diagnostics, bindings } = applyDocumentChrome(token, ir, opts?.overrides);
   const mergedIR: ContentIR = diagnostics.length
     ? { ...ir, diagnostics: [...(ir.diagnostics || []), ...diagnostics] }
     : ir;
   const blocks = annotateAll(mergedIR.blocks, plugins);
   const plan = buildPlan(blocks, docToken, plugins);
-  return { ir: { ...mergedIR, blocks }, plan, token: docToken };
+  return { ir: { ...mergedIR, blocks }, plan, token: docToken, bindings };
 }
 
 export async function compileAndRender(

@@ -57,7 +57,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   *{box-sizing:border-box;margin:0;padding:0}
   :root{--bg:#141414;--bg2:#181818;--bg3:#1f1f1f;--line:#2c2c2c;--txt:#e8e8e8;--dim:#8a8a8a;--accent:#e60000}
   body{font-family:"Noto Sans CJK SC",system-ui,sans-serif;background:var(--bg);color:var(--txt);height:100vh;display:flex;flex-direction:column;overflow:hidden;font-size:13px}
-  header{height:56px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line);flex:none;overflow:hidden}
+  header{height:56px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);flex:none;overflow:hidden}
+  header select,header button,header summary{flex:none;white-space:nowrap}
+  #theme{max-width:150px} #platform{max-width:164px} #brand{max-width:96px} #mode{max-width:78px}
   .logo{font-weight:700;letter-spacing:1px;color:#fff;white-space:nowrap;flex:none}
   .logo span{color:var(--accent)}
   .spacer{flex:1}
@@ -70,14 +72,27 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   select.mini{padding:2px 4px;font-size:11px;max-width:112px}
   button:disabled{opacity:.5;cursor:not-allowed}
   button.on{background:#2b2b2b;border-color:#666;color:#fff}
-  #btnPanel{min-width:74px}
+  #btnPanel{min-width:70px}
+  details.more{position:relative;flex:none}
+  details.more>summary{list-style:none;cursor:pointer;background:#232323;border:1px solid #3a3a3a;border-radius:4px;padding:6px 10px;font-size:12px}
+  details.more>summary::-webkit-details-marker{display:none}
+  details.more>summary:hover{border-color:#555}
+  details.more .more-pop{position:absolute;right:0;top:34px;z-index:50;background:var(--bg3);border:1px solid #3a3a3a;border-radius:6px;padding:4px;display:flex;flex-direction:column;gap:2px;min-width:128px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  details.more .more-pop button{text-align:left;padding:7px 10px;font-size:12px;background:transparent;border:0}
+  details.more .more-pop button:hover{background:#2a2a2a}
   .filetag{font-size:10px;color:#8ab;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:monospace}
-  .pane-title .tools{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0}
+  .pane-title .tools{display:flex;align-items:center;gap:6px;min-width:0;text-transform:none;letter-spacing:0}
+  .src-file{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid var(--line);font-size:11px;color:var(--dim);background:var(--bg2)}
+  .src-file .filetag{max-width:168px}
+  .src-tools{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--line)}
+  .src-tools button,.src-tools select{font-size:11px;padding:3px 8px}
+  .src-tools select{max-width:108px}
+  .mtabs{display:none}
   .dropmask{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
     background:rgba(12,12,12,.82);border:2px dashed var(--accent);color:#fff;font-size:15px;letter-spacing:1px}
   body.dragging .dropmask{display:flex}
   textarea#md.dragover{outline:2px dashed var(--accent);outline-offset:-6px}
-  .status{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
+  .status{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 168px;min-width:36px}
   .err{color:#ff6b6b}
   main{flex:1;display:grid;grid-template-columns:minmax(300px,26%) 210px 1fr 316px;min-height:0}
   body.no-panel .panel{display:none}
@@ -120,6 +135,15 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   .field{display:flex;align-items:center;gap:8px;margin-bottom:9px}
   .field>label{width:56px;flex:none;font-size:11px;color:var(--dim)}
   .field select,.field input[type=text]{flex:1;min-width:0;font-size:12px;padding:5px 8px}
+  .field.chrome{flex-wrap:wrap;row-gap:5px}
+  .field.chrome>label{width:50px}
+  .field.chrome select{flex:0 0 68px!important}
+  .field.chrome .resolved{flex:1;min-width:0;font-size:10.5px;color:#9aa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .field.chrome .resolved.doc{color:#8ab}
+  .field.chrome .resolved.none{color:#666}
+  .field.chrome input[type=text]{display:none;flex:1 1 100%!important}
+  .field.chrome.custom .resolved{display:none}
+  .field.chrome.custom input[type=text]{display:block}
   .field .unit{font-size:10px;color:#666;width:22px;flex:none}
   .color-row{display:flex;align-items:center;gap:7px;margin-bottom:8px}
   .color-row>label{width:48px;flex:none;font-size:11px;color:var(--dim)}
@@ -161,7 +185,16 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   @media(min-width:1321px){body.no-panel main{grid-template-columns:minmax(300px,26%) 210px 1fr}}
   @media(max-width:1320px){main{grid-template-columns:minmax(260px,30%) 1fr 300px}.outline-pane{display:none}
     body.no-panel main{grid-template-columns:minmax(260px,34%) 1fr}}
-  @media(max-width:1040px){main{grid-template-columns:1fr}.source-pane{display:none}.panel{position:fixed;right:0;top:56px;bottom:0;width:316px;z-index:20;box-shadow:-8px 0 30px rgba(0,0,0,.6)}
+  @media(max-width:1040px){main{grid-template-columns:1fr}
+    .mtabs{display:flex;flex:none;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--bg2)}
+    .mtabs button{flex:1;font-size:12px;padding:6px}
+    .mtabs button.on{border-color:var(--accent);color:#fff}
+    .source-pane,.preview-pane,.panel{display:none}
+    .panel{border-left:0}
+    body.m-view-src .source-pane{display:flex}
+    body.m-view-prev .preview-pane{display:flex}
+    body.m-view-panel .panel{display:flex}
+    body.no-panel .panel{display:none!important}
     body.no-panel main{grid-template-columns:1fr}}
   .support-pop{position:fixed;right:16px;top:54px;width:min(560px,92vw);max-height:72vh;overflow:auto;
     background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.18);
@@ -214,17 +247,19 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   <select id="brand" title="品牌资产"><option value="">无品牌</option>${cfg.brands.map((b) => `<option value="${b.id}">${b.name}</option>`).join('')}</select>
   <div class="spacer"></div>
   <span class="status" id="status">就绪</span>
-  <select id="mode" title="界面模式：简洁只看模板与导出；完整全部参数；源码只写不预览" style="max-width:110px">
+  <select id="mode" title="界面模式：简洁只看模板与导出；完整全部参数；源码只写不预览">
     <option value="fast">简洁</option><option value="fine">完整</option><option value="src">源码</option>
   </select>
-  <button id="btnSaveSource" title="显式写回源文件（Ctrl/⌘ + S；仅桌面版关联源文件时写回，浏览器模式下载副本）">保存源文件</button>
-  <button id="btnUndo" title="撤销上一步块编辑（Ctrl/⌘ + Z）">撤销</button>
-  <button id="btnRedo" title="重做（Ctrl/⌘ + Shift + Z）">重做</button>
   <button id="btnPanel" title="显示/隐藏参数台">参数台</button>
-  <button id="btnLink" title="复制当前配置的分享链接">链接</button>
-  <button id="btnSupport" title="这个引擎支持哪些 Markdown 语法">支持</button>
-  <button class="primary" id="btnExport">导出产物</button>
+  <details class="more" id="moreMenu"><summary title="更多操作">更多 ▾</summary>
+    <div class="more-pop">
+      <button id="btnLink" title="复制当前配置的分享链接">复制链接</button>
+      <button id="btnSupport" title="这个引擎支持哪些 Markdown 语法">语法支持</button>
+    </div>
+  </details>
+  <button class="primary" id="btnExport" title="导出当前稿件">导出产物</button>
 </header>
+<div class="mtabs" id="mtabs"><button data-m="src">源码</button><button data-m="prev" class="on">预览</button><button data-m="panel">参数</button></div>
 <div class="draft-bar" id="draftBar"></div>
 <div class="support-pop" id="supportPop">
   <h4>语法支持 · ${(() => { const x = supportSummary(); return `${x.total} 项（完整 ${x.full} / 有限制 ${x.partial} / 不支持 ${x.none}）`; })()}</h4>
@@ -236,12 +271,19 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
 <main>
   <section class="pane source-pane">
     <div class="pane-title"><span>MARKDOWN 源码</span>
-      <span class="tools"><span class="filetag" id="fileTag"></span><span class="source-tag" id="sourceTag"></span><span id="meta">—</span>
+      <span class="tools"><span id="meta">—</span></span>
+    </div>
+    <div class="src-file"><span class="filetag" id="fileTag"></span><span class="source-tag" id="sourceTag"></span>
+      <button class="mini hide" id="btnFmJump" title="跳回 frontmatter 开头"></button></div>
+    <div class="src-tools">
+      <button class="mini" id="btnOpenMd" title="打开本地 .md 文件（也可直接拖进来，或用 Ctrl/⌘+O）">打开</button>
+      <button class="mini" id="btnSaveSource" title="显式写回源文件（Ctrl/⌘ + S；仅桌面版关联源文件时写回，浏览器模式下载副本）">保存</button>
+      <button class="mini" id="btnUndo" title="撤销上一步块编辑（Ctrl/⌘ + Z）" aria-label="撤销">↶</button>
+      <button class="mini" id="btnRedo" title="重做（Ctrl/⌘ + Shift + Z）" aria-label="重做">↷</button>
+      <button class="mini" id="btnInsertImg" title="上传图片并插入到光标处（支持中文/空格文件名）">图片</button>
       <select id="insKind" class="mini" title="在光标处插入指令块">
         <option value="">插入指令块…</option>${MD_SNIPPETS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}
       </select>
-      <button class="mini" id="btnInsertImg" title="上传图片并插入到光标处（支持中文/空格文件名）">插入图片</button>
-      <button class="mini" id="btnOpenMd" title="打开本地 .md 文件（也可直接拖进来，或用 Ctrl/⌘+O）">打开 .md</button></span>
     </div>
     <textarea id="md" spellcheck="false" placeholder="在这里写内容，或把 .md 文件拖进来…"></textarea>
     <input type="file" id="mFile" accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain" class="hide">
@@ -334,32 +376,40 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
 
       <details class="sec" id="secChrome" open><summary>页眉页脚<span class="badge" id="bdChrome">跟随主题</span></summary>
         <div class="sec-body">
-          <div class="field"><label>页眉</label>
-            <select id="headerMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+          <div class="field chrome" data-slot="header"><label>页眉</label>
+            <select id="headerMode"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <span class="resolved" id="headerVal"></span>
             <input type="text" id="headerText" placeholder="如 ACME / 内部" spellcheck="false"></div>
-          <div class="field"><label>封面标识</label>
-            <select id="kickerMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
-            <input type="text" id="kickerText" placeholder="默认 FEATURE / 专题" spellcheck="false"></div>
-          <div class="field"><label>页脚</label>
-            <select id="footerMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
-            <input type="text" id="footerText" placeholder="自定义页脚文案" spellcheck="false"></div>
-          <div class="field"><label>页码</label>
-            <select id="pageNumberMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
-            <input type="text" id="pageNumberText" placeholder="默认 n / total，可写 第 {n}/{total} 页" spellcheck="false"></div>
-          <div class="field"><label>页脚编号</label>
-            <select id="pageCodeMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
-            <input type="text" id="pageCodeText" placeholder="默认 TF·nn，可写 P{n}" spellcheck="false"></div>
-          <div class="field"><label>徽标</label>
-            <select id="badgeMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
-            <input type="text" id="badgeText" placeholder="跟随 frontmatter.badge" spellcheck="false"></div>
-          <div class="field"><label>上一章</label>
-            <select id="prevMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
-            <input type="text" id="prevText" placeholder="跟随 frontmatter.prev" spellcheck="false"></div>
-          <div class="field"><label>下一章</label>
-            <select id="nextMode" style="flex:0 0 84px"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
-            <input type="text" id="nextText" placeholder="跟随 frontmatter.next" spellcheck="false"></div>
+          <div class="field chrome" data-slot="kicker"><label>封面标识</label>
+            <select id="kickerMode"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <span class="resolved" id="kickerVal"></span>
+            <input type="text" id="kickerText" placeholder="如 FEATURE / 专题" spellcheck="false"></div>
+          <div class="field chrome" data-slot="footer"><label>页脚</label>
+            <select id="footerMode"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <span class="resolved" id="footerVal"></span>
+            <input type="text" id="footerText" placeholder="如 每期一句 · 只写结论" spellcheck="false"></div>
+          <div class="field chrome" data-slot="pageNumber"><label>页码</label>
+            <select id="pageNumberMode"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <span class="resolved" id="pageNumberVal"></span>
+            <input type="text" id="pageNumberText" placeholder="如 第 {n} / {total} 页" spellcheck="false"></div>
+          <div class="field chrome" data-slot="pageCode"><label>页脚编号</label>
+            <select id="pageCodeMode"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <span class="resolved" id="pageCodeVal"></span>
+            <input type="text" id="pageCodeText" placeholder="如 P{n}" spellcheck="false"></div>
+          <div class="field chrome" data-slot="badge"><label>徽标</label>
+            <select id="badgeMode"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <span class="resolved" id="badgeVal"></span>
+            <input type="text" id="badgeText" placeholder="题头附加徽章（可选）" spellcheck="false"></div>
+          <div class="field chrome" data-slot="prev"><label>上一章</label>
+            <select id="prevMode"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <span class="resolved" id="prevVal"></span>
+            <input type="text" id="prevText" placeholder="如 第二章 · 杀年猪" spellcheck="false"></div>
+          <div class="field chrome" data-slot="next"><label>下一章</label>
+            <select id="nextMode"><option value="">跟随</option><option value="__remove__">移除</option><option value="__custom__">自定义</option></select>
+            <span class="resolved" id="nextVal"></span>
+            <input type="text" id="nextText" placeholder="如 第四章 · 接先人" spellcheck="false"></div>
           <div class="field hide" id="fmSlots"><label>文档字段</label><div class="fm-slots" id="fmSlotList"></div></div>
-          <div class="note">九项各自独立：跟随主题/文档 / 移除 / 自定义。文档含 YAML frontmatter 时自动绑定封面标识（badge）、页眉（series·chapter·season）与章节导航（prev/next）；文案模板支持 {title} {date} 及任意 frontmatter 键（如 {series}），未定义键报 FM-003。优先级：自定义 &gt; frontmatter &gt; 主题。</div>
+          <div class="note">八项各自独立：跟随主题/文档 / 移除 / 自定义。文档含 YAML frontmatter 时自动绑定封面标识（badge）、页眉（series·chapter·season）与章节导航（prev/next）；文案模板支持 {title} 与任意 frontmatter 键（{date} 需在 frontmatter 提供 date，否则报 FM-003）。优先级：自定义 &gt; frontmatter &gt; 主题。</div>
         </div>
       </details>
 
@@ -410,6 +460,7 @@ ${htmlToMdSource()}
 ${draftScriptSource()}
 const editPanel = $('editPanel'), editText = $('editText'), editLabel = $('editLabel');
 let timer = null, currentBlock = null, outlineData = [], lastCli = '', baseColors = {}, themeColors = {};
+let lastChrome = {}, lastBindings = {}, lastFmKeys = [];
 let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，避免卡片与状态栏错位
 
 const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '', paper: 'solid',
@@ -453,6 +504,9 @@ function applyMode() {
   document.body.classList.remove('mode-fast', 'mode-fine', 'mode-src');
   document.body.classList.add('mode-' + (S.mode || 'fast'));
   $('mode').value = S.mode || 'fast';
+  // 简洁模式下正文非空时折叠模板区，把最常用的页眉页脚留在首屏；空稿时仍展开当引导
+  const tplSec = $('secTpl');
+  if (tplSec && (S.mode || 'fast') === 'fast') tplSec.open = !md.value.trim();
   // 坑 25-a：display:none 的元素 offsetWidth 是 0。这里显式声明一次，
   // 以后任何依赖布局尺寸的逻辑都必须先判 offsetParent —— test 里有一条哨兵盯着。
   if (S.mode === 'src') setStatus('源码模式：预览已隐藏，写完切回简洁即可看到成图');
@@ -465,6 +519,7 @@ function toast(msg) {
 function setStatus(msg, isErr) {
   statusEl.className = 'status' + (isErr ? ' err' : '');
   statusEl.textContent = msg;
+  statusEl.title = msg;
 }
 // ---- 状态序列化进 URL，刷新/分享不丢配置 ----
 function saveHash() {
@@ -498,6 +553,55 @@ async function loadThemes(keep) {
   if (keep && list.some(t => t.id === keep)) $('theme').value = keep;
   else if (list.length) $('theme').value = S.theme = list[0].id;
 }
+// ---- 页眉页脚：三态控件的“生效值”展示 ----
+// 数据流：/api/preview 返回 bindings（frontmatter 绑定来源）与 chrome（应用完全部覆盖后的值）。
+// 跟随/移除态只读展示，自定义态才出现全宽输入框；绝不把展示逻辑反写进 S。
+const CHROME_SLOTS = [
+  ['header', 'headerMode', 'headerText', 'headerVal', 'brand'],
+  ['coverKicker', 'kickerMode', 'kickerText', 'kickerVal', 'coverKicker'],
+  ['footer', 'footerMode', 'footerText', 'footerVal', 'footer'],
+  ['pageNumber', 'pageNumberMode', 'pageNumberText', 'pageNumberVal', 'pageNumber'],
+  ['pageCode', 'pageCodeMode', 'pageCodeText', 'pageCodeVal', 'pageCode'],
+  ['badge', 'badgeMode', 'badgeText', 'badgeVal', 'badge'],
+  ['prev', 'prevMode', 'prevText', 'prevVal', 'prev'],
+  ['next', 'nextMode', 'nextText', 'nextVal', 'next'],
+];
+function updateChromeResolved() {
+  for (const [key, modeId, textId, valId, slot] of CHROME_SLOTS) {
+    const mode = $(modeId), val = $(valId), inp = $(textId);
+    if (!mode || !val) continue;
+    const field = mode.closest('.field.chrome');
+    const custom = mode.value === '__custom__';
+    if (field) field.classList.toggle('custom', custom);
+    if (inp) inp.disabled = !custom;
+    if (custom) { val.textContent = ''; val.removeAttribute('title'); continue; }
+    if (mode.value === '__remove__') {
+      val.className = 'resolved';
+      val.textContent = '已移除';
+      val.title = '该段已显式移除，不出现在页面上';
+      continue;
+    }
+    const r = lastChrome ? lastChrome[slot] : undefined;
+    const from = lastBindings ? lastBindings[slot] : '';
+    if (r !== undefined && r !== '') {
+      val.className = 'resolved' + (from ? ' doc' : '');
+      val.textContent = (from ? '文档：' : '主题：') + r;
+      val.title = (from ? '来自 frontmatter.' + from + '：' : '来自主题默认：') + r;
+    } else if (key === 'pageNumber') {
+      val.className = 'resolved';
+      val.textContent = '主题：n / total';
+      val.title = '主题默认按页码渲染：当前页 / 总页数（可自定义为 第 {n} / {total} 页）';
+    } else if (key === 'pageCode') {
+      val.className = 'resolved';
+      val.textContent = '主题：TF·nn';
+      val.title = '主题默认渲染为 TF·两位页码（可自定义为 P{n}）';
+    } else {
+      val.className = 'resolved none';
+      val.textContent = '未设置';
+      val.title = '当前无生效值（主题默认也未设置）';
+    }
+  }
+}
 // ---- 控件 ↔ 状态 ----
 function syncControls() {
   $('fileTag').textContent = S.file ? S.file.split('/').pop() : '';
@@ -529,6 +633,7 @@ function syncControls() {
   chromeSync('badge', 'badgeMode', 'badgeText');
   chromeSync('prev', 'prevMode', 'prevText');
   chromeSync('next', 'nextMode', 'nextText');
+  updateChromeResolved();
   const po = S.paperOpts || {};
   $('pSize').value = po.size == null ? '' : po.size;
   $('pAngle').value = po.angle == null ? '' : po.angle;
@@ -568,7 +673,16 @@ function updateBadges() {
               ['pageNumberMode', '页码'], ['pageCodeMode', '编号'], ['badgeMode', '徽标'],
               ['prevMode', '上一章'], ['nextMode', '下一章']]
     .map(([id]) => $(id).value).filter((v) => v !== '');
-  $('bdChrome').textContent = ch.length ? ch.map((v) => (v === '__remove__' ? '移除' : '自定义')).join('·') : '跟随主题';
+  const boundMap = [['headerMode', 'brand'], ['kickerMode', 'coverKicker'], ['footerMode', 'footer'],
+    ['pageNumberMode', 'pageNumber'], ['pageCodeMode', 'pageCode'], ['badgeMode', 'badge'],
+    ['prevMode', 'prev'], ['nextMode', 'next']];
+  const docBound = boundMap.filter(([id, slot]) => $(id).value === '' && lastBindings && lastBindings[slot]).length;
+  const parts = [];
+  if (ch.length) parts.push(ch.map((v) => (v === '__remove__' ? '移除' : '自定义')).join('·'));
+  if (docBound) parts.push('文档绑定 ' + docBound + ' 项');
+  const badgeEl = $('bdChrome');
+  badgeEl.textContent = parts.length ? parts.join(' · ') : '跟随主题';
+  badgeEl.title = parts.length ? '显式覆盖 ' + ch.length + ' 项，frontmatter 绑定 ' + docBound + ' 项' : '八项均跟随主题默认';
 }
 function schedule() { clearTimeout(timer); timer = setTimeout(preview, 450); }
 function touched() { updateBadges(); saveHash(); schedule(); }
@@ -597,14 +711,45 @@ async function preview() {
     $('iFont').textContent = meta.font;
     $('iPages').textContent = meta.pages + ' 页 · ' + meta.platform;
     renderOutline();
+    lastChrome = d.chrome || {};
+    lastBindings = d.bindings || {};
+    updateChromeResolved();
+    updateBadges();
     renderFrontmatterSlots(d.frontmatter);
     const sums = d.summary || [];
     setStatus(sums.length ? '已同步 · ' + sums.join(' · ') : '已同步 · 全程跟随主题');
   } catch (e) { setStatus(e.message, true); }
 }
+function fmLineCount() {
+  const lines = md.value.split('\\n');
+  if (!lines.length || lines[0].trim() !== '---') return 0;
+  for (let i = 1; i < lines.length; i++) if (lines[i].trim() === '---') return i + 1;
+  return 0;
+}
+function updateFmJump() {
+  const btn = $('btnFmJump'); if (!btn) return;
+  const n = fmLineCount();
+  btn.classList.toggle('hide', n === 0);
+  if (n) btn.textContent = 'frontmatter · ' + (lastFmKeys.length || Math.max(0, n - 2)) + ' 字段 ↑';
+}
+// 打开含 frontmatter 的文档时把源码视图定位到正文首行：原文仍是唯一编辑真相，不改一个字节
+function scrollPastFrontmatter() {
+  const n = fmLineCount();
+  updateFmJump();
+  if (!n) return;
+  requestAnimationFrame(() => {
+    const lh = parseFloat(getComputedStyle(md).lineHeight) || 22;
+    const target = Math.max(0, (n + 1) * lh - 12);
+    // 正文短到一屏能放下时不要滚出半截 frontmatter（滚动会被浏览器夹在中途，反而更乱）
+    const max = md.scrollHeight - md.clientHeight;
+    if (max >= target) md.scrollTop = target;
+  });
+}
 function renderFrontmatterSlots(fm) {
   const box = $('fmSlots'), list = $('fmSlotList');
   const keys = fm ? Object.keys(fm) : [];
+  lastFmKeys = keys;
+  updateFmJump();
   box.classList.toggle('hide', !keys.length);
   if (!keys.length) { list.innerHTML = ''; return; }
   list.innerHTML = keys.map(k => '<button data-fm="' + k + '" title="' + String(fm[k] || '').replace(/"/g, '&quot;') + '">{' + k + '}</button>').join('');
@@ -776,6 +921,7 @@ function renderTplCards() {
   });
 }
 async function loadTemplate(id) {
+  if (md.value.trim() && !window.confirm('载入模板会替换当前正文，并解除与源文件的关联。继续？')) return;
   setStatus('载入模板…');
   try {
     const r = await fetch('/api/template?id=' + encodeURIComponent(id));
@@ -789,9 +935,11 @@ async function loadTemplate(id) {
     S.sourceFile = ''; S.openedHash = '';
     S.header = undefined; S.footer = undefined; S.coverKicker = undefined;   // 换模板回到主题默认，不残留上个模板的文案
     S.pageNumber = undefined; S.pageCode = undefined;
+    S.badge = undefined; S.prev = undefined; S.next = undefined;
     currentBlock = null; editPanel.classList.remove('show');
   saveHash(); syncControls();
   await preview();
+  scrollPastFrontmatter();
   toast('已载入「' + d.name + '」模板');
   markClean();
   } catch (e) { setStatus(e.message, true); }
@@ -893,10 +1041,10 @@ $('density').onchange = (e) => { S.density = e.target.value; touched(); };
 const chromeBind = (key, modeId, textId) => {
   const mode = $(modeId), text = $(textId);
   const read = () => {
-    text.disabled = mode.value !== '__custom__';
     if (mode.value === '') S[key] = undefined;
     else if (mode.value === '__remove__') S[key] = '';
     else S[key] = text.value.trim();   // 自定义允许暂时为空，数据等价于移除，但 UI 保持自定义态
+    updateChromeResolved();
   };
   mode.onchange = () => { read(); touched(); };
   text.oninput = () => { if (mode.value === '__custom__') { read(); touched(); } };
@@ -928,8 +1076,9 @@ function syncPanel() {
 }
 function togglePanel() { S.panel = S.panel === false; syncPanel(); saveHash(); }
 $('btnPanel').onclick = togglePanel;
-$('btnSupport').onclick = () => $('supportPop').classList.toggle('on');
+$('btnSupport').onclick = () => { $('moreMenu').open = false; $('supportPop').classList.toggle('on'); };
 $('btnLink').onclick = async () => {
+  $('moreMenu').open = false;
   saveHash();
   try { await navigator.clipboard.writeText(location.href); toast('链接已复制（含当前全部参数）'); }
   catch (e) { toast('复制失败，可手动复制地址栏'); }
@@ -981,6 +1130,7 @@ async function openMd(file) {
   currentBlock = null; editPanel.classList.remove('show');
   saveHash(); syncControls();
   await preview();
+  scrollPastFrontmatter();
   toast('已载入 ' + file.name + '（' + text.length + ' 字）' + (up ? '' : ' · 仅临时打开'));
   markClean();
 }
@@ -1206,6 +1356,18 @@ async function saveSource(force) {
   } catch (e) { setStatus('写回失败：' + (e.message || e), true); }
 }
 $('btnSaveSource').onclick = () => saveSource();
+$('btnFmJump').onclick = () => { md.scrollTop = 0; md.focus(); md.setSelectionRange(0, 0); };
+document.addEventListener('click', (e) => {
+  const d = $('moreMenu');
+  if (d && d.open && !d.contains(e.target)) d.open = false;
+});
+document.querySelectorAll('#mtabs button').forEach((b) => {
+  b.onclick = () => {
+    document.body.classList.remove('m-view-src', 'm-view-prev', 'm-view-panel');
+    document.body.classList.add('m-view-' + b.getAttribute('data-m'));
+    document.querySelectorAll('#mtabs button').forEach((x) => x.classList.toggle('on', x === b));
+  };
+});
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === '.') { e.preventDefault(); togglePanel(); }
   const mod = e.metaKey || e.ctrlKey;
@@ -1242,9 +1404,11 @@ document.addEventListener('keydown', (e) => {
   syncControls();
   syncPanel();
   applyMode();
+  if (!document.body.classList.contains('m-view-src') && !document.body.classList.contains('m-view-panel')) document.body.classList.add('m-view-prev');
   if (!restored) saveHash();
   await refreshSourceInfo();
   await preview();
+  scrollPastFrontmatter();
   await checkDraft();
 })();
 </script></body></html>`;

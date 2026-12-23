@@ -1,6 +1,6 @@
 {
   "name": "typoforge",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "确定性图文排版引擎 —— 零 AI、纯规则、可复现，一次创作输出多平台图文卡片",
   "license": "MIT",
   "bin": {
