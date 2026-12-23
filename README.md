@@ -753,24 +753,30 @@ CLI 与 Studio 与桌面版共用同一套参数语义，面板上每一项都�
 
 ```bash
 pnpm build && pnpm test    # 全量单元测试（node:test，无需额外框架）
-bash scripts/verify.sh      # 端到端 16 步
+bash scripts/verify.sh      # 端到端 26 步
 pnpm baseline               # 只比基线（页数 + 结构哈希），秒级
 ```
 
-16 步覆盖：编译 + 全量单测 / 浏览器自举 / 自检 + 图表契约 / 四平台双次渲染哈希 / 参数台接口 /
-图片内嵌 / 指令块 / 全语法 / `doctor` + 空目录资源 / 首屏模板 / 字体自包含（屏蔽系统 CJK 后逐字节不变）/
-回写保真 / 跨平台基线。
+26 步覆盖：环境与依赖 / 编译 + 全量单测 / 浏览器可用性 / 自检 + 图表引擎 / 四平台双次渲染确定性 /
+参数台（画幅·纸张·配色·版式）/ 图片块 / 指令块 / Markdown 语法 / `doctor` 分发形态 / 首屏模板 /
+字体自包含（屏蔽系统 CJK 后逐字节不变）/ 回写保真 / A1 内容正确性 / A2 视觉正确性 / A3 降级策略 /
+A4 压力稿与规则预检 / B1 中文图片路径与名称 / B2 frontmatter 与模板变量 / B3 自动草稿与撤销重做 /
+B4 显式写回源文件 / B5 导出阶段与错误码 / 跨平台基线。
 
-CI 在 GitHub Actions 上跑四个 job × 三平台：
+CI 在 GitHub Actions 上跑 9 个 job（Linux 与 Windows 按矩阵铺开，macOS 合并成单个 job）：
 
 | job | 平台 | 验什么 |
 |---|---|---|
-| 测试 | Linux / macOS / Windows | 全量单元测试断言 + CLI 自检 |
-| 结构哈希 | Linux / macOS / Windows | 页数与 `planHash` 与基线逐字节一致 + 同平台双次像素一致 |
-| 全量验证 | Linux | 上面那 16 步 |
-| 打包冒烟 | Linux / macOS / Windows | 各打一次 `--dir`，真机启动看 `SMOKE_OK` |
+| 测试 | Linux / Windows | 全量单元测试断言 + CLI 自检 |
+| 结构哈希 | Linux / Windows | 页数与 `planHash` 与基线逐字节一致 + 同平台双次像素一致 |
+| 全量验证 | Linux | 上面那 26 步 |
+| 打包冒烟 | Linux / Windows | 各打一次 `--dir`，真机启动看 `SMOKE_OK` |
+| macOS 全套 | macOS | 单测 + 结构哈希 + `--dir` 打包（arm64 / x64 / Legacy）+ 真机启动看 `SMOKE_OK` |
+| Node 20 | Linux | 最低支持版本跑单测与版本闸门 |
 
-打 tag 触发 `release.yml`：三平台各自在原生 runner 上出安装包，汇总发 Release。
+> **为什么 macOS 只留一个 job**：GitHub 公共 macOS runner 容量紧张时，排队满 15 分钟会被平台直接取消（官方注解是容量约束，不是代码失败）。原先「测试 / 结构哈希 / 打包冒烟」各要一次 macOS runner，三次排队任一次失手整套 CI 就红。收拢后 macOS runner 只申请一次；`release.yml` 同理把 macOS 主包与 Legacy 包并入同一 job 串行构建，避免发版被二次排队打断。
+
+打 tag 触发 `release.yml`：Linux / macOS / Windows 各自在原生 runner 上出安装包（macOS job 顺带构建 Legacy 10.15 包），汇总发 Release。
 
 ## 许可证
 
