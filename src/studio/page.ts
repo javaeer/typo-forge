@@ -6,6 +6,7 @@ import { MD_SNIPPETS } from '../studio-options';
 import { MD_BLOCK_SNIPPETS } from '../blocks-edit';
 import { TEMPLATES, defaultTemplate } from '../templates';
 import { htmlToMdSource } from '../html2md';
+import { draftScriptSource } from './draft-source';
 
 export interface StudioConfig {
   themes: { id: string; name: string; group: string }[];
@@ -136,6 +137,11 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   .fm-slots{display:flex;flex-wrap:wrap;gap:6px}
   .fm-slots button{font-size:10px;padding:3px 8px;border:1px solid var(--line);border-radius:4px;background:#222;color:#bcd;cursor:pointer}
   .fm-slots button:hover{border-color:var(--accent);color:#fff}
+  .draft-bar{display:none;flex:none;gap:10px;align-items:center;padding:8px 16px;background:#2a2410;border-bottom:1px solid #5a4a20;font-size:12px;color:#f0d890}
+  .draft-bar.show{display:flex}
+  .draft-bar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .draft-bar button{font-size:11px;padding:4px 10px;border:1px solid #7a6630;border-radius:4px;background:#3a3218;color:#ffe8a0;cursor:pointer}
+  .draft-bar button:hover{background:#4a3e1c}
   .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#2a2a2a;border:1px solid #444;color:#fff;padding:9px 18px;border-radius:6px;font-size:12px;opacity:0;pointer-events:none;transition:all .2s}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   .hide{display:none!important}
@@ -205,6 +211,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   <button id="btnSupport" title="这个引擎支持哪些 Markdown 语法">支持</button>
   <button class="primary" id="btnExport">导出产物</button>
 </header>
+<div class="draft-bar" id="draftBar"></div>
 <div class="support-pop" id="supportPop">
   <h4>语法支持 · ${(() => { const x = supportSummary(); return `${x.total} 项（完整 ${x.full} / 有限制 ${x.partial} / 不支持 ${x.none}）`; })()}</h4>
   <table><thead><tr><th>语法</th><th>支持</th><th>说明</th><th>起始</th></tr></thead><tbody>
@@ -386,6 +393,7 @@ const SNIPS = ${JSON.stringify(Object.fromEntries(MD_SNIPPETS.map((s) => [s.id, 
 const MD_BLOCKS = ${JSON.stringify(MD_BLOCK_SNIPPETS.map((s) => ({ id: s.id, label: s.label })))};
 // 富文本粘贴：把服务端那一份转换器的源码注进来（同一份实现，见 html2md.ts 的注释）
 ${htmlToMdSource()}
+${draftScriptSource()}
 const editPanel = $('editPanel'), editText = $('editText'), editLabel = $('editLabel');
 let timer = null, currentBlock = null, outlineData = [], lastCli = '', baseColors = {}, themeColors = {};
 let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，避免卡片与状态栏错位
@@ -400,19 +408,30 @@ const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '',
 const UNDO = [];
 const REDO = [];
 const UNDO_MAX = 20;
+let typingBefore = null, typingTimer = null;
 function syncUndo() {
   $('btnUndo').disabled = UNDO.length === 0;
   $('btnRedo').disabled = REDO.length === 0;
 }
 function pushUndo(prev) { UNDO.push(prev); if (UNDO.length > UNDO_MAX) UNDO.shift(); syncUndo(); }
+function flushTypingUndo() {
+  clearTimeout(typingTimer);
+  if (typingBefore !== null && typingBefore !== md.value) {
+    pushUndo(typingBefore);
+    REDO.length = 0;
+    syncUndo();
+  }
+  typingBefore = null;
+}
 // 正文唯一改写入口：所有块操作/插入/写回/模板切换都收敛到这里（B3 统一）
 function commitMarkdown(next, reason) {
   if (next === md.value) return;
+  clearTimeout(typingTimer); typingBefore = null;
   pushUndo(md.value);
   REDO.length = 0;
   md.value = next;
   currentBlock = null; editPanel.classList.remove('show');
-  renderOutline(); touched();
+  renderOutline(); touched(); scheduleDraft();
 }
 
 // 三模式：只切 body 类名，不销毁任何控件 —— syncControls() 读 .value 依旧正常
@@ -681,18 +700,24 @@ async function runBlockOp(body) {
       body: JSON.stringify(Object.assign({ markdown: prev, state: S }, body)) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || '操作失败');
-    pushUndo(prev);
-    md.value = d.markdown;
-    saveHash();
+    commitMarkdown(d.markdown, '块操作');
     await preview();
     toast(d.note || '已改写源码');
   } catch (e) { setStatus(e.message, true); }
 }
 $('btnUndo').onclick = async () => {
   const prev = UNDO.pop();
+  if (prev === undefined) { syncUndo(); return toast('没有可撤销的操作'); }
+  REDO.push(md.value);
+  md.value = prev; saveHash(); scheduleDraft(); await preview(); toast('已撤销');
   syncUndo();
-  if (prev === undefined) return toast('没有可撤销的操作');
-  md.value = prev; saveHash(); await preview(); toast('已撤销');
+};
+$('btnRedo').onclick = async () => {
+  const next = REDO.pop();
+  if (next === undefined) { syncUndo(); return toast('没有可重做的操作'); }
+  UNDO.push(md.value);
+  md.value = next; saveHash(); scheduleDraft(); await preview(); toast('已重做');
+  syncUndo();
 };
 function selectBlock(b) {
   currentBlock = b.id;
@@ -715,8 +740,7 @@ $('editSave').onclick = async () => {
       body: JSON.stringify({ markdown: md.value, id: currentBlock, text: editText.value, state: S }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || '写回失败');
-    md.value = d.markdown;
-    editPanel.classList.remove('show'); currentBlock = null;
+    commitMarkdown(d.markdown, '写回块');
     await preview();
     // rewritten:true 时必须告警：那是"格式被规范化"的信号，沉默就等于骗人
     toast(d.warning ? '已写回（' + d.warning + '）' : '已写回源码并重新排版');
@@ -743,12 +767,12 @@ async function loadTemplate(id) {
     const r = await fetch('/api/template?id=' + encodeURIComponent(id));
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || '模板载入失败');
-    pushUndo(md.value);
-    md.value = d.text;
+    commitMarkdown(d.text, '载入模板');
     // 模板的版式与主题是一起设计的，拆开就不好看 —— 所以模板自带主题
     S.theme = d.theme; S.brand = ''; S.ratio = ''; S.size = '';
     S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
     S.font = ''; S.mono = ''; S.archetype = ''; S.density = ''; S.file = '';
+    S.sourceFile = ''; S.openedHash = '';
     S.header = undefined; S.footer = undefined; S.coverKicker = undefined;   // 换模板回到主题默认，不残留上个模板的文案
     S.pageNumber = undefined; S.pageCode = undefined;
     currentBlock = null; editPanel.classList.remove('show');
@@ -769,11 +793,9 @@ md.addEventListener('paste', (e) => {
   if (!converted.trim()) converted = plain;
   const s = md.selectionStart == null ? md.value.length : md.selectionStart;
   const en = md.selectionEnd == null ? s : md.selectionEnd;
-  pushUndo(md.value);
-  md.value = md.value.slice(0, s) + converted + md.value.slice(en);
+  commitMarkdown(md.value.slice(0, s) + converted + md.value.slice(en), '粘贴富文本');
   const pos = s + converted.length;
   md.focus(); md.setSelectionRange(pos, pos);
-  saveHash(); schedule();
   setStatus('已把富文本转成 Markdown（' + converted.length + ' 字）');
 });
 
@@ -904,39 +926,47 @@ $('btnCopyCli').onclick = async () => {
 
 // ---- 打开 Markdown：按钮 / 拖放 / Ctrl+O 三条入口，全部收敛到 openMd() ----
 const MD_EXT = /\\.(md|markdown|mdx|txt)$/i;
-function openMd(file) {
+async function openMd(file) {
   if (!file) return;
   if (!MD_EXT.test(file.name) && !/^text\\//.test(file.type)) { toast('只支持 .md / .markdown / .mdx / .txt'); return; }
   if (file.size > 8 * 1024 * 1024) { toast('文件过大（上限 8MB）'); return; }
   setStatus('读取中…');
-  const fr = new FileReader();
-  fr.onerror = () => setStatus('读取失败', true);
-  fr.onload = async () => {
-    md.value = String(fr.result || '').replace(/^\\uFEFF/, '');      // 去掉 Windows 记事本的 BOM
-    $('fileTag').textContent = file.name;
-    currentBlock = null; editPanel.classList.remove('show'); renderOutline();
-    saveHash();
-    await preview();
-    toast('已载入 ' + file.name + '（' + md.value.length + ' 字）');
-    // 顺手存进 .studio/uploads：等价命令里的输入路径才真能跑。
-    // 桌面版能从 preload 拿到真实磁盘路径，带上它 —— 服务端据此解析同目录图片。
-    try {
-      const desk = window.typoforgeDesktop;
-      const real = desk && desk.getPath ? desk.getPath(file) : '';
-      const u = '/api/upload?name=' + encodeURIComponent(file.name)
-        + (real ? '&realpath=' + encodeURIComponent(real) : '');
-      const r2 = await fetch(u, { method: 'POST', body: file });
-      const d2 = await r2.json();
-      if (r2.ok && d2.path) {
-        // 以服务端保真后的 savedName 为准，避免同名冲突产生 -2 后缀时 S.file 错位
-        S.file = d2.path;
-        $('fileTag').textContent = d2.savedName || file.name;
-        $('fileTag').title = d2.path + (d2.originDir ? ' · 图片目录：' + d2.originDir : ' · 浏览器模式：同目录图片无法自动加载');
-        saveHash(); preview();
-      }
-    } catch (e) { /* 静默：预览已成功，上传失败不打断（只是等价命令里的输入路径用不上） */ }
+  let text;
+  try { text = String(await file.text()).replace(/^\\uFEFF/, ''); }        // 去掉 Windows 记事本的 BOM
+  catch (e) { setStatus('读取失败：' + (e.message || e), true); return; }
+  if (text.includes('\\uFFFD')) { setStatus('文件不是合法 UTF-8，已拒绝载入', true); return; }
+  await flushDraft();                       // 先保存当前草稿，避免切换丢失
+  const desk = window.typoforgeDesktop;
+  const real = desk && desk.getPath ? desk.getPath(file) : '';
+  const doUpload = async () => {
+    const u = '/api/upload?name=' + encodeURIComponent(file.name)
+      + (real ? '&realpath=' + encodeURIComponent(real) : '');
+    const r = await fetch(u, { method: 'POST', body: file });
+    const d = await r.json();
+    if (!r.ok || !d.path) throw new Error(d.error || '上传工作副本失败');
+    return d;
   };
-  fr.readAsText(file, 'utf-8');
+  let up = null;
+  try { up = await doUpload(); }
+  catch (e) {
+    const onlyTemp = window.confirm('工作副本上传失败：' + (e.message || e)
+      + '\\n\\n「确定」= 仅临时打开（不关联源文件，同目录图片可能无法解析）\\n「取消」= 放弃打开，保留当前内容');
+    if (!onlyTemp) { setStatus('已取消打开', true); return; }
+  }
+  // 上传成功（或用户明确选择仅临时打开）后，一次性切换正文与状态，绝不沿用旧 S.file
+  commitMarkdown(text, '打开 ' + file.name);
+  UNDO.length = 0; REDO.length = 0; syncUndo();
+  S.file = up ? up.path : '';
+  S.sourceFile = real || '';
+  S.openedHash = up ? up.contentHash : '';
+  $('fileTag').textContent = up ? (up.savedName || file.name) : file.name;
+  $('fileTag').title = up
+    ? up.path + (up.originDir ? ' · 图片目录：' + up.originDir : ' · 浏览器模式：同目录图片无法自动加载')
+    : '仅临时打开：未关联工作副本与源文件';
+  currentBlock = null; editPanel.classList.remove('show');
+  saveHash(); syncControls();
+  await preview();
+  toast('已载入 ' + file.name + '（' + text.length + ' 字）' + (up ? '' : ' · 仅临时打开'));
 }
 $('btnOpenMd').onclick = () => $('mFile').click();
 $('mFile').onchange = (e) => { openMd(e.target.files[0]); e.target.value = ''; };
@@ -1032,23 +1062,36 @@ $('insKind').onchange = (e) => {
   if (!SNIPS[k]) return;
   const s = md.selectionStart == null ? md.value.length : md.selectionStart;
   const en = md.selectionEnd == null ? s : md.selectionEnd;
-  md.value = md.value.slice(0, s) + SNIPS[k] + md.value.slice(en);
+  const next = md.value.slice(0, s) + SNIPS[k] + md.value.slice(en);
   const pos = s + SNIPS[k].length;
-  md.focus();
-  md.setSelectionRange(pos, pos);
-  saveHash();
-  schedule();
+  commitMarkdown(next, '插入指令块');
+  md.focus(); md.setSelectionRange(pos, pos);
 };
 
-md.addEventListener('input', () => { saveHash(); schedule(); });
+// 逐字输入：把一次连续输入会话合并成一步 Undo（800ms 静默或失焦即结算），
+// 并触发草稿防抖保存；绝不让每个字符都占一个撤销槽。
+md.addEventListener('focus', () => { typingBefore = md.value; });
+md.addEventListener('beforeinput', () => { if (typingBefore === null) typingBefore = md.value; });
+md.addEventListener('blur', flushTypingUndo);
+md.addEventListener('input', () => {
+  if (typingBefore === null) typingBefore = md.value;
+  saveHash(); schedule(); scheduleDraft();
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(flushTypingUndo, 800);
+});
 md.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); preview(); } });
 window.addEventListener('resize', () => { if (outlineData.length) preview(); });
+async function saveSource() {
+  await flushDraft();
+  toast('已保存到本地草稿（当前为副本，未修改源文件）');
+}
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === '.') { e.preventDefault(); togglePanel(); }
-  // Ctrl/⌘+Z：焦点在正文里时让浏览器自己撤销字符（更细），在别处则撤销整块操作
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && document.activeElement !== md) {
-    e.preventDefault(); $('btnUndo').click();
-  }
+  const mod = e.metaKey || e.ctrlKey;
+  const key = e.key.toLowerCase();
+  if (mod && key === 's') { e.preventDefault(); saveSource(); return; }
+  if (mod && (key === 'z' && e.shiftKey || key === 'y')) { e.preventDefault(); $('btnRedo').click(); return; }
+  if (mod && key === 'z' && document.activeElement !== md) { e.preventDefault(); flushTypingUndo(); $('btnUndo').click(); }
 });
 
 (async () => {
@@ -1080,6 +1123,7 @@ document.addEventListener('keydown', (e) => {
   applyMode();
   if (!restored) saveHash();
   await preview();
+  await checkDraft();
 })();
 </script></body></html>`;
 }
