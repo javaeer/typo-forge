@@ -142,6 +142,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   .draft-bar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .draft-bar button{font-size:11px;padding:4px 10px;border:1px solid #7a6630;border-radius:4px;background:#3a3218;color:#ffe8a0;cursor:pointer}
   .draft-bar button:hover{background:#4a3e1c}
+  .source-tag{font-size:10px;color:#6a9a6a;white-space:nowrap}
+  .source-tag.copy{color:#a08a60}
+  .source-tag.dirty{color:#e0a060}
   .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#2a2a2a;border:1px solid #444;color:#fff;padding:9px 18px;border-radius:6px;font-size:12px;opacity:0;pointer-events:none;transition:all .2s}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   .hide{display:none!important}
@@ -204,6 +207,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
   <select id="mode" title="界面模式：简洁只看模板与导出；完整全部参数；源码只写不预览" style="max-width:110px">
     <option value="fast">简洁</option><option value="fine">完整</option><option value="src">源码</option>
   </select>
+  <button id="btnSaveSource" title="显式写回源文件（Ctrl/⌘ + S；仅桌面版关联源文件时写回，浏览器模式下载副本）">保存源文件</button>
   <button id="btnUndo" title="撤销上一步块编辑（Ctrl/⌘ + Z）">撤销</button>
   <button id="btnRedo" title="重做（Ctrl/⌘ + Shift + Z）">重做</button>
   <button id="btnPanel" title="显示/隐藏参数台">参数台</button>
@@ -222,7 +226,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
 <main>
   <section class="pane source-pane">
     <div class="pane-title"><span>MARKDOWN 源码</span>
-      <span class="tools"><span class="filetag" id="fileTag"></span><span id="meta">—</span>
+      <span class="tools"><span class="filetag" id="fileTag"></span><span class="source-tag" id="sourceTag"></span><span id="meta">—</span>
       <select id="insKind" class="mini" title="在光标处插入指令块">
         <option value="">插入指令块…</option>${MD_SNIPPETS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}
       </select>
@@ -431,7 +435,7 @@ function commitMarkdown(next, reason) {
   REDO.length = 0;
   md.value = next;
   currentBlock = null; editPanel.classList.remove('show');
-  renderOutline(); touched(); scheduleDraft();
+  renderOutline(); touched(); scheduleDraft(); markDirty();
 }
 
 // 三模式：只切 body 类名，不销毁任何控件 —— syncControls() 读 .value 依旧正常
@@ -776,9 +780,10 @@ async function loadTemplate(id) {
     S.header = undefined; S.footer = undefined; S.coverKicker = undefined;   // 换模板回到主题默认，不残留上个模板的文案
     S.pageNumber = undefined; S.pageCode = undefined;
     currentBlock = null; editPanel.classList.remove('show');
-    saveHash(); syncControls();
-    await preview();
-    toast('已载入「' + d.name + '」模板');
+  saveHash(); syncControls();
+  await preview();
+  toast('已载入「' + d.name + '」模板');
+  markClean();
   } catch (e) { setStatus(e.message, true); }
 }
 
@@ -967,6 +972,7 @@ async function openMd(file) {
   saveHash(); syncControls();
   await preview();
   toast('已载入 ' + file.name + '（' + text.length + ' 字）' + (up ? '' : ' · 仅临时打开'));
+  markClean();
 }
 $('btnOpenMd').onclick = () => $('mFile').click();
 $('mFile').onchange = (e) => { openMd(e.target.files[0]); e.target.value = ''; };
@@ -1075,16 +1081,80 @@ md.addEventListener('beforeinput', () => { if (typingBefore === null) typingBefo
 md.addEventListener('blur', flushTypingUndo);
 md.addEventListener('input', () => {
   if (typingBefore === null) typingBefore = md.value;
-  saveHash(); schedule(); scheduleDraft();
+  saveHash(); schedule(); scheduleDraft(); markDirty();
   clearTimeout(typingTimer);
   typingTimer = setTimeout(flushTypingUndo, 800);
 });
 md.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); preview(); } });
 window.addEventListener('resize', () => { if (outlineData.length) preview(); });
-async function saveSource() {
-  await flushDraft();
-  toast('已保存到本地草稿（当前为副本，未修改源文件）');
+// ---- 显式写回源文件（B4）：默认不静默覆盖，仅桌面版关联源文件时写回 ----
+let sourceDirty = false;
+function syncSourceTag() {
+  const tag = $('sourceTag');
+  if (S.sourceFile) {
+    tag.className = 'source-tag' + (sourceDirty ? ' dirty' : '');
+    tag.textContent = sourceDirty ? '● 源文件有未保存改动' : '✓ 已关联源文件';
+    tag.title = S.sourceFile;
+  } else {
+    tag.className = 'source-tag copy';
+    tag.textContent = '副本模式 · 未修改源文件';
+    tag.title = '浏览器模式或未关联真实 MD 文件';
+  }
 }
+function markDirty() { sourceDirty = true; syncSourceTag(); }
+function markClean() { sourceDirty = false; syncSourceTag(); }
+async function refreshSourceInfo() {
+  try {
+    const r = await fetch('/api/source/info', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: S }) });
+    const d = await r.json();
+    if (d.linked) { S.sourceFile = d.realPath; S.openedHash = d.openedHash; }
+    else { S.sourceFile = ''; S.openedHash = ''; }
+  } catch { /* 静默：查不到关联时按副本模式处理，状态栏照常显示 */ }
+  syncSourceTag();
+}
+async function saveSource(force) {
+  const okDraft = await flushDraft();
+  if (!okDraft && !S.sourceFile) return;   // 草稿都写不进去，绝不假报成功
+  // 浏览器模式 / 未关联真实源文件：下载副本并明确提示
+  if (!S.sourceFile) {
+    const blob = new Blob([md.value], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = ($('fileTag').textContent || 'typoforge').replace(/\\.md$/i, '') + '.md';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('当前为副本模式：已下载 .md，未修改任何源文件');
+    return;
+  }
+  setStatus('写回源文件中…');
+  try {
+    const desk = window.typoforgeDesktop;
+    let res;
+    if (desk && desk.saveFile) {
+      res = await desk.saveFile(S.sourceFile, md.value, S.openedHash, !!force);
+    } else {
+      const r = await fetch('/api/source/save', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ markdown: md.value, state: S, baseHash: S.openedHash, force: !!force }),
+      });
+      res = await r.json();
+      if (r.status === 409) res = { ...res, conflict: true };
+      else if (!r.ok) throw new Error(res.error || '写回失败');
+    }
+    if (res.conflict) {
+      setStatus('冲突：源文件已被外部修改，未覆盖', true);
+      const overwrite = window.confirm('源文件已被外部修改，拒绝直接覆盖。\\n\\n「确定」= 强制覆盖（仍会先备份外部版本）\\n「取消」= 放弃写回，保留当前编辑');
+      if (overwrite) return saveSource(true);
+      return;
+    }
+    S.openedHash = res.hash;
+    markClean();
+    setStatus('已写回源文件' + (res.backup ? '（已备份 ' + res.backup + '）' : ''));
+    toast('已写回源文件' + (res.backup ? ' · 备份：' + res.backup : ''));
+  } catch (e) { setStatus('写回失败：' + (e.message || e), true); }
+}
+$('btnSaveSource').onclick = () => saveSource();
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === '.') { e.preventDefault(); togglePanel(); }
   const mod = e.metaKey || e.ctrlKey;
@@ -1122,6 +1192,7 @@ document.addEventListener('keydown', (e) => {
   syncPanel();
   applyMode();
   if (!restored) saveHash();
+  await refreshSourceInfo();
   await preview();
   await checkDraft();
 })();

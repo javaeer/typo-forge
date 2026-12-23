@@ -12,13 +12,29 @@
 //
 // ③ **工作根落在「文稿/TypoForge」**，不是安装目录（那里通常只读），
 //    也不是 userData（用户找不到自己导出的图）。
-const { app, BrowserWindow, Menu, dialog, shell, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, clipboard, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 // 打包后 dist/ 在 app.asar 里；asar 内不能写，但读没问题
-const { createStudioServer, setStudioRoot } = require('../dist/studio');
+const { createStudioServer, setStudioRoot, saveSourceFile, isAuthorizedSource, SourceConflictError } = require('../dist/studio');
 const { setupAutoUpdater } = require('./updater');
+
+// B4：受控写回通道。只接受用户显式打开过、且已登记在 sourceOrigins 白名单里的真实路径；
+// 页面依然拿不到任意写盘能力。冲突检测/备份/原子写与 HTTP /api/source/save 完全同源。
+ipcMain.handle('tf:save-file', async (_event, payload) => {
+  const { filePath, content, baseHash, force } = payload || {};
+  if (typeof filePath !== 'string' || !isAuthorizedSource(filePath)) {
+    throw new Error('未授权的源文件路径');
+  }
+  if (typeof content !== 'string') throw new Error('内容必须是文本');
+  try {
+    return saveSourceFile(filePath, content, String(baseHash || ''), { force: !!force });
+  } catch (e) {
+    if (e instanceof SourceConflictError) return { conflict: true, currentHash: e.currentHash, error: e.message };
+    throw e;
+  }
+});
 
 let win = null;
 let server = null;
@@ -87,8 +103,8 @@ function createWindow(url) {
       // Studio 是自包含页面（零外部依赖），不需要 node 集成
       nodeIntegration: false,
       contextIsolation: true,
-      // 只暴露一个 getPath(file)：让「打开 MD」能记住真实目录，从而自动找到同目录图片。
-      // 页面依然拿不到 require / fs，安全边界不变。
+      // 只暴露 getPath(file) 与受控 saveFile()：让「打开 MD」记住真实目录、
+      // 且桌面版可显式写回源文件；两者都带白名单校验，页面拿不到 require / fs。
       preload: path.join(__dirname, 'preload.js'),
       spellcheck: false,
     },

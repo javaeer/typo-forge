@@ -8,7 +8,7 @@
 //   最小的只读方法 —— 不给页面任何 Node 能力。
 //
 // 浏览器里 window.typoforgeDesktop 不存在，前端会自动走原来的降级路径，不会报错。
-const { contextBridge, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('typoforgeDesktop', {
   /** 取真实磁盘路径；非桌面版 / 老版本取不到时返回 undefined */
@@ -18,5 +18,9 @@ contextBridge.exposeInMainWorld('typoforgeDesktop', {
     } catch {
       return undefined;
     }
+  },
+  /** 受控写回源文件：main 进程校验路径白名单、冲突检测、备份与原子写；不做任意路径写盘 */
+  saveFile(filePath, content, baseHash, force) {
+    return ipcRenderer.invoke('tf:save-file', { filePath, content, baseHash, force });
   },
 });

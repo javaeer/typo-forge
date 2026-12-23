@@ -71,6 +71,63 @@ function sourceOf(file?: string): { source: string; baseDir?: string; realPath?:
 // 安装目录（常常只读），而 Markdown 在工作根里永远找不到它。
 const uploadDir = () => path.join(ROOT, '.studio', 'uploads');
 
+export class SourceConflictError extends Error {
+  readonly code = 'SOURCE_CONFLICT';
+  readonly currentHash: string;
+  constructor(currentHash: string) {
+    super('源文件已被外部修改，拒绝覆盖');
+    this.currentHash = currentHash;
+  }
+}
+
+export interface SourceSaveResult { hash: string; backup?: string; bytes: number }
+
+/** 路径是否在「用户显式打开过的真实源文件」白名单内（Electron IPC 与 HTTP 共用此判据） */
+export function isAuthorizedSource(realPath: string): boolean {
+  try {
+    const abs = path.resolve(realPath);
+    for (const rec of sourceOrigins.values()) {
+      if (path.resolve(rec.realPath) === abs && fs.existsSync(abs) && fs.statSync(abs).isFile()) return true;
+    }
+  } catch { /* 静默：非法路径一律视为未授权 */ }
+  return false;
+}
+
+/**
+ * 显式写回源文件（B4）：冲突检测 → 备份 → 原子写 → 返回新哈希。
+ * 绝不做静默覆盖：磁盘哈希与 baseHash 不一致时抛 SourceConflictError。
+ * force=true 仅在用户二次确认后由前端传入（跳过冲突检测，但仍备份）。
+ */
+export function saveSourceFile(
+  realPath: string, content: string, baseHash: string, opts?: { force?: boolean }
+): SourceSaveResult {
+  const abs = path.resolve(realPath);
+  if (!isAuthorizedSource(abs)) throw new Error('未授权的源文件路径');
+  const current = fs.readFileSync(abs);
+  const currentHash = sha256(current);
+  if (!opts?.force && baseHash && currentHash !== baseHash) throw new SourceConflictError(currentHash);
+  // 备份：源文件同目录 .typoforge-backups/<timestamp>.md
+  const backupRoot = path.join(path.dirname(abs), '.typoforge-backups');
+  fs.mkdirSync(backupRoot, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backup = path.join(backupRoot, `${path.basename(abs)}.${stamp}.md`);
+  fs.writeFileSync(backup, current);
+  // 原子写：临时文件 + rename（同目录，避免跨文件系统）
+  const tmp = `${abs}.tf-tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, content, 'utf-8');
+    fs.renameSync(tmp, abs);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* 静默：清理临时文件失败不影响主错误 */ }
+    throw e;
+  }
+  const newHash = sha256(content);
+  for (const rec of sourceOrigins.values()) {
+    if (path.resolve(rec.realPath) === abs) rec.openedHash = newHash;
+  }
+  return { hash: newHash, backup: path.relative(path.dirname(abs), backup), bytes: Buffer.byteLength(content, 'utf-8') };
+}
+
 function json(res: http.ServerResponse, code: number, data: unknown): void {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
@@ -507,6 +564,31 @@ export function createStudioServer(): StudioServer {
         });
       }
 
+      if (p === '/api/source/info' && req.method === 'POST') {
+        const body = JSON.parse(await readBody(req));
+        const st = normalizeState(body.state);
+        const rec = st.file ? sourceOrigins.get(originKey(st.file)) : undefined;
+        if (!rec || !fs.existsSync(rec.realPath)) return json(res, 200, { linked: false });
+        return json(res, 200, {
+          linked: true,
+          realPath: rec.realPath,
+          openedHash: rec.openedHash,
+          currentHash: sha256(fs.readFileSync(rec.realPath)),
+          writable: rec.writable,
+        });
+      }
+
+      if (p === '/api/source/save' && req.method === 'POST') {
+        const body = JSON.parse(await readBody(req));
+        const st = normalizeState(body.state);
+        const rec = st.file ? sourceOrigins.get(originKey(st.file)) : undefined;
+        if (!rec || !fs.existsSync(rec.realPath)) return json(res, 400, { error: '当前为副本模式，未关联真实源文件' });
+        const markdown = typeof body.markdown === 'string' ? body.markdown : '';
+        const baseHash = typeof body.baseHash === 'string' ? body.baseHash : rec.openedHash;
+        const out = saveSourceFile(rec.realPath, markdown, baseHash, { force: !!body.force });
+        return json(res, 200, out);
+      }
+
       if (p === '/api/theme/save' && req.method === 'POST') {
         const body = JSON.parse(await readBody(req));
         const id = String(body.id || '').trim();
@@ -532,6 +614,9 @@ export function createStudioServer(): StudioServer {
     } catch (e: any) {
       if (e instanceof BodyTooLargeError) {
         return json(res, 413, { error: e.message || '请求体过大' });
+      }
+      if (e instanceof SourceConflictError) {
+        return json(res, 409, { code: 'SOURCE_CONFLICT', error: e.message, currentHash: e.currentHash });
       }
       console.error('[studio]', e.message || e);
       return json(res, 500, { error: e.message || String(e) });
