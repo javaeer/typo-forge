@@ -92,6 +92,15 @@ function parseJSON(raw: string, type: ChartType, optOverrides: Partial<ChartOpti
   }
   const resolvedType = (obj.type as ChartType) || type;
   if (!VALID_TYPES.includes(resolvedType)) throw new Error(`未知图表类型：${resolvedType}`);
+  // E7：JSON 里的 categories/series/values 必须是数组 —— 非数组（字符串/对象/数字）
+  // 会让后续 .length / 下标行为变成谜，这里明确报中文错而不是静默当空数组
+  if (obj.categories !== undefined && !Array.isArray(obj.categories)) throw new Error('JSON 图表字段 categories 必须是数组');
+  if (obj.series !== undefined && !Array.isArray(obj.series)) throw new Error('JSON 图表字段 series 必须是数组');
+  if (obj.values !== undefined && !Array.isArray(obj.values)) throw new Error('JSON 图表字段 values 必须是数组');
+  const rawValues = (obj.values as unknown[] | undefined) || [];
+  for (let i = 0; i < rawValues.length; i++) {
+    if (!Array.isArray(rawValues[i])) throw new Error(`JSON 图表字段 values 第 ${i + 1} 项必须是数组`);
+  }
   const options: ChartOptions = { ...DEFAULT_OPTIONS, ...((obj.options as Partial<ChartOptions>) || {}), ...optOverrides };
   // C21：JSON 模式的 title 以前被忽略（CSV 走选项行）—— 这里补上，显式覆盖仍优先
   if (obj.title !== undefined && options.title === undefined) options.title = String(obj.title);
@@ -139,7 +148,9 @@ export function validateSpec(spec: ChartSpec): ChartSpec {
       }
     }
   }
-  const max = options.maxCategories ?? 40;
+  // E7：maxCategories 是安全阀不是开关 —— 传 999999 也不能绕过，硬上限 200
+  const rawMax = Number(options.maxCategories ?? 40);
+  const max = Math.min(200, Math.max(1, Number.isFinite(rawMax) ? Math.floor(rawMax) : 40));
   if (categories.length > max) {
     errs.push(`数据点 ${categories.length} 超过上限 ${max}，请先降采样（铁律：引擎不改写数据）`);
   }

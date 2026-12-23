@@ -82,7 +82,7 @@ test('B4-2 安全边界：任意路径/穿越/未授权路径不可写', () => {
 test('B4-3 页面与 Electron 桥具备受控写回锚点', async () => {
   await withServer(async (base) => {
     const html = await (await fetch(base + '/')).text();
-    const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
     assert.doesNotThrow(() => new Function(script));
     for (const a of ['btnSaveSource', 'saveSource', 'refreshSourceInfo', '/api/source/save', '/api/source/info', 'S.sourceFile']) {
       assert.ok(script.includes(a), `页面缺少 ${a}`);

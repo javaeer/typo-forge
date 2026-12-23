@@ -77,6 +77,9 @@ async function flushDraft() {
   const rec = draftPending;
   const okSave = await draftWrite(rec);
   if (!okSave) { setStatus('草稿保存失败：存储空间不足，请先另存为文件', true); return false; }
+  // E5：成功后清掉待写快照 —— 否则切换文档/再次 flush 会把旧草稿重复写回去。
+  // 只在期间没有新输入（draftPending 仍是同一份快照）时清，避免吞掉并发的新草稿。
+  if (draftPending === rec) draftPending = null;
   return true;
 }
 function draftText(s) {

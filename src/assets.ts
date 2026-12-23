@@ -34,6 +34,8 @@ export function probeImage(buf: Buffer, ext = ''): ProbeResult | null {
   if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
     let i = 2;
     while (i < buf.length - 9) {
+      // E6：防御性边界 —— 读 marker 与段长前必须保证 8 字节可读（畸形 JPEG 不得越界抛 RangeError）
+      if (i + 8 >= buf.length) break;
       if (buf[i] !== 0xff) { i++; continue; }
       const marker = buf[i + 1];
       if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
@@ -61,7 +63,8 @@ export function probeImage(buf: Buffer, ext = ''): ProbeResult | null {
     return null;
   }
   // SVG：读 width/height，退化用 viewBox
-  const head = buf.toString('utf-8', 0, Math.min(buf.length, 2048));
+  // E6：只扫前 2048 字节会漏掉「长注释/长 title 之后才是 <svg>」的合法文件 —— 放宽到 64KB
+  const head = buf.toString('utf-8', 0, Math.min(buf.length, 65536));
   if (/<svg[\s>]/i.test(head)) {
     const num = (v: string) => Number(String(v).replace(/[^\d.]/g, '')) || 0;
     const wAttr = /\bwidth\s*=\s*["']([\d.]+)/i.exec(head);

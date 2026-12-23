@@ -122,7 +122,9 @@ function contentLines(md: string, block: Block): string[] {
   if (!block.src) return [];
   const lines = split(md).slice(block.src.start, block.src.end + 1);
   const depth = block.quoteDepth || 0;
-  const unq = lines.map((l) => (depth ? l.replace(new RegExp(`^${'> '.repeat(depth)}`), '') : l));
+  // E11：`>文字`（无空格）也是合法引用行，只剥 `> ` 会把 `>` 带进编辑内容
+  const unq = lines.map((l) => (depth ? l.replace(new RegExp(`^(?:> ?){${depth}}`), '') : l));
+  if (unq.length === 0) return [];
   switch (block.type) {
     case 'heading':
       return unq.map((l) => l.replace(/^ {0,3}#{1,6}\s+/, '').replace(/\s*#*\s*$/, ''));

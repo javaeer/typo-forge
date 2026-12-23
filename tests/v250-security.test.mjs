@@ -168,7 +168,7 @@ test('S5 危险协议链接不生成 <a>（退化为文字 + 目标），安全�
 test('S6 页面脚本统一 esc() 转义所有 innerHTML 拼接点', async () => {
   await withServer(async (base) => {
     const html = await (await fetch(base + '/')).text();
-    const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
     assert.doesNotThrow(() => new Function(script));
     assert.ok(script.includes("const esc = (s) => String(s == null ? '' : s)"), '缺少 esc 定义');
     for (const anchor of [

@@ -15,7 +15,7 @@ async function withServer(fn) {
 test('B3-1 Studio 页面内嵌脚本语法有效且具备草稿/撤销重做/原子打开锚点', async () => {
   await withServer(async (base) => {
     const html = await (await fetch(base + '/')).text();
-    const m = html.match(/<script>([\s\S]*?)<\/script>/);
+    const m = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
     assert.ok(m, '存在内嵌脚本');
     assert.doesNotThrow(() => new Function(m[1]), '内嵌 JS 语法必须合法');
     for (const anchor of [

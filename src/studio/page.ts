@@ -25,7 +25,7 @@ function optgroup(title: string, items: { value: string; label: string }[]): str
   return `<optgroup label="${title}">${items.map((i) => `<option value="${i.value}">${i.label}</option>`).join('')}</optgroup>`;
 }
 
-export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
+export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): string {
   const ratioGroups = ['竖版', '横版', '方形', '纸张开本', '超宽'];
   const ratioOpts = ['<option value="">跟随主题（1080×1440）</option>']
     .concat(
@@ -435,7 +435,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string): string {
 </main>
 <div class="dropmask" id="dropmask">松开即可导入 Markdown（.md / .markdown / .mdx / .txt）</div>
 <div class="toast" id="toast"></div>
-<script>
+<script${nonce ? ` nonce="${nonce}"` : ''}>
 // S3：会话令牌 —— 所有同源 API 请求自动带上，恶意外站页面拿不到它。
 const __TF_TOKEN = '${sessionToken}';
 const __tfFetch = window.fetch.bind(window);
@@ -1218,11 +1218,13 @@ async function pollExport(id, startedAt) {
     const pct = last ? last.pct : 5;
     const card = $('exportCard');
     card.className = 'export-card show' + (d.status === 'error' ? ' err' : '');
-    if (d.status === 'running') {
-      const trail = d.stages.slice(-4).map(s => s.stage + (s.detail ? ' ' + s.detail : '')).join(' → ');
-      card.innerHTML = '<div class="export-progress"><b>导出中…</b><span class="bar"><i style="width:' + esc(pct) + '%"></i></span><span>' + esc(pct) + '% · 已等待 ' + esc(waited) + 's</span></div>'
+    if (d.status === 'running' || d.status === 'queued') {
+      const queued = d.status === 'queued';
+      const trail = queued ? '排队等待空闲导出槽位（最多 2 个并发）'
+        : d.stages.slice(-4).map(s => s.stage + (s.detail ? ' ' + s.detail : '')).join(' → ');
+      card.innerHTML = '<div class="export-progress"><b>' + (queued ? '排队中…' : '导出中…') + '</b><span class="bar"><i style="width:' + esc(pct) + '%"></i></span><span>' + esc(pct) + '% · 已等待 ' + esc(waited) + 's</span></div>'
         + '<div class="path">' + esc(trail) + '</div>';
-      setStatus('导出中：' + (last ? last.stage + ' ' + last.detail : '准备中') + '（' + waited + 's）');
+      setStatus((queued ? '排队中' : '导出中') + '：' + (last ? last.stage + ' ' + last.detail : (queued ? '等待中' : '准备中')) + '（' + waited + 's）');
       exportPollTimer = setTimeout(() => pollExport(id, startedAt), 350);
       return;
     }

@@ -72,7 +72,7 @@ test('B5-3 轮询导出失败：ASSET_NOT_FOUND / LAYOUT_OVERFLOW + 可复制诊
 test('B5-4 页面具备轮询阶段进度与错误诊断面板', async () => {
   await withServer(async (base) => {
     const html = await (await fetch(base + '/')).text();
-    const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
     assert.doesNotThrow(() => new Function(script));
     for (const a of ['pollExport', '/api/export/status', 'btnExportRetry', 'btnCopyDiag', 'export-progress']) {
       assert.ok((script + html).includes(a), `缺少 ${a}`);

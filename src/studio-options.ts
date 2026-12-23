@@ -75,7 +75,15 @@ export function normalizeState(raw: any): StudioState {
   s.brand = str(raw?.brand) || undefined;
   s.ratio = str(raw?.ratio);
   s.size = str(raw?.size);
-  if (!/^\d+\s*[x×]\s*\d+$/i.test(s.size)) s.size = '';
+  const sizeM = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(s.size);
+  if (!sizeM) s.size = '';
+  else {
+    const w = Number(sizeM[1]), h = Number(sizeM[2]);
+    if (w < 160 || w > 8000 || h < 160 || h > 8000) {
+      notes.push(`画幅尺寸超出范围（160–8000），已忽略：${s.size}`);
+      s.size = '';
+    }
+  }
   if (s.size) s.ratio = '';                       // 精确尺寸优先，避免两个来源打架
   const paperRaw = str(raw?.paper) || 'solid';
   if (!(PAPER_KINDS as string[]).includes(paperRaw)) {

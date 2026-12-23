@@ -46,11 +46,12 @@ export function classifyExportError(e: unknown): ExportErrorInfo {
   if (/找不到图片|找不到主题|找不到字体|找不到主题|ENOENT/.test(msg)) {
     return { code: 'ASSET_NOT_FOUND', title: '引用的本地资源不存在', message: msg, suggestion: '把图片放到 Markdown 同目录，或改用绝对路径；远端图片不支持', technical };
   }
-  if (/BROWSER_MISSING|渲染引擎|Chromium|playwright|浏览器/.test(msg)) {
-    return { code: 'BROWSER_MISSING', title: '渲染引擎不可用', message: msg, suggestion: '运行 typoforge doctor 检查；或执行 pnpm exec playwright install chromium', technical };
-  }
-  if (/BROWSER_DOWNLOAD_FAILED|下载.*失败/.test(msg)) {
+  // C19：下载失败必须先判 —— 旧顺序里 BROWSER_MISSING 的宽匹配（含「浏览器」）会先吃掉它
+  if (/BROWSER_DOWNLOAD_FAILED|下载.*失败|DOWNLOAD_FAILED/i.test(msg)) {
     return { code: 'BROWSER_DOWNLOAD_FAILED', title: '渲染引擎下载失败', message: msg, suggestion: '检查网络后重试，或安装系统 Chrome/Edge 走兼容通道', technical };
+  }
+  if (/BROWSER_MISSING|渲染引擎|Chromium|playwright/i.test(msg)) {
+    return { code: 'BROWSER_MISSING', title: '渲染引擎不可用', message: msg, suggestion: '运行 typoforge doctor 检查；或执行 pnpm exec playwright install chromium', technical };
   }
   if (/EACCES|EPERM|ENOSPC|只读|read-only|权限/.test(msg)) {
     return { code: 'OUTPUT_NOT_WRITABLE', title: '输出目录不可写', message: msg, suggestion: '改用「文稿/TypoForge」等有写权限的目录，或检查磁盘空间', technical };

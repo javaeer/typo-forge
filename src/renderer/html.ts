@@ -334,20 +334,34 @@ function directiveCSS(slots: LayoutSlot[], token: DesignToken, scale: number, sa
   return out.join('');
 }
 
-export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
-  const body = slots.map((s) => renderSlot(s, token, scale)).join('\n');
+function flattenSlots(slots: LayoutSlot[]): LayoutSlot[] {
   // 引用内子块也算「这页出现的元素」：不然引用里的表格拿不到 .table-slot 的样式，
   // 会掉成一张没边框没表头线的裸表（这正是"静默降级"的典型长相）
   const flat: LayoutSlot[] = [];
-  const flatten = (list: LayoutSlot[]) => {
+  const walk = (list: LayoutSlot[]) => {
     for (const s of list) {
       flat.push(s);
       if (s.block.children?.length) {
-        flatten(s.block.children.map((c) => ({ block: c, variant: decideVariant(c), estimated: 0 })));
+        walk(s.block.children.map((c) => ({ block: c, variant: decideVariant(c), estimated: 0 })));
       }
     }
   };
-  flatten(slots);
+  walk(slots);
+  return flat;
+}
+
+/** 章节导航行（prev/next）：CSS 与 HTML 都要知道「有没有」，单一真源 */
+function navHTMLOf(token: DesignToken): string {
+  const prevRaw = token.chrome.prev;
+  const nextRaw = token.chrome.next;
+  const navItems = [
+    prevRaw === undefined || prevRaw === '' ? '' : `<span>← ${esc(prevRaw)}</span>`,
+    nextRaw === undefined || nextRaw === '' ? '' : `<span>${esc(nextRaw)} →</span>`,
+  ].filter(Boolean);
+  return navItems.length ? `<div class="fm-nav">${navItems.join('')}</div>` : '';
+}
+
+function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): string {
   const hasImage = flat.some((x) => x.variant === 'image');
   const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
   // 页眉/页脚跟着安全区走：默认 cardPadding=90 时恰好是 44 / 40（老基线逐字节不变），
@@ -372,7 +386,19 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   const dirCSS = directiveCSS(flat, token, scale, sansStack);
   // 新增的 Markdown 元素（表格/链接/删除线/嵌套列表/行内图/任务框）样式**按需注入**：
   // 没有这些元素的文档，一个字节都不能变（默认路径字节不变的第五次守线）
-  const dense = flat.map((x) => (x.block.table ? JSON.stringify(x.block.table) : x.block.text || '') + (x.block.items || []).join('')).join('');
+  // C18：指令块（label/value/note/items）、定义列表（term/def）、脚注文本里的
+  // 链接/高亮/删除线/上下标也必须进 dense —— 否则这些块里的行内样式不会注入
+  const dense = flat.map((x) => {
+    const blk = x.block;
+    const parts = [
+      blk.table ? JSON.stringify(blk.table) : blk.text || '',
+      (blk.items || []).join(''),
+      blk.directive ? [blk.directive.value, blk.directive.label, blk.directive.note, ...(blk.directive.items || [])].join('') : '',
+      blk.defList ? blk.defList.map((it) => it.term + it.def).join('') : '',
+      blk.footnotes ? blk.footnotes.map((n) => n.text).join('') : '',
+    ];
+    return parts.join('');
+  }).join('');
   const hasTable = flat.some((x) => x.variant === 'table');
   const hasLink = dense.includes('<a ');
   const hasDel = dense.includes('<del>');
@@ -469,30 +495,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
       padding-left:${Math.round(22 * scale)}px; font-size:0.9em; }`);
   }
   const mdCSS = mdBits.join('');
-  // 页眉/页脚左右四段各自独立三态。默认（各段 undefined / 非空）输出与旧版逐字节一致。
-  // 左段 '' = 空 span 占位以维持 flex 两端对齐；右段 '' = 整段不渲染（连 span 都不留）。
-  const brandHTML = token.chrome.brand === '' ? '<span></span>' : `<span>${esc(token.chrome.brand)}</span>`;
-  const footerHTML = token.chrome.footer === '' ? '<span></span>' : `<span>${esc(token.chrome.footer)}</span>`;
-  // 页码右段：undefined → 默认 `n / total`；'' → 移除；非空 → 模板（{n}/{total} 占位）。
-  const pageNoRaw = token.chrome.pageNumber;
-  const pageNumberHTML = pageNoRaw === ''
-    ? ''
-    : `<span>${esc(pageNoRaw === undefined ? `${pageNo} / ${total}` : pageNoRaw.replaceAll('{n}', String(pageNo)).replaceAll('{total}', String(total)))}</span>`;
-  // 页脚编号右段：undefined → 默认 `TF·nn`（两位补零）；'' → 移除；非空 → 模板（{n} 占位）。
-  const pageCodeRaw = token.chrome.pageCode;
-  const pad2 = (n: number) => String(n).padStart(2, '0');
-  const pageCodeHTML = pageCodeRaw === ''
-    ? ''
-    : `<span>${esc(pageCodeRaw === undefined ? `TF·${pad2(pageNo)}` : pageCodeRaw.replaceAll('{n}', String(pageNo)).replaceAll('{total}', String(total)))}</span>`;
-  // 章节导航（prev/next）：仅当显式设置或 frontmatter 绑定时注入独立导航行，
-  // 位于页脚上方的安全区；默认全 undefined，一个字节都不多。
-  const prevRaw = token.chrome.prev;
-  const nextRaw = token.chrome.next;
-  const navItems = [
-    prevRaw === undefined || prevRaw === '' ? '' : `<span>← ${esc(prevRaw)}</span>`,
-    nextRaw === undefined || nextRaw === '' ? '' : `<span>${esc(nextRaw)} →</span>`,
-  ].filter(Boolean);
-  const navHTML = navItems.length ? `<div class="fm-nav">${navItems.join('')}</div>` : '';
+  const navHTML = navHTMLOf(token);
   const navCSS = navHTML
     ? `\n    .fm-nav { position:absolute; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px; bottom:${footerBottom + 38}px; display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted}; font-family:${sansStack}; }`
     : '';
@@ -500,7 +503,7 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
   const badgeCSS = badgeRaw !== undefined && badgeRaw !== ''
     ? `\n    .fm-badge { display:inline-block; margin-left:12px; padding:2px 10px; border:1px solid ${token.color.accent}; border-radius:${token.radius}px; font-size:${s}px; }`
     : '';
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${fontFace}
+  return `${fontFace}
     * { margin:0; padding:0; box-sizing:border-box; }
     html,body { width:${token.canvas.width}px; background:${token.color.bg}; }
     body {
@@ -552,9 +555,55 @@ export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: numbe
     .footer { position:absolute; bottom:${footerBottom}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}${navCSS}${badgeCSS}
-  </style></head><body>
-    <div class="chrome">${brandHTML}${pageNumberHTML}</div>
+  `;
+}
+
+function renderPageBody(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
+  const body = slots.map((s) => renderSlot(s, token, scale)).join('\n');
+  // 页眉/页脚左右四段各自独立三态。默认（各段 undefined / 非空）输出与旧版逐字节一致。
+  // 左段 '' = 空 span 占位以维持 flex 两端对齐；右段 '' = 整段不渲染（连 span 都不留）。
+  const brandHTML = token.chrome.brand === '' ? '<span></span>' : `<span>${esc(token.chrome.brand)}</span>`;
+  const footerHTML = token.chrome.footer === '' ? '<span></span>' : `<span>${esc(token.chrome.footer)}</span>`;
+  // 页码右段：undefined → 默认 `n / total`；'' → 移除；非空 → 模板（{n}/{total} 占位）。
+  const pageNoRaw = token.chrome.pageNumber;
+  const pageNumberHTML = pageNoRaw === ''
+    ? ''
+    : `<span>${esc(pageNoRaw === undefined ? `${pageNo} / ${total}` : pageNoRaw.replaceAll('{n}', String(pageNo)).replaceAll('{total}', String(total)))}</span>`;
+  // 页脚编号右段：undefined → 默认 `TF·nn`（两位补零）；'' → 移除；非空 → 模板（{n} 占位）。
+  const pageCodeRaw = token.chrome.pageCode;
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const pageCodeHTML = pageCodeRaw === ''
+    ? ''
+    : `<span>${esc(pageCodeRaw === undefined ? `TF·${pad2(pageNo)}` : pageCodeRaw.replaceAll('{n}', String(pageNo)).replaceAll('{total}', String(total)))}</span>`;
+  const navHTML = navHTMLOf(token);
+  return `    <div class="chrome">${brandHTML}${pageNumberHTML}</div>
     <div class="content">${body}</div>
-    <div class="footer">${footerHTML}${pageCodeHTML}</div>${navHTML}
+    <div class="footer">${footerHTML}${pageCodeHTML}</div>${navHTML}`;
+}
+
+export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
+  const flat = flattenSlots(slots);
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${buildPageCSS(flat, token, scale)}</style></head><body>
+${renderPageBody(slots, token, pageNo, total, scale)}
   </body></html>`;
+}
+
+/**
+ * C20：PDF 多页合成**单个** HTML 文档 —— 旧实现把多份完整文档直接 join，
+ * 后续页的 <style> 会被浏览器丢弃，按需 CSS（表格/链接/脚注…）只在第一页生效。
+ * 这里把全部页的块展平后统一生成一份 CSS，每页一个 .pdf-page 容器分页。
+ */
+export function buildPDFHTML(pages: LayoutSlot[][], token: DesignToken, scale = 1): string {
+  const flat = flattenSlots(pages.flat());
+  const css = buildPageCSS(flat, token, scale);
+  const total = pages.length;
+  const pdfCSS = `
+    body { padding:0; }
+    .pdf-page { position:relative; width:${token.canvas.width}px; padding:${token.space.cardPadding}px;
+      box-sizing:border-box; background:${token.color.bg}; page-break-after:always; break-after:page; }
+    .pdf-page:last-child { page-break-after:auto; break-after:auto; }`;
+  const bodies = pages
+    .map((slots, i) => `  <div class="pdf-page">\n${renderPageBody(slots, token, i + 1, total, scale)}\n  </div>`)
+    .join('\n');
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${css}${pdfCSS}</style></head><body>\n${bodies}\n</body></html>`;
 }

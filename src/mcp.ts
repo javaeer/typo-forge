@@ -80,14 +80,23 @@ const TOOLS = [
 ];
 
 // 调用工具期间静默 compiler 的 stdout 日志
-async function silent<T>(fn: () => Promise<T>): Promise<T> {
-  const orig = console.log;
-  console.log = (...args: unknown[]) => log(...args);
-  try {
-    return await fn();
-  } finally {
-    console.log = orig;
-  }
+// E8：silent 会临时改写全局 console.log —— 并发 tools/call 同时进来会互相覆盖，
+// 一个工具的输出被路由进另一个工具的日志缓冲，另一个的 console.log 恢复成被改过的版本。
+// 串行队列保证同一时刻只有一个工具处于 silent 区间。
+let silentChain: Promise<unknown> = Promise.resolve();
+function silent<T>(fn: () => Promise<T>): Promise<T> {
+  const run = async (): Promise<T> => {
+    const orig = console.log;
+    console.log = (...args: unknown[]) => log(...args);
+    try {
+      return await fn();
+    } finally {
+      console.log = orig;
+    }
+  };
+  const p = silentChain.then(run, run);
+  silentChain = p.then(() => undefined, () => undefined);
+  return p;
 }
 
 async function callTool(name: string, args: Record<string, unknown>): Promise<{ text: string; isError?: boolean }> {

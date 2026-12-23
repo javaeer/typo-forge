@@ -53,7 +53,12 @@ export function resolveCanvas(ratio?: string, size?: string): { width: number; h
   if (size) {
     const m = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(size.trim());
     if (!m) throw new Error(`--size 格式应为 宽x高（如 1080x1440），收到：${size}`);
-    return { width: Number(m[1]), height: Number(m[2]), label: `${m[1]}x${m[2]}` };
+    const w = Number(m[1]), h = Number(m[2]);
+    // E10：0 / 超小 / 超大画幅会让排版与渲染崩掉 —— 明确边界与中文报错
+    if (w < 160 || w > 8000 || h < 160 || h > 8000) {
+      throw new Error(`--size 宽高须在 160..8000 之间（收到 ${w}x${h}）`);
+    }
+    return { width: w, height: h, label: `${m[1]}x${m[2]}` };
   }
   if (!ratio) return undefined;
   const r = ratioPreset(ratio);

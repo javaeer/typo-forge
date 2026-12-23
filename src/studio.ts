@@ -28,6 +28,7 @@ import { pageHTML, StudioConfig } from './studio/page';
 import { SourceConflictError } from './studio-types';
 export { SourceConflictError };
 import { classifyExportError, ExportErrorInfo, ExportStage } from './export-stage';
+import { ExportQueue } from './studio/export-queue';
 
 // 工作根：CLI 下就是当前目录；桌面版（Electron）由主进程在启动前改到
 // 「文稿/TypoForge」—— 打包后 process.cwd() 可能是 / 或应用安装目录，写不进去。
@@ -67,7 +68,10 @@ function sourceOf(file?: string): { source: string; baseDir?: string; realPath?:
       realPath: rec.realPath, openedHash: rec.openedHash, writable: rec.writable,
     };
   }
-  return { source: path.basename(file), baseDir: path.dirname(file) };
+  // E4：没有关联源文件记录时，相对路径按工作根解析（桌面版 ROOT != cwd 时
+  // 直接用 path.dirname(file) 会把 baseDir 指到进程 cwd，相对图片全找不到）
+  const abs = path.resolve(ROOT, file);
+  return { source: path.basename(abs), baseDir: path.dirname(abs) };
 }
 // 必须是函数，不能是模块加载时算好的常量：桌面版启动时 setStudioRoot() 会把
 // 工作根切到「文稿/TypoForge」，那时写死的旧路径已经失效 —— 上传的图会落到
@@ -213,18 +217,18 @@ function hostFamilies(): { family: string; cjk: boolean }[] {
   return fontCache;
 }
 
-function themeFiles(): { key: string; group: 'template' | 'generated' }[] {
+function themeFiles(): { key: string; group: 'template' | 'generated'; file: string }[] {
   // 全局安装后内置主题在包根下，不在 cwd —— 必须走 assetDirs（见 paths.ts）
   const dirs = assetDirs('themes');
   if (!dirs.length) return [];
   const seen = new Set<string>();
-  const out: { key: string; group: 'template' | 'generated' }[] = [];
+  const out: { key: string; group: 'template' | 'generated'; file: string }[] = [];
   for (const dir of dirs) {
     for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) {
       const key = path.basename(f, '.json');
       if (seen.has(key)) continue; // 用户目录同名主题覆盖内置
       seen.add(key);
-      out.push({ key, group: 'template' });
+      out.push({ key, group: 'template', file: path.join(dir, f) });
     }
   }
   // themes/generated 是 gen-themes.sh 的量产产物（5 原型 × 5 密度 × N 色相）。
@@ -236,20 +240,22 @@ function themeFiles(): { key: string; group: 'template' | 'generated' }[] {
       const key = path.basename(f, '.json');
       if (seen.has(`generated/${key}`)) continue;
       seen.add(`generated/${key}`);
-      out.push({ key: `generated/${key}`, group: 'generated' });
+      out.push({ key: `generated/${key}`, group: 'generated', file: path.join(gen, f) });
     }
   }
   return out;
 }
 
 function themeList(): { id: string; name: string; group: string }[] {
-  return themeFiles().map(({ key, group }) => {
+  return themeFiles().map(({ key, group, file }) => {
     if (group === 'generated') {
       // 量产主题的 json 里 name 只是原型名（bold / swiss…），重名没法选，直接用文件名
       return { id: key, name: key.replace('generated/', ''), group };
     }
     try {
-      const t = JSON.parse(fs.readFileSync(path.join(ROOT, 'themes', `${key}.json`), 'utf-8'));
+      // E1：按 assetDirs 定位到的真实文件读名称（全局安装/桌面版 ROOT != 安装目录时
+      // 旧代码拼 ROOT/themes/<key>.json 会读不到，名称全退化成 key）
+      const t = JSON.parse(fs.readFileSync(file, 'utf-8'));
       return { id: key, name: t.name || t.id || key, group };
     } catch {
       // 静默：主题 JSON 读不出来就用文件名当显示名，下拉里少一个漂亮名字，但不该因此整个列表失败
@@ -311,7 +317,7 @@ function safeBase(name: string, taken?: Set<string>): string {
 // ---------- B5：导出任务状态（内存 Map，轮询消费） ----------
 interface ExportJob {
   id: string;
-  status: 'running' | 'done' | 'error';
+  status: 'queued' | 'running' | 'done' | 'error';
   stages: ExportStage[];
   startedAt: number;
   finishedAt?: number;
@@ -321,6 +327,8 @@ interface ExportJob {
 }
 const exportJobs = new Map<string, ExportJob>();
 const EXPORT_JOB_MAX = 20;
+// E2：导出并发上限 2，其余 FIFO 排队（状态 queued）；每个任务独立 outDir，绝不互相覆盖
+const exportQueue = new ExportQueue(2);
 function pushExportStage(id: string, stage: string, detail: string) {
   const job = exportJobs.get(id);
   if (!job) return;
@@ -366,12 +374,28 @@ export function createStudioServer(): StudioServer {
       }
 
       if (p === '/' || p === '/index.html') {
+        // S7：页面响应补 CSP —— 内联脚本只认本次随机 nonce；导出产物里的
+        // HTML/SVG 已被 /api/file 强制下载，页面自身再禁掉 object/base/form 兜底。
+        const nonce = randomBytes(16).toString('base64');
+        const csp = [
+          "default-src 'self'",
+          `script-src 'nonce-${nonce}'`,
+          "style-src 'self' 'unsafe-inline'",
+          "img-src 'self' data: blob:",
+          "font-src 'self' data:",
+          "connect-src 'self'",
+          "frame-src 'self' data: blob:",
+          "object-src 'none'",
+          "base-uri 'none'",
+          "form-action 'none'",
+        ].join('; ');
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': csp,
         });
-        res.end(pageHTML(readConfig(), SESSION_TOKEN));
+        res.end(pageHTML(readConfig(), SESSION_TOKEN, nonce));
         return;
       }
 
@@ -518,17 +542,23 @@ export function createStudioServer(): StudioServer {
         const body = JSON.parse(await readBody(req));
         const st = normalizeState(body.state);
         const id = randomBytes(8).toString('hex');
-        const job: ExportJob = { id, status: 'running', stages: [], startedAt: Date.now() };
+        const job: ExportJob = { id, status: 'queued', stages: [], startedAt: Date.now() };
         exportJobs.set(id, job);
         if (exportJobs.size > EXPORT_JOB_MAX) {
-          const oldest = [...exportJobs.keys()].find((k) => exportJobs.get(k)?.status !== 'running');
+          const oldest = [...exportJobs.keys()].find((k) => {
+            const stt = exportJobs.get(k)?.status;
+            return stt !== 'running' && stt !== 'queued';
+          });
           if (oldest) exportJobs.delete(oldest);
         }
         // 异步执行，立即返回 id；前端轮询 /api/export/status 获取阶段与可复制诊断
-        (async () => {
+        // E2：进 FIFO 队列，最多 2 个并发；等不到槽位时状态保持 queued
+        void exportQueue.run(async () => {
+          job.status = 'running';
           try {
             const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-            const dirName = `studio-${stamp}`;
+            // 秒级时间戳会重名（同秒两次导出互相覆盖）—— 追加任务 id 前 6 位保证唯一
+            const dirName = `studio-${stamp}-${id.slice(0, 6)}`;
             const outDir = path.join(outRoot(), dirName);
             const sc = sourceOf(st.file);
             pushExportStage(id, '检查环境', `主题 ${st.theme} · 平台 ${st.platform}`);
@@ -574,7 +604,7 @@ export function createStudioServer(): StudioServer {
           } finally {
             job.finishedAt = Date.now();
           }
-        })();
+        });
         return json(res, 200, { id });
       }
 

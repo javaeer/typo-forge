@@ -6,7 +6,7 @@ import * as path from 'path';
 import { LayoutSlot, DesignToken } from '../types';
 import { FONT_URL_GLOB, faceFileFromUrl } from '../design/subsets';
 import { ensureBrowser, loadPlaywright, BrowserUnavailableError, findSystemBrowser } from '../bootstrap';
-import { buildHTML } from './html';
+import { buildHTML, buildPDFHTML } from './html';
 
 // 防溢出重试：测量真实内容高度，超限则按比例降级重排
 async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number): Promise<FontStatus> {
@@ -138,22 +138,38 @@ export async function probeFonts(page: Page): Promise<FontStatus> {
   });
 }
 
-/** 一页渲染完之后核对字形，只警告一次（22 页的文档不该刷 22 条同样的警告） */
-let fontWarned = false;
-function checkFontStatus(status: FontStatus): void {
-  if (fontWarned) return;
+/**
+ * 一页渲染完之后核对字形，只警告一次（22 页的文档不该刷 22 条同样的警告）。
+ * C20：告警状态按「每次渲染调用」隔离（局部传入），不能是模块级变量 ——
+ * 否则同一进程里第二次导出即使字体真的失败也一声不吭。
+ */
+interface FontWarnState { warned: boolean }
+function checkFontStatus(status: FontStatus, state: FontWarnState): void {
+  if (state.warned) return;
   if (status.declared === 0) return;
   if (status.failed.length) {
-    fontWarned = true;
+    state.warned = true;
     console.warn(
       `  ⚠ 字体加载失败：${status.failed.join(', ')}\n` +
       `    已回退到系统字体 —— 这台机器出的图与别人的不同，跨机哈希会不一致\n` +
       `    排查：pnpm fonts:build 重建子集，或 typoforge doctor 看第五项`
     );
   } else if (!status.loaded.length) {
-    fontWarned = true;
+    state.warned = true;
     console.warn('  ⚠ @font-face 已声明但一个字面都没加载上，正在用系统字体');
   }
+}
+
+/**
+ * C20：PDF 元数据日期归一化 —— Chromium 会写入当前时间，破坏确定性。
+ * 旧实现全局替换 /D:\d{14}/，会把正文/内容流里任何碰巧同形的字节也改掉；
+ * 现在只认 /CreationDate 与 /ModDate 字段，且替换串等长，不改变 xref 字节偏移。
+ */
+export function normalizePdfDates(latin1: string): string {
+  const fixed = 'D:20000101000000';
+  return latin1
+    .replace(/(\/CreationDate\s*\(D:)\d{14}/g, `$1${fixed.slice(2)}`)
+    .replace(/(\/ModDate\s*\(D:)\d{14}/g, `$1${fixed.slice(2)}`);
 }
 
 /**
@@ -178,17 +194,13 @@ export async function renderPDF(
   try {
     const page = await browser.newPage({ viewport: { width: token.canvas.width, height: token.canvas.height } });
     await installFontRoutes(page);
-    const total = plan.pages.length;
-    const html = plan.pages
-      .map((slots, i) => buildHTML(slots, token, i + 1, total, 1))
-      .join('<div style="page-break-after:always"></div>');
-    await page.setContent(html, { waitUntil: 'load' });
-    checkFontStatus(await settleFonts(page));
+    // C20：单文档多页（统一一份按需 CSS），不再把多份完整文档 join 在一起
+    await page.setContent(buildPDFHTML(plan.pages, token), { waitUntil: 'load' });
+    checkFontStatus(await settleFonts(page), { warned: false });
     await page.pdf({ path: outFile, ...pdfPageSize(token), printBackground: true, preferCSSPageSize: false });
-    // 归一化 PDF 元数据日期：Chromium 会嵌入当前时间，破坏确定性。
-    // 替换的字符串长度完全一致，不改变 xref 字节偏移。
+    // 归一化 PDF 元数据日期：只改 CreationDate / ModDate，等长替换不改 xref 偏移
     const buf = fs.readFileSync(outFile);
-    const normalized = buf.toString('latin1').replace(/D:\d{14}/g, "D:20000101000000");
+    const normalized = normalizePdfDates(buf.toString('latin1'));
     fs.writeFileSync(outFile, Buffer.from(normalized, 'latin1'));
     console.log(`  ✓ ${path.basename(outFile)} (PDF)`);
     return { file: outFile };
@@ -214,9 +226,10 @@ export async function renderPages(
     });
     await installFontRoutes(page);
     const total = plan.pages.length;
+    const fontWarn: FontWarnState = { warned: false };
     for (let i = 0; i < total; i++) {
       const status = await renderPageWithRetry(page, plan.pages[i], token, i + 1, total);
-      if (i === 0) checkFontStatus(status);
+      checkFontStatus(status, fontWarn);
       const file = path.join(outDir, `${prefix}-${String(i + 1).padStart(2, '0')}.png`);
       await page.screenshot({ path: file, fullPage: false, animations: 'disabled' });
       outputs.push({ file, width: token.canvas.width, height: token.canvas.height });

@@ -275,7 +275,7 @@ test('页面脚本：对 HTTP 响应里的 <script> 做语法校验（白屏事�
     const html = await (await fetch(`http://127.0.0.1:${port}/`)).text();
     // 注意：校验对象必须是 HTTP 响应里的源码，不是 dist/*.js ——
     // 页面脚本住在模板字符串里，反斜杠会在运行时折叠，tsc 看不出来（施工图 §12.3）
-    const m = html.match(/<script>([\s\S]*?)<\/script>/);
+    const m = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
     assert.ok(m, '页面里应有内联脚本');
     assert.doesNotThrow(() => new vm.Script(m[1]), '页面脚本语法必须合法');
     assert.match(html, /插入指令块/, '面板要有指令块插入入口');

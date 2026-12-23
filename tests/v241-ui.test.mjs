@@ -37,7 +37,7 @@ test('v241-1 预览返回 bindings/chrome，页面文案与控件结构已按 P1
     assert.equal((html.match(/class="resolved"/g) || []).length, 8, '每行都有 resolved 展示位');
     assert.ok(html.includes('id="mtabs"'), '窄屏三 Tab 存在');
     assert.ok(html.includes('id="moreMenu"'), '链接/支持收入更多菜单');
-    const m = html.match(/<script>([\s\S]*?)<\/script>/);
+    const m = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
     assert.ok(m);
     assert.doesNotThrow(() => new Function(m[1]), '内嵌脚本语法合法');
     for (const anchor of [
