@@ -115,7 +115,7 @@ test('B1-4 Studio 上传保真 + 安全边界 + 中文 /api/file 可读', async 
       assert.equal(r.status, 200, bad);
       assert.equal(d.savedName.includes('/'), false, bad);
       assert.equal(d.savedName.includes('..'), false, bad);
-      assert.equal(d.path.startsWith('.studio/uploads/'), true, bad);
+      assert.equal(d.path.replace(/\\/g, '/').startsWith('.studio/uploads/'), true, bad);
       created.push(d.path);
     }
   } finally {
