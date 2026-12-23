@@ -220,8 +220,9 @@ export async function compileAndRender(
   const result = await dispatch(opts.platform as Platform, ir, plan, docToken, opts.outDir, stage);
   stage('生成产物', `${result.outputs.length} 个文件`);
   // A3-2：宽表降级策略写入 manifest（default 路径无宽表时为空，note 里不多一个字）
+  // C12：用应用完 frontmatter/覆盖后的 docToken，诊断与实绘同源
   const wideTables = ir.blocks.filter((b) => b.type === 'table' && b.table)
-    .map((b) => wideTableDiagnosis(b.table!, token)).filter((d) => d.tooWide);
+    .map((b) => wideTableDiagnosis(b.table!, docToken)).filter((d) => d.tooWide);
   const detail: Record<string, unknown> = { ...(result.detail || {}) };
   if (wideTables.length) detail.wideTableDegradation = wideTables;
   const manifest = buildManifest(

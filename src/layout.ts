@@ -348,7 +348,7 @@ export function slotGap(token: DesignToken): number {
  * 那是**画布内边距**，不是块高。结果每个块白送 90px，一屏两次误判就挤掉一整页，
  * 「页面空一半」的真凶就是它。现在各分支只算块自身高度，末尾统一加 slotGap（28px）。
  */
-export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: DesignToken): number {
+export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: DesignToken, plugins: Plugin[] = []): number {
   const { block, variant } = slot;
   const [small, , body, heading, title] = token.type.scale;
   const pad = token.space.cardPadding;
@@ -379,7 +379,8 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
     const d = block.directive;
     return m.padTop + m.numSize * m.numLH + m.gapTop
       + lines(d.label, m.labelSize) * m.labelSize * m.labelLH
-      + (d.note ? m.gapNote + m.noteSize * m.noteLH : 0)
+      // C8：note 按实际折行数估高（以前固定 1 行，长注释会侵入页脚）
+      + (d.note ? m.gapNote + lines(d.note, m.noteSize) * m.noteSize * m.noteLH : 0)
       + gap;
   }
   if (variant === 'quote-hero' && block.directive) {
@@ -467,17 +468,18 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
     }
     case 'quote-nest': {
       // 引用容器：左边条 8px + 左内边距 36px = 吃掉 44px 可用宽度，
-      // 内部块按收窄后的宽度重新折行，否则估算与实际差一大截（坑 23-c）
+      // 内部块按收窄后的宽度重新折行，否则估算与实际差一大截（坑 23-c）；
+      // C11：plugins 必须透传，否则引用内块的插件变体与顶层不一致
       const inner = quoteInnerToken(token);
       const kids = block.children || [];
       const innerH = kids.reduce(
-        (s2, c) => s2 + estimateHeight({ block: c, variant: decideVariant(c) }, inner), 0);
+        (s2, c) => s2 + estimateHeight({ block: c, variant: decideVariant(c, plugins) }, inner, plugins), 0);
       return 32 + innerH + gap;   // 32 = blockquote 上下各 16 内边距
     }
     case 'pull-quote': {
-      // blockquote：字号 body+2、行高 1.9、上下各 16 padding；段落内的 <br> 分段估行
+      // blockquote：字号 body+2、上下各 16 padding；C6 行高取 token.type.lineHeight（与实绘 CSS 同源）
       const n = block.text.split('\n').reduce((s2, l) => s2 + blockLineCount(l, body + 2, cw - 36), 0);
-      return Math.max(1, n) * (body + 2) * 1.9 + 32 + gap;
+      return Math.max(1, n) * (body + 2) * token.type.lineHeight + 32 + gap;
     }
     case 'code-block': {
       // pre：上下各 36 内边距，标签字号 × 1.6 行高；C5 按视觉行（pre-wrap 折行）估高
@@ -518,7 +520,7 @@ export function listItemHeight(it: ListItem, token: DesignToken): number {
  * 放不下就整块换页 —— 上一页底部会留下四五百像素的空白。
  * 只拆 list / table，且要求「每边至少两项（行）」，宁可不拆也不拆出碎片。
  */
-export function splitBlock(block: Block, token: DesignToken, maxH: number): { head: Block; tail: Block } | null {
+export function splitBlock(block: Block, token: DesignToken, maxH: number, plugins: Plugin[] = []): { head: Block; tail: Block } | null {
   const gap = slotGap(token);
   const cw = token.canvas.width - token.space.cardPadding * 2;
 
@@ -617,11 +619,18 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
     const hOf = (it: { term: string; def: string }, first: boolean) =>
       (first ? Math.max(1, wrapLines(it.term, m.termSize, cw)) * m.termSize * 1.5 + m.gap : m.gap)
       + Math.max(1, wrapLines(it.def, m.defSize, defW)) * m.defSize * m.lh;
-    let acc = 0;
     for (let cut = block.defList.length - 1; cut >= 2; cut--) {
-      acc = 0;
-      for (let k = 0; k < cut; k++) acc += hOf(block.defList[k], k === 0 || block.defList[k - 1].term !== block.defList[k].term);
-      if (acc + m.itemGap > maxH) continue;
+      // C7：切点必须落在术语边界，且补上术语之间的 itemGap（与 estimateHeight 同源）
+      if (block.defList[cut].term === block.defList[cut - 1].term) continue;
+      let acc = 0;
+      let terms = 0;
+      for (let k = 0; k < cut; k++) {
+        const newTerm = k === 0 || block.defList[k - 1].term !== block.defList[k].term;
+        if (newTerm) terms++;
+        acc += hOf(block.defList[k], newTerm);
+      }
+      const need = acc + m.itemGap * Math.max(0, terms - 1) + gap;
+      if (need > maxH) continue;
       return {
         head: { ...block, id: `${block.id}a`, defList: block.defList.slice(0, cut) },
         tail: { ...block, id: `${block.id}b`, defList: block.defList.slice(cut) },
@@ -646,11 +655,12 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
   }
 
   // 引用容器：按子块边界拆（切点落在块之间，续页重复左边条但不重复内容）
-  if (block.type === 'quote' && block.children && block.children.length >= 3) {
+  // C10：阈值放宽到 2 个子块（每边至少 1 块）
+  if (block.type === 'quote' && block.children && block.children.length >= 2) {
     const inner = quoteInnerToken(token);
-    const heights = block.children.map((c) => estimateHeight({ block: c, variant: decideVariant(c) }, inner));
+    const heights = block.children.map((c) => estimateHeight({ block: c, variant: decideVariant(c, plugins) }, inner, plugins));
     // 两边各留至少一块：拆出孤零零一行引用比整块换页更难看
-    for (let cut = block.children.length - 1; cut >= 2; cut--) {
+    for (let cut = block.children.length - 1; cut >= 1; cut--) {
       const need = 32 + heights.slice(0, cut).reduce((a, b) => a + b, 0) + gap;
       if (need > maxH) continue;
       return {
@@ -661,7 +671,8 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
     return null;
   }
 
-  if (block.type === 'table' && block.table && block.table.rows.length >= 4) {
+  // C10：表格 ≥2 行即可拆（表头 + 至少 1 行；续页重复表头）
+  if (block.type === 'table' && block.table && block.table.rows.length >= 2) {
     const m = tableMetrics(token);
     // A1-1：拆页判断必须与估算/渲染用同一组列宽。
     // 以前这里用 cw/cols 等宽，而 estimateHeight 与 <colgroup> 用 tableColWidths 内容加权，
@@ -671,7 +682,7 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number): { he
       Math.max(1, ...cells.map((c, k) => wrapLines(c, m.size, Math.max(24, widths[k] - m.padX * 2)))) * m.size * m.lh + m.padY * 2 + 1;
     const headH = rowH(block.table.head) + 2 + gap;
     const heights = block.table.rows.map(rowH);
-    for (let cut = block.table.rows.length - 2; cut >= 2; cut--) {
+    for (let cut = block.table.rows.length - 1; cut >= 1; cut--) {
       const need = headH + heights.slice(0, cut).reduce((a, b) => a + b, 0);
       if (need > maxH) continue;
       return {
@@ -712,14 +723,23 @@ export function footerMetrics(token: DesignToken) {
 export function contentUsableHeight(token: DesignToken): number {
   const f = footerMetrics(token);
   const footerTop = token.canvas.height - f.footerBottom - f.height;
-  return Math.max(200, Math.round(footerTop - token.space.cardPadding - 24));
+  // C9：有上一章/下一章导航行时扣掉 .fm-nav 占位（与 renderer 的 navCSS 同源）
+  const nav = hasChapterNav(token) ? Math.round(token.type.scale[0] * 1.6) + 12 : 0;
+  return Math.max(200, Math.round(footerTop - token.space.cardPadding - 24 - nav));
+}
+
+/** 是否渲染章节导航行（prev/next 非空即渲染；默认 undefined/'' 不占位） */
+export function hasChapterNav(token: DesignToken): boolean {
+  const p = token.chrome.prev;
+  const n = token.chrome.next;
+  return (p !== undefined && p !== '') || (n !== undefined && n !== '');
 }
 
 export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[] = []): LayoutPlan {
   const slots: LayoutSlot[] = blocks.map((block) => {
     const variant = decideVariant(block, plugins);
     const base = { block, variant };
-    return { ...base, estimated: estimateHeight(base, token) };
+    return { ...base, estimated: estimateHeight(base, token, plugins) };
   });
 
   // 分页可用高度：由页脚实际占位推出（见 contentUsableHeight），不再是一个拍出来的 130
@@ -751,8 +771,8 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
     // 反复拆到每片都 <= usable；拆不开就明确拒绝并给出诊断，绝不静默塞进一页。
     // 注意：这段只在 estimated > usable 时触发，现有所有文档的最大块都 < usable，默认路径字节不变。
     while (slot.estimated > usable) {
-      const parts = splitBlock(slot.block, token, usable);
-      const headH = parts ? estimateHeight({ block: parts.head, variant: slot.variant }, token) : Infinity;
+      const parts = splitBlock(slot.block, token, usable, plugins);
+      const headH = parts ? estimateHeight({ block: parts.head, variant: slot.variant }, token, plugins) : Infinity;
       if (!parts || headH > usable) {
         throw new LayoutOverflowError({
           blockType: slot.block.type,
@@ -769,20 +789,20 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
       pages.push(page);
       page = [];
       used = 0;
-      slot = { block: parts.tail, variant: slot.variant, estimated: estimateHeight({ block: parts.tail, variant: slot.variant }, token) };
+      slot = { block: parts.tail, variant: slot.variant, estimated: estimateHeight({ block: parts.tail, variant: slot.variant }, token, plugins) };
     }
 
     // 放不下时先试拆：列表/表格可以按项跨页，比整块换页留下半页空白体面得多
     while (page.length && used + slot.estimated + reserve > usable) {
       const room = usable - used - reserve;
-      const parts = room > usable * 0.28 ? splitBlock(slot.block, token, room) : null;
+      const parts = room > usable * 0.28 ? splitBlock(slot.block, token, room, plugins) : null;
       if (parts) {
-        const headSlot: LayoutSlot = { block: parts.head, variant: slot.variant, estimated: estimateHeight({ block: parts.head, variant: slot.variant }, token) };
+        const headSlot: LayoutSlot = { block: parts.head, variant: slot.variant, estimated: estimateHeight({ block: parts.head, variant: slot.variant }, token, plugins) };
         page.push(headSlot);
         pages.push(page);
         page = [];
         used = 0;
-        slot = { block: parts.tail, variant: slot.variant, estimated: estimateHeight({ block: parts.tail, variant: slot.variant }, token) };
+        slot = { block: parts.tail, variant: slot.variant, estimated: estimateHeight({ block: parts.tail, variant: slot.variant }, token, plugins) };
         // 续块不再享受标题预留（它前面没有标题了）
         break;
       }
