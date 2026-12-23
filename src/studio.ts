@@ -80,12 +80,20 @@ const uploadDir = () => path.join(ROOT, '.studio', 'uploads');
 
 export interface SourceSaveResult { hash: string; backup?: string; bytes: number }
 
+/**
+ * 规范化真实路径：macOS 的 /var 是 /private/var 的符号链接，os.tmpdir() 给出的
+ * 词法路径与 realpath 不一致；白名单比对必须两边都走 realpath，否则同一文件被判成两个。
+ */
+function canonPath(p: string): string {
+  try { return fs.realpathSync(p); } catch { /* 静默：文件不存在时退回词法路径，仅用于比较 */ return path.resolve(p); }
+}
+
 /** 路径是否在「用户显式打开过的真实源文件」白名单内（Electron IPC 与 HTTP 共用此判据） */
 export function isAuthorizedSource(realPath: string): boolean {
   try {
-    const abs = path.resolve(realPath);
+    const abs = canonPath(realPath);
     for (const rec of sourceOrigins.values()) {
-      if (path.resolve(rec.realPath) === abs && fs.existsSync(abs) && fs.statSync(abs).isFile()) return true;
+      if (canonPath(rec.realPath) === abs && fs.existsSync(abs) && fs.statSync(abs).isFile()) return true;
     }
   } catch { /* 静默：非法路径一律视为未授权 */ }
   return false;
@@ -132,8 +140,9 @@ export function saveSourceFile(
     throw e;
   }
   const newHash = sha256(content);
+  const absCanon = canonPath(abs);
   for (const rec of sourceOrigins.values()) {
-    if (path.resolve(rec.realPath) === abs) rec.openedHash = newHash;
+    if (canonPath(rec.realPath) === absCanon) rec.openedHash = newHash;
   }
   return { hash: newHash, backup: path.relative(path.dirname(abs), backup), bytes: Buffer.byteLength(content, 'utf-8') };
 }
@@ -678,10 +687,12 @@ export function createStudioServer(): StudioServer {
         const param = url.searchParams.get('realpath');
         if (param) {
           try {
-            const abs = fs.realpathSync(path.resolve(param));
+            const lexical = path.resolve(param);
+            const abs = fs.realpathSync(lexical);
             if (/\.(md|markdown|mdx|txt)$/i.test(abs) && fs.statSync(abs).isFile() && fs.statSync(abs).size === buf.length
                 && sha256(fs.readFileSync(abs)) === sha256(buf)) {
-              realFile = abs;
+              // 校验用 realpath（防符号链接绕扩展名），登记/展示保留用户选择的词法路径
+              realFile = lexical;
             }
           } catch { /* 静默：路径非法/不存在/内容不一致都按未关联处理，走降级路径 */ }
         }

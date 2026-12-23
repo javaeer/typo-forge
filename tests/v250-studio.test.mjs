@@ -225,6 +225,8 @@ test('E8 MCP 并发 tools/call 串行化：响应流不被日志污染', { timeo
     child.stdin.write(req(2, '并发乙'));
     await done;
     child.kill();
+    // Windows 上子进程退出前目录仍被占用（EBUSY）—— 等它真正退出再清理临时目录
+    await new Promise((r) => { if (child.exitCode !== null) r(); else child.once('exit', r); setTimeout(r, 3000); });
     assert.equal(lines.length, 2, `应恰好收到 2 条响应，实际 ${lines.length}：${lines.join(' | ').slice(0, 300)}`);
     const parsed = lines.map((l) => JSON.parse(l));
     assert.deepEqual(parsed.map((p) => p.id).sort(), [1, 2]);
@@ -232,7 +234,7 @@ test('E8 MCP 并发 tools/call 串行化：响应流不被日志污染', { timeo
       assert.ok(p.result && p.result.content && p.result.content[0].text, '响应结构完整');
     }
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 静默：Windows 进程句柄释放延迟，临时目录清理失败不影响断言 */ }
   }
 });
 
