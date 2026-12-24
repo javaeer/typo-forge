@@ -3,6 +3,7 @@
 import { ApplyOptions } from './design/override';
 import { formatPaper, COLOR_SLOTS, ColorSlotKey } from './design/catalog';
 import { PAPER_KINDS, PAPER_FITS, PAPER_BLENDS } from './design/paper';
+import { FONT_SIZE_KEYS, FONT_SIZE_MIN, FONT_SIZE_MAX, typeSizes } from './design/type-parts';
 
 export interface StudioPaperOpts {
   color?: string;
@@ -31,6 +32,7 @@ export interface StudioState {
   archetype?: string;
   density?: string;
   fontScale?: number;        // 全局字号倍率 0.6..2；undefined/1 = 跟随主题
+  fontSizes?: Record<string, number>;  // 各部件字号独立覆盖（px），优先级高于 fontScale
   // 文案三态：undefined=跟随主题、''=移除、非空=自定义
   header?: string;
   footer?: string;
@@ -135,6 +137,20 @@ export function normalizeState(raw: any): StudioState {
   s.archetype = str(raw?.archetype) || '';
   s.density = str(raw?.density) || '';
   s.fontScale = numIn(raw?.fontScale, 0.6, 2, '字号倍率');
+  // 各部件字号独立覆盖：只认白名单部件 + 8..200px，非法项丢弃并留 notes（不静默）
+  if (raw?.fontSizes && typeof raw.fontSizes === 'object' && !Array.isArray(raw.fontSizes)) {
+    const sizes: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw.fontSizes)) {
+      if (!FONT_SIZE_KEYS.includes(k)) { notes.push(`未知字号部件，已忽略：${k}`); continue; }
+      const n = num(v);
+      if (n === undefined || !Number.isInteger(n) || n < FONT_SIZE_MIN || n > FONT_SIZE_MAX) {
+        notes.push(`字号部件 ${k} 超出范围（${FONT_SIZE_MIN}–${FONT_SIZE_MAX}），已忽略：${v}`);
+        continue;
+      }
+      sizes[k] = n;
+    }
+    if (Object.keys(sizes).length) s.fontSizes = sizes;
+  }
   // 文案三态：键不存在 → undefined（跟随）；存在则 ''=移除，非空=自定义。
   // 用 `in` 判断键是否存在，不能靠 `||`（那会把 '' 吞掉）。
   for (const key of ['header', 'footer', 'coverKicker', 'pageNumber', 'pageCode', 'badge', 'prev', 'next'] as const) {
@@ -168,6 +184,7 @@ export function stateToOptions(s: StudioState): ApplyOptions {
     archetype: s.archetype || undefined,
     density: s.density || undefined,
     fontScale: s.fontScale,
+    fontSizes: s.fontSizes,
     header: s.header,
     footer: s.footer,
     coverKicker: s.coverKicker,
@@ -194,6 +211,10 @@ export function stateToCli(s: StudioState, input?: string, outDir = 'output'): s
   if (o.archetype) parts.push(`--archetype ${q(o.archetype)}`);
   if (o.density) parts.push(`--density ${q(o.density)}`);
   if (s.fontScale !== undefined && Math.abs(s.fontScale - 1) > 0.001) parts.push(`--font-scale ${s.fontScale}`);
+  if (s.fontSizes) {
+    const pairs = Object.entries(s.fontSizes).map(([k, v]) => `${k}=${v}`);
+    if (pairs.length) parts.push(`--font-size ${q(pairs.join(','))}`);
+  }
   // 文案三态：undefined 不写（跟随主题）；'' 写空串参数表示移除；非空写值
   for (const [flag, v] of [['--header', s.header], ['--footer', s.footer], ['--cover-kicker', s.coverKicker], ['--page-number', s.pageNumber], ['--page-code', s.pageCode], ['--badge', s.badge], ['--prev', s.prev], ['--next', s.next]] as const) {
     if (v === undefined) continue;
@@ -223,6 +244,8 @@ export function summarize(s: StudioState): string[] {
   if (s.archetype) bits.push(`版式 ${s.archetype}`);
   if (s.density) bits.push(`密度 ${s.density}`);
   if (s.fontScale !== undefined && Math.abs(s.fontScale - 1) > 0.001) bits.push(`字号 ${Math.round(s.fontScale * 100)}%`);
+  const partCount = s.fontSizes ? Object.keys(s.fontSizes).length : 0;
+  if (partCount) bits.push(`部件字号 ${partCount} 项`);
   const chromeBits: string[] = [];
   if (s.header !== undefined) chromeBits.push(s.header === '' ? '无页眉' : '页眉');
   if (s.footer !== undefined) chromeBits.push(s.footer === '' ? '无页脚' : '页脚');

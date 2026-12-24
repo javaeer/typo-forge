@@ -11,6 +11,7 @@ import { platformInfo } from './platforms/registry';
 import { editableBlocks } from './binding';
 import { rewriteBlock } from './rewrite';
 import { applyOverrides } from './design/override';
+import { typeSizes } from './design/type-parts';
 import { setPaperRoots } from './design/paper';
 import { listHostFonts } from './design/fonts';
 import { RATIO_PRESETS, PAPER_PRESETS, COLOR_SLOTS, ARCHETYPE_LABELS, DENSITY_LABELS } from './design/catalog';
@@ -473,6 +474,7 @@ export function createStudioServer(): StudioServer {
           },
           baseColors,
           themeColors: token.color,
+          fontSizes: typeSizes(docToken),
           frontmatter: ir.meta.frontmatter,
           bindings,
           chrome: docToken.chrome,

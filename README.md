@@ -195,6 +195,7 @@ node dist/cli.js studio [--port 4321]     # → http://localhost:4321
 | **纸张** | 8 类纹理 + 格宽/角度/透明度/纹理色/渐变两端/图片上传与铺法 | `--paper kind:k=v,...` |
 | **配色** | 六个色槽取色器（强调/背景/正文/次要/卡片面/描边）+ 回填主题色 | `--accent` `--bg` `--fg` `--muted` `--surface` `--border` |
 | **字体** | 宿主机字体枚举下拉（中文优先）+ 等宽字体 + 上传字体文件内嵌 + 全局字号滑块（60%–200%） | `--font` `--mono` `--font-file` `--font-scale` |
+| **各级字号** | 30 个生成物部件（标题/正文/引用/代码/表格/题注/页眉页脚/指令块/定义列表等）各自独立指定 px，留空跟随主题 | `--font-size 部件=px` |
 | **版式** | 5 种原型 × 5 档密度，运行时换骨架与呼吸感 | `--archetype` `--density` |
 | **页眉页脚** | 页眉 / 封面标识 / 页脚 / 页码 / 页脚编号 / 徽标 / 上一章 / 下一章八项，各自「跟随 / 移除 / 自定义」，跟随态直接显示生效值与来源（文档绑定或主题默认）；页码模板支持 `{n}` `{total}` 占位，编号支持 `{n}` | `--header` `--cover-kicker` `--footer` `--page-number` `--page-code` `--badge` `--prev` `--next` |
 | 主题 / 平台 / 品牌 | 主题下拉、16 平台、品牌资产 | `--theme` `--platform` `--brand` |
@@ -308,6 +309,15 @@ typoforge render post.md --font-scale 0.85     # 缩小到 85%
 ```
 
 `--font-scale` 取 `0.6..2.0`（默认 1，不传即逐字节不变）。它一次缩放整条字阶 —— 标题、正文、页眉页脚、页码、徽标、表格、指令块、脚注、代码块、题注全部同步，且保持字阶比例不塌；留白与行高不动，分页按新字号自动重算。估算与实绘共用同一份 `token.type.scale`，所见即所得。Studio 参数台「字体」区块的字号滑块（60%–200%）与它一一对应，等价命令里会带上 `--font-scale`。
+
+想只调某个部分、其它不动，用 `--font-size 部件=px`（可重复或逗号分隔，8–200px，优先级高于 `--font-scale`）：
+
+```bash
+typoforge render post.md --font-size body=36 --font-size table=24
+typoforge render post.md --font-size "body=36,h1=72,chrome=20"
+```
+
+30 个可独立控制的部件：`coverTitle` `coverNumber` `h1` `h2` `kicker`（标题）· `body` `quote` `inlineCode` `nestedList` `callout` `code`（正文）· `caption` `chrome` `nav` `badge` `footnote` `footnoteTitle`（辅助）· `table` `tableHead`（表格）· `statNum` `statUnit` `statLabel` `statNote` `quoteHero` `quoteCite` `stepsTitle` `stepsBody` `stepsMarker`（指令块）· `defTerm` `defBody`（定义列表）。Studio 参数台「各级字号」折叠区逐个列出，输入框留空即跟随主题，填 px 即单独覆盖。所有部件字号都由同一张 `typeSizes()` 表派生，估算高度与实绘 CSS 同源，改任一处分页都会跟着重算。
 
 ### 页眉页脚与封面标识（可移除、可自定义）
 

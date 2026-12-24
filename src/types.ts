@@ -226,6 +226,7 @@ export interface DesignToken {
     scale: number[];
     weight: number[];
     lineHeight: number;
+    sizes?: Record<string, number>;  // 各部分字号独立覆盖（px），缺省逐字节不变
   };
   space: { unit: number; cardPadding: number };
   radius: number;

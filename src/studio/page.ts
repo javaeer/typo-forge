@@ -3,6 +3,7 @@
 import { RATIO_PRESETS, PAPER_PRESETS, COLOR_SLOTS } from '../design/catalog';
 import { SUPPORT, supportSummary } from '../support';
 import { MD_SNIPPETS } from '../studio-options';
+import { FONT_SIZE_PARTS, FONT_SIZE_MIN, FONT_SIZE_MAX } from '../design/type-parts';
 import { MD_BLOCK_SNIPPETS } from '../blocks-edit';
 import { TEMPLATES, defaultTemplate } from '../templates';
 import { htmlToMdSource } from '../html2md';
@@ -45,6 +46,13 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
       </div>`
     )
     .join('');
+  // 各级字号：按 group 分组渲染，每个部件一个独立 px 输入框（留空=跟随主题/倍率）
+  const fsGroups = [...new Set(FONT_SIZE_PARTS.map((p) => p.group))];
+  const fontSizeRows = fsGroups.map((g) => `
+          <div class="fs-group">${g}</div>` + FONT_SIZE_PARTS.filter((p) => p.group === g)
+        .map((p) => `<div class="field"><label title="独立控制「${p.label}」字号（${FONT_SIZE_MIN}–${FONT_SIZE_MAX}px）">${p.label}</label>
+            <input type="text" class="fs-in" data-fs="${p.key}" placeholder="跟随" spellcheck="false"><span class="unit">px</span></div>`)
+        .join('')).join('');
   const fontOpts = () =>
     ['<option value="">跟随主题</option>']
       .concat(optgroup('中文字体', cfg.fonts.filter((f) => f.cjk).map((f) => ({ value: f.family, label: f.family }))))
@@ -147,6 +155,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .field .unit{font-size:10px;color:#666;width:22px;flex:none}
   .field input[type=range]{flex:1;min-width:0;accent-color:var(--accent);padding:0}
   .field .pct{width:42px;flex:none;text-align:right;font-size:11px;color:var(--dim);font-family:monospace}
+  .fs-group{font-size:10px;color:var(--accent);letter-spacing:1px;margin:10px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+  .fs-group:first-of-type{margin-top:2px}
+  .fs-in{font-family:monospace}
   .color-row{display:flex;align-items:center;gap:7px;margin-bottom:8px}
   .color-row>label{width:48px;flex:none;font-size:11px;color:var(--dim)}
   .color-row input[type=color]{width:28px;height:26px;padding:0;border:1px solid #444;background:none;flex:none;cursor:pointer}
@@ -378,6 +389,14 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
         </div>
       </details>
 
+      <details class="sec" id="secFontSize"><summary>各级字号<span class="badge" id="bdFontSize">跟随主题</span></summary>
+        <div class="sec-body">
+          <div class="note">每个部分可独立指定像素字号（${FONT_SIZE_MIN}–${FONT_SIZE_MAX}px），留空跟随主题/全局字号倍率；这里的覆盖优先级高于倍率与画幅。估算与实绘同源，分页自动重算。</div>
+          ${fontSizeRows}
+          <div class="row-btns"><button id="btnFontSizeClear">全部回到跟随</button></div>
+        </div>
+      </details>
+
       <details class="sec" id="secChrome" open><summary>页眉页脚<span class="badge" id="bdChrome">跟随主题</span></summary>
         <div class="sec-body">
           <div class="field chrome" data-slot="header"><label>页眉</label>
@@ -461,6 +480,10 @@ const md = $('md'), cards = $('cards'), statusEl = $('status'), outline = $('out
 const SNIPS = ${JSON.stringify(Object.fromEntries(MD_SNIPPETS.map((s) => [s.id, s.text])))};
 // 插入面板的 14 种块（§26.2）同样由服务端单一维护：模板自身合法性已被测试盯住
 const MD_BLOCKS = ${JSON.stringify(MD_BLOCK_SNIPPETS.map((s) => ({ id: s.id, label: s.label })))};
+// 各级字号的部件清单与边界由服务端单一维护（与 CLI / 估算 / 实绘同源）
+const FS_PARTS = ${JSON.stringify(FONT_SIZE_PARTS)};
+const FS_MIN = ${FONT_SIZE_MIN}, FS_MAX = ${FONT_SIZE_MAX};
+const FS_DEFAULT = {};
 // 富文本粘贴：把服务端那一份转换器的源码注进来（同一份实现，见 html2md.ts 的注释）
 ${htmlToMdSource()}
 ${draftScriptSource()}
@@ -470,7 +493,7 @@ let lastChrome = {}, lastBindings = {}, lastFmKeys = [];
 let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，避免卡片与状态栏错位
 
 const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '', paper: 'solid',
-            paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '', fontScale: 1,
+            paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '', fontScale: 1, fontSizes: {},
             header: undefined, footer: undefined, coverKicker: undefined,
             pageNumber: undefined, pageCode: undefined, badge: undefined, prev: undefined, next: undefined,
             file: '', panel: true, mode: 'fast', sourceFile: '', openedHash: '' };
@@ -542,6 +565,7 @@ function loadHash() {
     if (!S.paperOpts || typeof S.paperOpts !== 'object') S.paperOpts = {};
     if (!S.colors || typeof S.colors !== 'object') S.colors = {};
     if (typeof S.fontScale !== 'number' || !Number.isFinite(S.fontScale) || S.fontScale < 0.6 || S.fontScale > 2) S.fontScale = 1;
+    if (!S.fontSizes || typeof S.fontSizes !== 'object' || Array.isArray(S.fontSizes)) S.fontSizes = {};
     return true;
   } catch (e) { /* 静默：URL hash 恢复失败＝当成没有可恢复状态，走首屏模板 */ return false; }
 }
@@ -627,6 +651,11 @@ function syncControls() {
   const fsPct = Math.round((S.fontScale || 1) * 100);
   $('fontScale').value = fsPct;
   $('fontScaleVal').textContent = fsPct + '%';
+  document.querySelectorAll('.fs-in').forEach((el) => {
+    const k = el.getAttribute('data-fs');
+    el.value = S.fontSizes && S.fontSizes[k] !== undefined ? S.fontSizes[k] : '';
+    el.placeholder = FS_DEFAULT[k] !== undefined ? FS_DEFAULT[k] + 'px' : '跟随';
+  });
   // 文案三态 → (select mode, input text)
   const chromeSync = (key, modeId, textId) => {
     const v = S[key], mode = $(modeId), text = $(textId);
@@ -677,6 +706,8 @@ function updateBadges() {
   $('bdColor').textContent = n ? n + ' 项覆盖' : '跟随主题';
   const fsPct = Math.round((S.fontScale || 1) * 100);
   $('bdFont').textContent = (S.font ? S.font.slice(0, 18) : '跟随主题') + (fsPct !== 100 ? ' · 字号 ' + fsPct + '%' : '');
+  $('bdFontSize').textContent = Object.keys(S.fontSizes || {}).length
+    ? Object.keys(S.fontSizes).length + ' 项独立' : '跟随主题';
   $('bdRecipe').textContent = (S.archetype || '主题') + ' / ' + (S.density || '主题');
   // 徽章读 DOM 当前的选中态，不读 S[key]：自定义但还没输入时 S[key] 是 ''，
   // 从数据看和「移除」一样，但用户实际选的是自定义 —— 徽章必须反映 UI，不能反推。
@@ -710,6 +741,11 @@ async function preview() {
     if (!r.ok) throw new Error(d.error || '预览失败');
     baseColors = d.baseColors || baseColors;
     themeColors = d.themeColors || themeColors;
+    if (d.fontSizes) for (const p of FS_PARTS) if (d.fontSizes[p.key] !== undefined) FS_DEFAULT[p.key] = d.fontSizes[p.key];
+    document.querySelectorAll('.fs-in').forEach((el) => {
+      const k = el.getAttribute('data-fs');
+      if ((!S.fontSizes || S.fontSizes[k] === undefined) && FS_DEFAULT[k] !== undefined) el.placeholder = FS_DEFAULT[k] + 'px';
+    });
     lastCli = d.cli || '';
     $('cli').textContent = lastCli;
     renderCards(d);
@@ -1049,6 +1085,23 @@ $('fontScale').oninput = (e) => {
   touched();
 };
 $('btnFontScaleReset').onclick = () => { S.fontScale = 1; syncControls(); touched(); };
+document.querySelectorAll('.fs-in').forEach((el) => {
+  const k = el.getAttribute('data-fs');
+  const read = () => {
+    const raw = el.value.trim();
+    if (!raw) { delete S.fontSizes[k]; touched(); return; }
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < FS_MIN || n > FS_MAX) {
+      setStatus('字号须为 ' + FS_MIN + '–' + FS_MAX + ' 的整数 px', true);
+      return;
+    }
+    S.fontSizes[k] = n;
+    touched();
+  };
+  el.onchange = read;
+  el.oninput = () => { if (!el.value.trim()) read(); };
+});
+$('btnFontSizeClear').onclick = () => { S.fontSizes = {}; syncControls(); touched(); };
 $('archetype').onchange = (e) => { S.archetype = e.target.value; touched(); };
 $('density').onchange = (e) => { S.density = e.target.value; touched(); };
 // 文案三态：mode 决定 undefined / '' / 自定义；自定义时以输入框为准。
@@ -1077,7 +1130,7 @@ chromeBind('prev', 'prevMode', 'prevText');
 chromeBind('next', 'nextMode', 'nextText');
 $('btnReset').onclick = () => {
   S.ratio = ''; S.size = ''; S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
-  S.font = ''; S.mono = ''; S.fontFiles = []; S.archetype = ''; S.density = ''; S.brand = ''; S.fontScale = 1;
+  S.font = ''; S.mono = ''; S.fontFiles = []; S.archetype = ''; S.density = ''; S.brand = ''; S.fontScale = 1; S.fontSizes = {};
   S.header = undefined; S.footer = undefined; S.coverKicker = undefined;
   S.pageNumber = undefined; S.pageCode = undefined; S.badge = undefined; S.prev = undefined; S.next = undefined;
   syncControls(); touched(); toast('已回到主题默认');

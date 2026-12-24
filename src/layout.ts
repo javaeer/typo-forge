@@ -3,6 +3,7 @@ import { Block, DesignToken, LayoutPlan, LayoutSlot, StatParts, ListItem } from 
 import { Plugin, applyVariantPlugins } from './plugin';
 import { chartHeight } from './chart/render';
 import { textWidthCoarse, titleScaleFor, charWidthCoarse } from './metrics';
+import { typeSizes } from './design/type-parts';
 
 /**
  * A1-3：单块溢出是可诊断的硬错误，不是"塞进页面被页脚裁掉"的静默事故。
@@ -81,48 +82,48 @@ export function splitStat(value: string): StatParts {
 }
 
 export function statMetrics(token: DesignToken) {
-  const [small, , body, , , title] = token.type.scale;
+  const z = typeSizes(token);
   return {
-    numSize: Math.round(title * 1.35), unitSize: Math.round(title * 0.55),
-    labelSize: body, noteSize: small,
+    numSize: z.statNum, unitSize: z.statUnit,
+    labelSize: z.statLabel, noteSize: z.statNote,
     padTop: 20, gapTop: 20, gapNote: 10,
     numLH: 1.05, labelLH: 1.55, noteLH: 1.6,
   };
 }
 
 export function quoteMetrics(token: DesignToken) {
-  const [small, , body] = token.type.scale;
+  const z = typeSizes(token);
   return {
-    size: Math.round(body * 1.55), lh: 1.5,
-    citeSize: body, citeGap: 28, smallSize: small, padTop: 8,
+    size: z.quoteHero, lh: 1.5,
+    citeSize: z.quoteCite, citeGap: 28, smallSize: z.statNote, padTop: 8,
   };
 }
 
 export function stepsMetrics(token: DesignToken) {
-  const [small, , body] = token.type.scale;
+  const z = typeSizes(token);
   return {
-    size: body, lh: token.type.lineHeight,
-    marker: 36, markerSize: small, gap: 26, titleGap: 20, titleSize: Math.round(body * 0.8),
+    size: z.stepsBody, lh: token.type.lineHeight,
+    marker: 36, markerSize: z.stepsMarker, gap: 26, titleGap: 20, titleSize: z.stepsTitle,
   };
 }
 
 // 定义列表 / 文末注的度量：估算与实绘同源（§24 批次 C）
 export function defMetrics(token: DesignToken) {
-  const [small, , body, heading] = token.type.scale;
+  const z = typeSizes(token);
   return {
-    termSize: body, defSize: Math.round(body * 0.94), noteSize: small,
+    termSize: z.defTerm, defSize: z.defBody, noteSize: z.footnote,
     lh: token.type.lineHeight, indent: 28,
     gap: 8, itemGap: 18, noteGap: 8,
-    noteTitleH: Math.round(heading * 0.62) * 1.4,
+    noteTitleH: z.footnoteTitle * 1.4,
   };
 }
 
 // 表格度量：估算与实绘的唯一真源（renderer 按此写 CSS，这里按此累加高度）
 export function tableMetrics(token: DesignToken) {
-  const [small, , body] = token.type.scale;
+  const z = typeSizes(token);
   return {
-    size: Math.round(body * 0.86),      // 表格字号比正文略小：表格本来就密
-    headSize: Math.round(small * 1.05),
+    size: z.table,                      // 表格字号比正文略小：表格本来就密
+    headSize: z.tableHead,
     padX: 14, padY: 12, lh: 1.5,
     borderW: 1,
   };
@@ -230,8 +231,7 @@ export function wrapLines(text: string, size: number, contentW: number): number 
 
 /** C1：封面标题度量（估算与实绘唯一真源）—— 基准字号统一取 scale[4]，不再与 scale[5] 打架 */
 export function coverTitleMetrics(token: DesignToken): { titleSize: number; contentW: number } {
-  const [, , , , title] = token.type.scale;
-  return { titleSize: title, contentW: token.canvas.width - token.space.cardPadding * 2 };
+  return { titleSize: typeSizes(token).coverTitle, contentW: token.canvas.width - token.space.cardPadding * 2 };
 }
 
 /** C2：段落里的 <br> 必须分段估行；无 <br> 时与 wrapLines 逐字等价（默认路径不变） */
@@ -350,7 +350,9 @@ export function slotGap(token: DesignToken): number {
  */
 export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: DesignToken, plugins: Plugin[] = []): number {
   const { block, variant } = slot;
-  const [small, , body, heading, title] = token.type.scale;
+  const z = typeSizes(token);
+  const captionSize = z.caption;
+  const bodySize = z.body;
   const pad = token.space.cardPadding;
   const cw = token.canvas.width - pad * 2;
   const gap = slotGap(token);
@@ -369,8 +371,8 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
     // figcaption 的宽度受图盒约束（figure 与 img 同宽），字号 small、行高 1.6、上边距 16，
     // 与 renderer/html.ts 的 .img-slot figcaption 同一组数。长题注以前只算一行，
     // 实绘折成多行后就侵入后续内容/页脚——这是内容被裁掉的前兆。
-    const capLines = block.text ? wrapLines(block.text, small, box.width) : 0;
-    const cap = capLines ? capLines * small * 1.6 + 16 : 0;
+    const capLines = block.text ? wrapLines(block.text, captionSize, box.width) : 0;
+    const cap = capLines ? capLines * captionSize * 1.6 + 16 : 0;
     return box.height + cap + gap;
   }
   // 指令块：三处高度全部由 metrics 推出，改字号只改一处
@@ -427,7 +429,7 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
   switch (variant) {
     case 'cover': {
       // kicker（正文长 + 28 下边距）+ 标题 + 装饰块（上边距 48 + 6 高）
-      const kicker = body * 1.4 + 28;
+      const kicker = z.kicker * 1.4 + 28;
       const rule = 48 + 6;
       // A2-2：长标题确定性降档，估算与渲染共用 titleScaleFor + coverTitleMetrics（同源 scale[4]）。
       // scale=1（1-2 行）时完全走旧路径，字节不变；仅长标题降档。
@@ -440,7 +442,7 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
     }
     case 'section':
       // h2 行高 1.4，无内外边距（装饰线用 border-left，不占高度）
-      return lines(block.text, heading) * heading * 1.4 + gap;
+      return lines(block.text, z.h2) * z.h2 * 1.4 + gap;
     case 'table': {
       // 表格高度：表头 + 各行；每行按「该行最挤的格子折成几行」算
       if (!block.table) return 120;
@@ -464,7 +466,7 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
         // 与 splitBlock 共用 listItemHeight：拆页时切在哪里，估算就得算到哪
         return list.reduce((s2, it) => s2 + listItemHeight(it, token), 0) + gap;
       }
-      return (block.items?.length || 1) * (body * token.type.lineHeight + 18) + gap;
+      return (block.items?.length || 1) * (bodySize * token.type.lineHeight + 18) + gap;
     }
     case 'quote-nest': {
       // 引用容器：左边条 8px + 左内边距 36px = 吃掉 44px 可用宽度，
@@ -477,39 +479,39 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
       return 32 + innerH + gap;   // 32 = blockquote 上下各 16 内边距
     }
     case 'pull-quote': {
-      // blockquote：字号 body+2、上下各 16 padding；C6 行高取 token.type.lineHeight（与实绘 CSS 同源）
-      const n = block.text.split('\n').reduce((s2, l) => s2 + blockLineCount(l, body + 2, cw - 36), 0);
-      return Math.max(1, n) * (body + 2) * token.type.lineHeight + 32 + gap;
+      // blockquote：字号 z.quote（默认 body+2）、上下各 16 padding；C6 行高取 token.type.lineHeight（与实绘 CSS 同源）
+      const n = block.text.split('\n').reduce((s2, l) => s2 + blockLineCount(l, z.quote, cw - 36), 0);
+      return Math.max(1, n) * z.quote * token.type.lineHeight + 32 + gap;
     }
     case 'code-block': {
-      // pre：上下各 36 内边距，标签字号 × 1.6 行高；C5 按视觉行（pre-wrap 折行）估高
-      const n = codeVisualLines(block.text, small, cw - 72).length;
+      // pre：上下各 36 内边距，代码字号 × 1.6 行高；C5 按视觉行（pre-wrap 折行）估高
+      const n = codeVisualLines(block.text, z.code, cw - 72).length;
       // A3-1：续页"代码续"标记高度（与渲染 CSS 同源，只在续块出现）
-      const cont = block.codeContinued ? Math.round(small * 1.4 + 8) : 0;
-      return n * small * 1.6 + 72 + cont + gap;
+      const cont = block.codeContinued ? Math.round(z.code * 1.4 + 8) : 0;
+      return n * z.code * 1.6 + 72 + cont + gap;
     }
     case 'divider':
       // 一条 2px 线 + 上下各 24 外边距
       return 2 + 48 + gap;
     case 'callout': {
       // 32 内边距 ×2 + 6 顶部强调线；段落内 <br> 分段估行
-      const n = blockLineCount(block.text, body, cw);
-      return n * body * token.type.lineHeight + 64 + 6 + gap;
+      const n = blockLineCount(block.text, z.callout, cw);
+      return n * z.callout * token.type.lineHeight + 64 + 6 + gap;
     }
     default: {
       // 正文：行数按像素宽折，只用行数 × 行高，不再预扣任何画布内边距；
       // C2：<br> 分段求和（多行短标签不再被按总宽估成 1 行）
-      return blockLineCount(block.text, body, cw) * body * token.type.lineHeight + gap;
+      return blockLineCount(block.text, bodySize, cw) * bodySize * token.type.lineHeight + gap;
     }
   }
 }
 
 /** 单项列表高度（估算与跨页拆分共用同一把尺） */
 export function listItemHeight(it: ListItem, token: DesignToken): number {
-  const [, , body] = token.type.scale;
+  const z = typeSizes(token);
   const cw = token.canvas.width - token.space.cardPadding * 2;
   const w = cw - LIST_INDENT * it.depth - 64;
-  const size = it.depth > 0 ? body * 0.94 : body;
+  const size = it.depth > 0 ? z.nestedList : z.body;
   return Math.max(1, wrapLines(it.text, size, w)) * size * token.type.lineHeight + 18;
 }
 
@@ -528,7 +530,7 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number, plugi
   // 句子边界优先取中英文句末标点，拆不出句子再按码点切，保证任何正文块都能安全跨页，
   // 而不是整块塞进一页被页脚裁掉。默认文档段落都装得下，不会走这里。
   if (block.type === 'paragraph' && !block.image && !block.table) {
-    const [, , body] = token.type.scale;
+    const body = typeSizes(token).body;
     const lineH = token.type.lineHeight;
     // C4：用 HTML 安全切点，不再对已渲染 HTML 直接正则切（会腰斩标签/属性/实体）
     const cuts = safeSentenceCuts(block.text);
@@ -587,7 +589,7 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number, plugi
   // A3-1：超长代码块按「代码行」拆分，保留每行原样（含缩进），续页标记由渲染层显示。
   // 只在代码行数足够且两边各留至少 2 行时拆；拆不开则由 A1-3 明确拒绝。
   if (block.type === 'code' && block.text) {
-    const small = token.type.scale[0];
+    const small = typeSizes(token).code;
     // C5：按视觉行（pre-wrap 折行后的行）拆，长行也能切在视觉行边界
     const vis = codeVisualLines(block.text, small, cw - 72);
     if (vis.length >= 4) {
@@ -705,7 +707,7 @@ export function splitBlock(block: Block, token: DesignToken, maxH: number, plugi
  * 表现就是「第 2 页只有一句话」。估算偏保守不算错，但它必须**有出处**。
  */
 export function footerMetrics(token: DesignToken) {
-  const s = token.type.scale[0];
+  const s = typeSizes(token).chrome;
   return {
     /** 页眉基线：安全区一半再上提 1px */
     chromeTop: Math.round(token.space.cardPadding / 2) - 1,
@@ -724,7 +726,7 @@ export function contentUsableHeight(token: DesignToken): number {
   const f = footerMetrics(token);
   const footerTop = token.canvas.height - f.footerBottom - f.height;
   // C9：有上一章/下一章导航行时扣掉 .fm-nav 占位（与 renderer 的 navCSS 同源）
-  const nav = hasChapterNav(token) ? Math.round(token.type.scale[0] * 1.6) + 12 : 0;
+  const nav = hasChapterNav(token) ? Math.round(typeSizes(token).nav * 1.6) + 12 : 0;
   return Math.max(200, Math.round(footerTop - token.space.cardPadding - 24 - nav));
 }
 

@@ -74,9 +74,9 @@ for p in xhs wechat x pdf; do
   if [ "$ha" = "$hb" ]; then ok "$p 双次渲染字节一致 ($ha)"; else echo "  ✗ $p 哈希不一致"; exit 1; fi
 done
 
-info "7/30 参数台（画幅/纸张/配色/版式/字号）"
+info "7/30 参数台（画幅/纸张/配色/版式/字号/各级字号）"
 # 同一套覆盖参数渲染两次：Studio 面板上的每一项都必须可复现
-PARAMS=(--ratio 16:9 --paper "grid:size=48" --accent "#1E6F9F" --archetype swiss --density compact --font-scale 1.2)
+PARAMS=(--ratio 16:9 --paper "grid:size=48" --accent "#1E6F9F" --archetype swiss --density compact --font-scale 1.2 --font-size "body=36,table=24")
 node dist/cli.js render examples/demo.md --platform xhs "${PARAMS[@]}" -o .verify/param-a >/dev/null 2>&1
 node dist/cli.js render examples/demo.md --platform xhs "${PARAMS[@]}" -o .verify/param-b >/dev/null 2>&1
 pa=$(hash_dir .verify/param-a); pb=$(hash_dir .verify/param-b)
@@ -103,6 +103,11 @@ const { createStudioServer } = require("./dist/studio");
 })();
 '
 ok "Studio 参数台接口全通"
+if node --test tests/v251-font-parts.test.mjs >/dev/null 2>&1; then
+  ok "各部分字号独立控制（30 部件 / 单部件互不干扰 / 估算实绘同源 / 优先级 / Studio⇄CLI）"
+else
+  echo "  ✗ 各部分字号测试失败，跑 node --test tests/v251-font-parts.test.mjs 看详情"; exit 1
+fi
 if node --test tests/v251-font-scale.test.mjs >/dev/null 2>&1; then
   ok "全局字号倍率专项（默认零影响 / 全字号同源 / 正交可复现 / 边界非法值 / Studio⇄CLI）"
 else

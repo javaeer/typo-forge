@@ -12,6 +12,7 @@ import { assetDirs, resolveAsset, searchedHint } from './paths';
 import { fontManifest, missingChars } from './design/subsets';
 import { supportLines } from './support';
 import { ARCHETYPE_IDS, DENSITY_IDS } from './design/recipe';
+import { parseFontSizeArgs, FONT_SIZE_KEYS } from './design/type-parts';
 import { runGeneralRules } from './check/rules';
 
 const args = process.argv.slice(2);
@@ -58,6 +59,7 @@ function overrideArgs() {
     archetype: has('--archetype') ? arg('--archetype', '') : undefined,
     density: has('--density') ? arg('--density', '') : undefined,
     fontScale: has('--font-scale') ? Number(arg('--font-scale', '')) : undefined,
+    fontSizes: parseFontSizeArgs(argAll('--font-size')),
     header: has('--header') ? arg('--header', '') : undefined,
     footer: has('--footer') ? arg('--footer', '') : undefined,
     coverKicker: has('--cover-kicker') ? arg('--cover-kicker', '') : undefined,
@@ -110,6 +112,8 @@ async function main() {
   --archetype  ${ARCHETYPE_IDS.join(' | ')}
   --density    ${DENSITY_IDS.join(' | ')}
   --font-scale 全局字号倍率 0.6..2.0（默认 1；只缩放字阶，不改留白/行高）
+  --font-size 单部件字号覆盖 部件=px（可重复/逗号分隔），优先级高于 --font-scale
+              部件：${FONT_SIZE_KEYS.join(' ')}
 
 页眉页脚与封面标识（留空值 = 移除该文案）:
   --header        页眉左侧文案（如 "ACME / 内部"），传空字符串则移除

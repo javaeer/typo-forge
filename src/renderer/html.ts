@@ -5,6 +5,7 @@ import { chartToSVG, chartHeight } from '../chart/render';
 import { defaultRecipe, densityMultiplier } from '../design/recipe';
 import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, tableColRatios, defMetrics, decideVariant, footerMetrics, contentUsableHeight, coverTitleMetrics } from '../layout';
 import { titleScaleFor } from '../metrics';
+import { typeSizes } from '../design/type-parts';
 import { paperCSS } from '../design/paper';
 import { fontStack } from '../design/fonts';
 
@@ -217,9 +218,10 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
 function ornamentOverride(recipe: LayoutRecipe, token: DesignToken): string {
   const { headingRule, ruleWeight, coverMark, listMarker, corner } = recipe.ornament;
   const A = token.color.accent;
-  const s = token.type.scale[0];
-  const b = token.type.scale[2];
-  const title = token.type.scale[5];
+  const z = typeSizes(token);
+  const s = z.chrome;
+  const b = z.body;
+  const title = z.coverNumber;
   const parts: string[] = [];
 
   // 密度档：行高与段距是 CSS 字面量（字阶/内边距已由 override 层缩放），只能用覆盖规则表达
@@ -363,7 +365,12 @@ function navHTMLOf(token: DesignToken): string {
 
 function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): string {
   const hasImage = flat.some((x) => x.variant === 'image');
-  const [s, , b, h, title] = token.type.scale.map((n) => Math.round(n * scale));
+  const z = typeSizes(token);
+  const px0 = (n: number) => Math.round(n * scale);
+  const s = px0(z.chrome);
+  const b = px0(z.body);
+  const h = px0(z.h2);
+  const title = px0(z.h1);
   // 页眉/页脚跟着安全区走：默认 cardPadding=90 时恰好是 44 / 40（老基线逐字节不变），
   // 换窄画幅时自动收进，避免页眉压在正文上。
   const { chromeTop, footerBottom } = footerMetrics(token);
@@ -464,7 +471,7 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
     .content sub { bottom:-.22em; }`);
   // A3-1：代码续页标记（只在续块出现，默认路径一个字节不多）
   if (hasCodeCont) mdBits.push(`
-    .code-cont { font-family:${sansStack}; font-size:${px(s)}px; color:${token.color.accent};
+    .code-cont { font-family:${sansStack}; font-size:${px(z.code)}px; color:${token.color.accent};
       font-weight:700; letter-spacing:2px; margin-bottom:${Math.round(8 * scale)}px; }`);
   if (hasNested) mdBits.push(`
     .num-list .num-list, .bul-list .bul-list, .num-list .bul-list, .bul-list .num-list { margin-top:${Math.round(10 * scale)}px; }
@@ -472,7 +479,7 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
     .bul-list li .num-list, .bul-list li .bul-list { padding-left:${Math.round(40 * scale)}px; }
     /* 子级字号收一档：只靠缩进区分层级在卡片上太弱 */
     .num-list li .num-list li, .bul-list li .bul-list li,
-    .num-list li .bul-list li, .bul-list li .num-list li { font-size:${Math.round(b * 0.94)}px; }
+    .num-list li .bul-list li, .bul-list li .num-list li { font-size:${px(z.nestedList)}px; }
     .task { display:inline-block; width:1.4em; color:${token.color.accent}; font-family:${sansStack}; }`);
   // 多段引用：段间要有呼吸，否则两段挤成一块
   if (flat.some((x) => x.variant === 'pull-quote' && x.block.text.includes('\n'))) mdBits.push(`
@@ -497,11 +504,11 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
   const mdCSS = mdBits.join('');
   const navHTML = navHTMLOf(token);
   const navCSS = navHTML
-    ? `\n    .fm-nav { position:absolute; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px; bottom:${footerBottom + 38}px; display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted}; font-family:${sansStack}; }`
+    ? `\n    .fm-nav { position:absolute; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px; bottom:${footerBottom + 38}px; display:flex; justify-content:space-between; font-size:${px0(z.nav)}px; color:${token.color.muted}; font-family:${sansStack}; }`
     : '';
   const badgeRaw = token.chrome.badge;
   const badgeCSS = badgeRaw !== undefined && badgeRaw !== ''
-    ? `\n    .fm-badge { display:inline-block; margin-left:12px; padding:2px 10px; border:1px solid ${token.color.accent}; border-radius:${token.radius}px; font-size:${s}px; }`
+    ? `\n    .fm-badge { display:inline-block; margin-left:12px; padding:2px 10px; border:1px solid ${token.color.accent}; border-radius:${token.radius}px; font-size:${px0(z.badge)}px; }`
     : '';
   return `${fontFace}
     * { margin:0; padding:0; box-sizing:border-box; }
@@ -518,14 +525,14 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
     .content { min-height:${contentUsableHeight(token)}px; }
     .slot { margin-bottom:${Math.round(token.space.unit * 3.5 * scale)}px; }
     h1 { font-size:${title}px; font-weight:700; line-height:1.35; letter-spacing:1px; }
-    .kicker { font-family:${sansStack}; font-size:${b}px; color:${token.color.accent};
+    .kicker { font-family:${sansStack}; font-size:${px0(z.kicker)}px; color:${token.color.accent};
       font-weight:700; margin-bottom:28px; letter-spacing:3px; }
     .cover-rule { width:120px; height:6px; background:${token.color.accent}; margin-top:48px; }
     h2 { font-size:${h}px; font-weight:700; line-height:1.4; padding-left:24px;
       border-left:8px solid ${token.color.accent}; }
     p { font-size:${b}px; line-height:${token.type.lineHeight}; color:${token.color.fg}; }
     strong { color:${token.color.accent}; font-weight:700; }
-    code.inline { font-family:${monoStack}; font-size:${b - 3}px;
+    code.inline { font-family:${monoStack}; font-size:${px0(z.inlineCode)}px;
       background:${token.color.surface}; padding:2px 8px; border-radius:${token.radius}px; }
     .num-list,.bul-list { list-style:none; counter-reset:n; }
     .num-list li, .bul-list li { font-size:${b}px; line-height:${token.type.lineHeight};
@@ -534,23 +541,23 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
     .num-list li::before { content:counter(n,decimal-leading-zero); position:absolute; left:0; top:2px;
       color:${token.color.accent}; font-weight:700; font-family:${sansStack}; font-size:${b}px; }
     .bul-list li::before { content:"—"; position:absolute; left:4px; color:${token.color.accent}; font-weight:700; }
-    blockquote { font-size:${b + 2}px; line-height:${token.type.lineHeight}; color:${token.color.fg};
+    blockquote { font-size:${px0(z.quote)}px; line-height:${token.type.lineHeight}; color:${token.color.fg};
       border-left:8px solid ${token.color.accent}; padding:16px 0 16px 36px; font-style:italic; }
     pre { background:${token.color.fg}; color:${token.color.bg}; padding:${Math.round(36 * scale)}px;
-      border-radius:${token.radius}px; font-size:${s}px; line-height:1.6; overflow:hidden;
+      border-radius:${token.radius}px; font-size:${px0(z.code)}px; line-height:1.6; overflow:hidden;
       font-family:${monoStack}; white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere; }
     /* UA 样式表给 code 单独写了 font-family:monospace，会盖掉 pre 上的字体栈，
        于是代码块里的中文换成系统字体 —— 屏蔽 CJK 后直接变豆腐块。必须显式继承。 */
     pre code { font-family:inherit; }
     .callout { background:${token.color.surface}; border:1px solid ${token.color.border};
       border-top:6px solid ${token.color.accent}; padding:${Math.round(32 * scale)}px;
-      font-size:${b}px; line-height:${token.type.lineHeight}; border-radius:${token.radius}px; }
+      font-size:${px0(z.callout)}px; line-height:${token.type.lineHeight}; border-radius:${token.radius}px; }
     .divider { border:none; border-top:2px solid ${token.color.border}; margin:24px 0; }
     .chart-slot svg { display:block; width:100%; height:auto; }${hasImage ? `
     .img-slot figure { margin:0; }
     .img-slot img { display:block; max-width:100%; height:auto; border-radius:${token.radius}px;
       background:${token.color.surface}; object-fit:contain; }
-    .img-slot figcaption { margin-top:${Math.round(16 * scale)}px; font-size:${s}px; line-height:1.6;
+    .img-slot figcaption { margin-top:${Math.round(16 * scale)}px; font-size:${px0(z.caption)}px; line-height:1.6;
       color:${token.color.muted}; letter-spacing:.3px; border-left:3px solid ${token.color.accent}; padding-left:12px; }` : ''}${dirCSS}${mdCSS}
     .footer { position:absolute; bottom:${footerBottom}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};

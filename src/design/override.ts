@@ -6,6 +6,7 @@ import { fontFaceFromFiles, findFontFiles, listHostFonts } from './fonts';
 import { hexToOklch, derivePalette, isHex } from './color';
 import { RATIO_PRESETS, ratioPreset } from './catalog';
 import { deriveRecipe, densityMultiplier, DENSITY } from './recipe';
+import { FONT_SIZE_KEYS, FONT_SIZE_MIN, FONT_SIZE_MAX } from './type-parts';
 
 export interface ApplyOptions {
   ratio?: string;
@@ -39,6 +40,8 @@ export interface ApplyOptions {
   next?: string;
   // 全局字号倍率 0.6..2.0；1 = 跟随主题（默认，零影响）。只缩放字阶，不改留白/行高
   fontScale?: number;
+  // 各部件字号独立覆盖（px），优先级高于 fontScale；缺省逐字节不变
+  fontSizes?: Record<string, number>;
   // S1：字体文件（fontFiles）的允许根目录。Studio 传 [工作根]；CLI 不传（本机任意字体是正当能力）
   assetRoots?: string[];
 }
@@ -79,7 +82,7 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
   const token: DesignToken = {
     ...base,
     color: { ...base.color },
-    type: { ...base.type, scale: [...base.type.scale] },
+    type: { ...base.type, scale: [...base.type.scale], ...(base.type.sizes ? { sizes: { ...base.type.sizes } } : {}) },
     space: { ...base.space },
     canvas: { ...base.canvas },
     chrome: { ...base.chrome },
@@ -137,6 +140,22 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
       token.type.scale = token.type.scale.map((n) => Math.max(1, Math.round(n * f)));
       notes.push(`字号倍率：×${f.toFixed(2)}`);
     }
+  }
+
+  // ②''' 各部件字号独立覆盖（px）：优先级高于 fontScale，估算(layout)与实绘(html)同源
+  if (o.fontSizes && Object.keys(o.fontSizes).length) {
+    const sizes: Record<string, number> = { ...(token.type.sizes || {}) };
+    const applied: string[] = [];
+    for (const [k, v] of Object.entries(o.fontSizes)) {
+      if (!FONT_SIZE_KEYS.includes(k)) throw new Error(`未知字号部件：${k}`);
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < FONT_SIZE_MIN || v > FONT_SIZE_MAX) {
+        throw new Error(`字号部件 ${k} 须在 ${FONT_SIZE_MIN}..${FONT_SIZE_MAX}px 之间（收到 ${v}）`);
+      }
+      sizes[k] = Math.round(v);
+      applied.push(`${k}=${sizes[k]}`);
+    }
+    token.type.sizes = sizes;
+    notes.push(`部件字号：${applied.join(' ')}`);
   }
 
   // ③ 配色
