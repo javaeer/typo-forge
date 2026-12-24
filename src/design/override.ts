@@ -37,6 +37,8 @@ export interface ApplyOptions {
   badge?: string;
   prev?: string;
   next?: string;
+  // 全局字号倍率 0.6..2.0；1 = 跟随主题（默认，零影响）。只缩放字阶，不改留白/行高
+  fontScale?: number;
   // S1：字体文件（fontFiles）的允许根目录。Studio 传 [工作根]；CLI 不传（本机任意字体是正当能力）
   assetRoots?: string[];
 }
@@ -122,6 +124,19 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
       token.space.cardPadding = Math.round(token.space.cardPadding * m.cardPaddingMul);
     }
     // 行高与段距是 CSS 字面量，交给渲染层按 recipe.density 追加覆盖
+  }
+
+  // ②'' 全局字号倍率：一次作用于整条字阶，估算(layout)与实绘(html)同源。
+  // 与画幅/密度正交连乘，但不改动 ①/②' 既有取整顺序 —— 已有组合输出逐字节不变。
+  if (o.fontScale !== undefined) {
+    const f = o.fontScale;
+    if (typeof f !== 'number' || !Number.isFinite(f) || f < 0.6 || f > 2.0) {
+      throw new Error(`--font-scale 须在 0.6..2.0 之间（收到 ${f}）`);
+    }
+    if (Math.abs(f - 1) > 0.001) {
+      token.type.scale = token.type.scale.map((n) => Math.max(1, Math.round(n * f)));
+      notes.push(`字号倍率：×${f.toFixed(2)}`);
+    }
   }
 
   // ③ 配色

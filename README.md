@@ -194,7 +194,7 @@ node dist/cli.js studio [--port 4321]     # → http://localhost:4321
 | **画幅** | 14 种比例（竖/横/方/纸张开本/超宽）+ 任意像素精确尺寸 | `--ratio` `--size` |
 | **纸张** | 8 类纹理 + 格宽/角度/透明度/纹理色/渐变两端/图片上传与铺法 | `--paper kind:k=v,...` |
 | **配色** | 六个色槽取色器（强调/背景/正文/次要/卡片面/描边）+ 回填主题色 | `--accent` `--bg` `--fg` `--muted` `--surface` `--border` |
-| **字体** | 宿主机字体枚举下拉（中文优先）+ 等宽字体 + 上传字体文件内嵌 | `--font` `--mono` `--font-file` |
+| **字体** | 宿主机字体枚举下拉（中文优先）+ 等宽字体 + 上传字体文件内嵌 + 全局字号滑块（60%–200%） | `--font` `--mono` `--font-file` `--font-scale` |
 | **版式** | 5 种原型 × 5 档密度，运行时换骨架与呼吸感 | `--archetype` `--density` |
 | **页眉页脚** | 页眉 / 封面标识 / 页脚 / 页码 / 页脚编号 / 徽标 / 上一章 / 下一章八项，各自「跟随 / 移除 / 自定义」，跟随态直接显示生效值与来源（文档绑定或主题默认）；页码模板支持 `{n}` `{total}` 占位，编号支持 `{n}` | `--header` `--cover-kicker` `--footer` `--page-number` `--page-code` `--badge` `--prev` `--next` |
 | 主题 / 平台 / 品牌 | 主题下拉、16 平台、品牌资产 | `--theme` `--platform` `--brand` |
@@ -299,6 +299,15 @@ typoforge render post.md --archetype swiss --density compact
 ```
 
 原型：`editorial`（粗左线）`swiss`（12 栏 + 数字封面）`minimal`（无页眉页脚）`bold`（下划线标题）`brutalist`（切角 + 侧栏页码）；密度：`compact` `normal` `relaxed` `spacious` `airy`。原型改的是 DOM 装饰结构（不是换色），密度改的是行高 / 段距 / 字阶 / 内边距 —— 只给密度也会真的变，不会出现「下拉框点了没反应」。
+
+### 全局字号（只调字，不动留白与行高）
+
+```bash
+typoforge render post.md --font-scale 1.2      # 所有文字放大 20%
+typoforge render post.md --font-scale 0.85     # 缩小到 85%
+```
+
+`--font-scale` 取 `0.6..2.0`（默认 1，不传即逐字节不变）。它一次缩放整条字阶 —— 标题、正文、页眉页脚、页码、徽标、表格、指令块、脚注、代码块、题注全部同步，且保持字阶比例不塌；留白与行高不动，分页按新字号自动重算。估算与实绘共用同一份 `token.type.scale`，所见即所得。Studio 参数台「字体」区块的字号滑块（60%–200%）与它一一对应，等价命令里会带上 `--font-scale`。
 
 ### 页眉页脚与封面标识（可移除、可自定义）
 

@@ -145,6 +145,8 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .field.chrome.custom .resolved{display:none}
   .field.chrome.custom input[type=text]{display:block}
   .field .unit{font-size:10px;color:#666;width:22px;flex:none}
+  .field input[type=range]{flex:1;min-width:0;accent-color:var(--accent);padding:0}
+  .field .pct{width:42px;flex:none;text-align:right;font-size:11px;color:var(--dim);font-family:monospace}
   .color-row{display:flex;align-items:center;gap:7px;margin-bottom:8px}
   .color-row>label{width:48px;flex:none;font-size:11px;color:var(--dim)}
   .color-row input[type=color]{width:28px;height:26px;padding:0;border:1px solid #444;background:none;flex:none;cursor:pointer}
@@ -362,7 +364,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
           <div class="field"><label>字体文件</label><input type="text" id="fontFiles" placeholder="可选：./x.ttf，逗号分隔" spellcheck="false"></div>
           <div class="row-btns"><button id="fUpload">上传字体文件</button></div>
           <input type="file" id="fFile" accept=".ttf,.otf,.ttc,.woff,.woff2" class="hide">
-          <div class="note">选了宿主机字体后会自动 base64 内嵌 @font-face，换机器不掉字、排版不变。</div>
+          <div class="field"><label>字号</label><input type="range" id="fontScale" min="60" max="200" step="5" value="100"><span class="pct" id="fontScaleVal">100%</span></div>
+          <div class="row-btns"><button id="btnFontScaleReset">字号回到 100%</button></div>
+          <div class="note">选了宿主机字体后会自动 base64 内嵌 @font-face，换机器不掉字、排版不变。字号一次缩放全部文字（标题/正文/页眉页脚/表格/脚注），不改留白与行高；分页自动重算。</div>
         </div>
       </details>
 
@@ -466,7 +470,7 @@ let lastChrome = {}, lastBindings = {}, lastFmKeys = [];
 let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，避免卡片与状态栏错位
 
 const S = { theme: 'editorial', platform: 'xhs', brand: '', ratio: '', size: '', paper: 'solid',
-            paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '',
+            paperOpts: {}, colors: {}, font: '', mono: '', fontFiles: [], archetype: '', density: '', fontScale: 1,
             header: undefined, footer: undefined, coverKicker: undefined,
             pageNumber: undefined, pageCode: undefined, badge: undefined, prev: undefined, next: undefined,
             file: '', panel: true, mode: 'fast', sourceFile: '', openedHash: '' };
@@ -537,6 +541,7 @@ function loadHash() {
     if (!Array.isArray(S.fontFiles)) S.fontFiles = [];
     if (!S.paperOpts || typeof S.paperOpts !== 'object') S.paperOpts = {};
     if (!S.colors || typeof S.colors !== 'object') S.colors = {};
+    if (typeof S.fontScale !== 'number' || !Number.isFinite(S.fontScale) || S.fontScale < 0.6 || S.fontScale > 2) S.fontScale = 1;
     return true;
   } catch (e) { /* 静默：URL hash 恢复失败＝当成没有可恢复状态，走首屏模板 */ return false; }
 }
@@ -619,6 +624,9 @@ function syncControls() {
   $('font').value = S.font || '';
   $('mono').value = S.mono || '';
   $('fontFiles').value = (S.fontFiles || []).join(', ');
+  const fsPct = Math.round((S.fontScale || 1) * 100);
+  $('fontScale').value = fsPct;
+  $('fontScaleVal').textContent = fsPct + '%';
   // 文案三态 → (select mode, input text)
   const chromeSync = (key, modeId, textId) => {
     const v = S[key], mode = $(modeId), text = $(textId);
@@ -667,7 +675,8 @@ function updateBadges() {
   $('bdPaper').textContent = S.paper === 'solid' ? '纯色' : S.paper + (po.size ? ' · ' + po.size + 'px' : '');
   const n = Object.keys(S.colors).length;
   $('bdColor').textContent = n ? n + ' 项覆盖' : '跟随主题';
-  $('bdFont').textContent = S.font ? S.font.slice(0, 18) : '跟随主题';
+  const fsPct = Math.round((S.fontScale || 1) * 100);
+  $('bdFont').textContent = (S.font ? S.font.slice(0, 18) : '跟随主题') + (fsPct !== 100 ? ' · 字号 ' + fsPct + '%' : '');
   $('bdRecipe').textContent = (S.archetype || '主题') + ' / ' + (S.density || '主题');
   // 徽章读 DOM 当前的选中态，不读 S[key]：自定义但还没输入时 S[key] 是 ''，
   // 从数据看和「移除」一样，但用户实际选的是自定义 —— 徽章必须反映 UI，不能反推。
@@ -1034,6 +1043,12 @@ $('btnColorsClear').onclick = () => { S.colors = {}; syncControls(); touched(); 
 $('font').onchange = (e) => { S.font = e.target.value; touched(); };
 $('mono').onchange = (e) => { S.mono = e.target.value; touched(); };
 $('fontFiles').onchange = (e) => { S.fontFiles = e.target.value.split(',').map(x => x.trim()).filter(Boolean); touched(); };
+$('fontScale').oninput = (e) => {
+  S.fontScale = Number(e.target.value) / 100;
+  $('fontScaleVal').textContent = e.target.value + '%';
+  touched();
+};
+$('btnFontScaleReset').onclick = () => { S.fontScale = 1; syncControls(); touched(); };
 $('archetype').onchange = (e) => { S.archetype = e.target.value; touched(); };
 $('density').onchange = (e) => { S.density = e.target.value; touched(); };
 // 文案三态：mode 决定 undefined / '' / 自定义；自定义时以输入框为准。
@@ -1062,7 +1077,7 @@ chromeBind('prev', 'prevMode', 'prevText');
 chromeBind('next', 'nextMode', 'nextText');
 $('btnReset').onclick = () => {
   S.ratio = ''; S.size = ''; S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
-  S.font = ''; S.mono = ''; S.fontFiles = []; S.archetype = ''; S.density = ''; S.brand = '';
+  S.font = ''; S.mono = ''; S.fontFiles = []; S.archetype = ''; S.density = ''; S.brand = ''; S.fontScale = 1;
   S.header = undefined; S.footer = undefined; S.coverKicker = undefined;
   S.pageNumber = undefined; S.pageCode = undefined; S.badge = undefined; S.prev = undefined; S.next = undefined;
   syncControls(); touched(); toast('已回到主题默认');

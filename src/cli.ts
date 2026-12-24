@@ -57,6 +57,7 @@ function overrideArgs() {
     mono: has('--mono') ? arg('--mono', '') : undefined,
     archetype: has('--archetype') ? arg('--archetype', '') : undefined,
     density: has('--density') ? arg('--density', '') : undefined,
+    fontScale: has('--font-scale') ? Number(arg('--font-scale', '')) : undefined,
     header: has('--header') ? arg('--header', '') : undefined,
     footer: has('--footer') ? arg('--footer', '') : undefined,
     coverKicker: has('--cover-kicker') ? arg('--cover-kicker', '') : undefined,
@@ -108,6 +109,7 @@ async function main() {
 版式配方（换骨架，不用换主题）:
   --archetype  ${ARCHETYPE_IDS.join(' | ')}
   --density    ${DENSITY_IDS.join(' | ')}
+  --font-scale 全局字号倍率 0.6..2.0（默认 1；只缩放字阶，不改留白/行高）
 
 页眉页脚与封面标识（留空值 = 移除该文案）:
   --header        页眉左侧文案（如 "ACME / 内部"），传空字符串则移除

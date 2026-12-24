@@ -30,6 +30,7 @@ export interface StudioState {
   fontFiles?: string[];
   archetype?: string;
   density?: string;
+  fontScale?: number;        // 全局字号倍率 0.6..2；undefined/1 = 跟随主题
   // 文案三态：undefined=跟随主题、''=移除、非空=自定义
   header?: string;
   footer?: string;
@@ -133,6 +134,7 @@ export function normalizeState(raw: any): StudioState {
     : undefined;
   s.archetype = str(raw?.archetype) || '';
   s.density = str(raw?.density) || '';
+  s.fontScale = numIn(raw?.fontScale, 0.6, 2, '字号倍率');
   // 文案三态：键不存在 → undefined（跟随）；存在则 ''=移除，非空=自定义。
   // 用 `in` 判断键是否存在，不能靠 `||`（那会把 '' 吞掉）。
   for (const key of ['header', 'footer', 'coverKicker', 'pageNumber', 'pageCode', 'badge', 'prev', 'next'] as const) {
@@ -165,6 +167,7 @@ export function stateToOptions(s: StudioState): ApplyOptions {
     fontFiles: s.fontFiles && s.fontFiles.length ? s.fontFiles : undefined,
     archetype: s.archetype || undefined,
     density: s.density || undefined,
+    fontScale: s.fontScale,
     header: s.header,
     footer: s.footer,
     coverKicker: s.coverKicker,
@@ -190,6 +193,7 @@ export function stateToCli(s: StudioState, input?: string, outDir = 'output'): s
   else if (o.ratio) parts.push(`--ratio ${q(o.ratio)}`);
   if (o.archetype) parts.push(`--archetype ${q(o.archetype)}`);
   if (o.density) parts.push(`--density ${q(o.density)}`);
+  if (s.fontScale !== undefined && Math.abs(s.fontScale - 1) > 0.001) parts.push(`--font-scale ${s.fontScale}`);
   // 文案三态：undefined 不写（跟随主题）；'' 写空串参数表示移除；非空写值
   for (const [flag, v] of [['--header', s.header], ['--footer', s.footer], ['--cover-kicker', s.coverKicker], ['--page-number', s.pageNumber], ['--page-code', s.pageCode], ['--badge', s.badge], ['--prev', s.prev], ['--next', s.next]] as const) {
     if (v === undefined) continue;
@@ -218,6 +222,7 @@ export function summarize(s: StudioState): string[] {
   if (s.font) bits.push(`字体 ${s.font}`);
   if (s.archetype) bits.push(`版式 ${s.archetype}`);
   if (s.density) bits.push(`密度 ${s.density}`);
+  if (s.fontScale !== undefined && Math.abs(s.fontScale - 1) > 0.001) bits.push(`字号 ${Math.round(s.fontScale * 100)}%`);
   const chromeBits: string[] = [];
   if (s.header !== undefined) chromeBits.push(s.header === '' ? '无页眉' : '页眉');
   if (s.footer !== undefined) chromeBits.push(s.footer === '' ? '无页脚' : '页脚');
