@@ -7,8 +7,9 @@
 // 前面是空行时它才是分隔线。顺序放反，`标题\n---` 就会被拆成「段落 + 分隔线」。
 //
 // 纯函数、无 IO，保证确定性。
-import { ContentIR, Block, Directive, DirectiveKind, ListItem, TableSpec, TableAlign, Diagnostic } from './types';
+import { ContentIR, Block, Directive, DirectiveKind, ListItem, TableSpec, TableAlign, Diagnostic, ImageAsset } from './types';
 import { parseChart } from './chart/parse';
+import { parseImageFrameArgs } from './design/image-frame';
 import { renderInline, joinSoftLines, hasHardBreak } from './inline';
 
 const DIRECTIVES: DirectiveKind[] = ['stat', 'quote', 'steps'];
@@ -586,14 +587,22 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
     // ④ 图片：独占一行的 ![alt](src "title") 成块（编译期内嵌 data URI）
     //    夹在文字中间的走行内图，不抢块位
     //    目标支持 <含空格路径> 与未包裹的含空格路径；无空格路径输出逐字节不变。
-    const img = line.match(/^\s*!\[([^\]]*)\]\(\s*(<[^>]+>|[^)]+?)(?:\s+"([^"]*)")?\s*\)\s*$/);
+    //    v2.6：行尾可选 {...} 装裱帧参数（frame/tone/rotate/border…），无 {} 时输出逐字节不变。
+    const img = line.match(/^\s*!\[([^\]]*)\]\(\s*(<[^>]+>|[^)]+?)(?:\s+"([^"]*)")?\s*\)\s*(?:\{([^}]*)\})?\s*$/);
     if (img) {
       const alt = img[1] || '';
       const rawSrc = img[2].trim();
       const src = rawSrc.startsWith('<') && rawSrc.endsWith('>') ? rawSrc.slice(1, -1) : rawSrc;
+      const image: ImageAsset = { src, alt, width: 0, height: 0 };
+      if (img[4] !== undefined) {
+        try {
+          image.frame = parseImageFrameArgs(img[4]);
+        } catch (e) {
+          throw new Error(`${(e as Error).message}（第 ${i + 1} 行图片）`);
+        }
+      }
       push({
-        type: 'image', text: renderInline(alt),
-        image: { src, alt, width: 0, height: 0 },
+        type: 'image', text: renderInline(alt), image,
         src: { start: i, end: i },
       });
       i++;

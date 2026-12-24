@@ -169,6 +169,11 @@ if node dist/cli.js render .verify/missing.md -o .verify/missing-out >/dev/null 
 else
   ok "缺图明确报错（不静默降级）"
 fi
+if node --test tests/v260-image-frame.test.mjs >/dev/null 2>&1; then
+  ok "v2.6 图片装裱帧（6 帧 / 外边框 / 倾斜角度 / 估算实绘同源 / 单图覆盖全局 / 安全 / Studio⇄CLI）"
+else
+  echo "  ✗ 图片装裱帧测试失败，跑 node --test tests/v260-image-frame.test.mjs 看详情"; exit 1
+fi
 
 info "9/30 指令块（大数字 / 金句 / 步骤）"
 node dist/cli.js render examples/directive-demo.md --platform xhs -o .verify/dir-a >/dev/null 2>&1
@@ -273,7 +278,9 @@ else
 fi
 rm -rf "$EMPTY_DIR"
 
-info "12/30 首屏模板：4 份模板都要能 check 通过并出图（否则用户点开就看见报错）"
+info "12/30 首屏模板：16 份模板都要能 check 通过并出图（否则用户点开就看见报错）"
+TPL_COUNT=$(ls templates/*.md 2>/dev/null | wc -l | tr -d ' ')
+[ "$TPL_COUNT" = "16" ] || { echo "  ✗ 模板数应为 16，实为 $TPL_COUNT"; exit 1; }
 TPL_BAD=0
 for t in templates/*.md; do
   name=$(basename "$t")
@@ -292,7 +299,12 @@ for t in templates/*.md; do
     echo "  ✗ templates/$name 渲染失败"; TPL_BAD=$((TPL_BAD+1))
   fi
 done
-[ "$TPL_BAD" = "0" ] && ok "4 份模板全部可体检、可出图" || { echo "  ✗ $TPL_BAD 份模板有问题"; exit 1; }
+[ "$TPL_BAD" = "0" ] && ok "$TPL_COUNT 份模板全部可体检、可出图" || { echo "  ✗ $TPL_BAD 份模板有问题"; exit 1; }
+if node --test tests/v260-templates.test.mjs >/dev/null 2>&1; then
+  ok "场景模板专项（16 张清单/文件一致 · 4 组分组 · 主题配套 · check/渲染全过）"
+else
+  echo "  ✗ 场景模板专项失败，跑 node --test tests/v260-templates.test.mjs 看详情"; exit 1
+fi
 
 info "13/30 字体自包含：屏蔽系统 CJK 字体后，出图必须一个字节都不变"
 #

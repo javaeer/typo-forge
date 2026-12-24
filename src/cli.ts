@@ -60,6 +60,10 @@ function overrideArgs() {
     density: has('--density') ? arg('--density', '') : undefined,
     fontScale: has('--font-scale') ? Number(arg('--font-scale', '')) : undefined,
     fontSizes: parseFontSizeArgs(argAll('--font-size')),
+    imageFrame: has('--image-frame') ? arg('--image-frame', '') : undefined,
+    imageBorder: has('--image-border') ? arg('--image-border', '') : undefined,
+    imageRotate: has('--image-rotate') ? Number(arg('--image-rotate', '')) : undefined,
+    imageTone: has('--image-tone') ? arg('--image-tone', '') : undefined,
     header: has('--header') ? arg('--header', '') : undefined,
     footer: has('--footer') ? arg('--footer', '') : undefined,
     coverKicker: has('--cover-kicker') ? arg('--cover-kicker', '') : undefined,
@@ -114,6 +118,12 @@ async function main() {
   --font-scale 全局字号倍率 0.6..2.0（默认 1；只缩放字阶，不改留白/行高）
   --font-size 单部件字号覆盖 部件=px（可重复/逗号分隔），优先级高于 --font-scale
               部件：${FONT_SIZE_KEYS.join(' ')}
+
+图片装裱（全局默认；单图可在行尾写 {frame=...,rotate=...} 覆盖）:
+  --image-frame   plain | sticky | polaroid | frame | card | tape
+  --image-border  none | solid | double | dashed | mat
+  --image-tone    yellow | pink | blue | green | white
+  --image-rotate  -15..15（度）
 
 页眉页脚与封面标识（留空值 = 移除该文案）:
   --header        页眉左侧文案（如 "ACME / 内部"），传空字符串则移除
@@ -216,16 +226,13 @@ async function main() {
     // 主题与模板（全局安装后内置主题在包根，不在 cwd）
     const tdirs = assetDirs('themes');
     const tplKeys = new Set<string>();
-    let gen = 0;
     for (const d of tdirs) {
       for (const f of fs.readdirSync(d).filter((n) => n.endsWith('.json'))) tplKeys.add(f);
-      const g = path.join(d, 'generated');
-      if (fs.existsSync(g)) gen += fs.readdirSync(g).filter((n) => n.endsWith('.json')).length;
     }
     rows.push({
       name: '主题',
       ok: tplKeys.size > 0,
-      detail: tplKeys.size ? `设计模板 ${tplKeys.size} 套，量产 ${gen} 套` : '未找到 themes/ —— 安装可能不完整',
+      detail: tplKeys.size ? `设计模板 ${tplKeys.size} 套` : '未找到 themes/ —— 安装可能不完整',
     });
 
     // 真渲染验证：光看路径不算数，能出图才算
@@ -345,15 +352,6 @@ async function main() {
     for (const { full } of files) {
       const t = JSON.parse(fs.readFileSync(full, 'utf-8'));
       console.log(`  · ${String(t.id).padEnd(12)} ${t.name}`);
-    }
-    const genFiles: string[] = [];
-    for (const d of dirs) {
-      const gen = path.join(d, 'generated');
-      if (fs.existsSync(gen)) genFiles.push(...fs.readdirSync(gen).filter((f) => f.endsWith('.json')).sort());
-    }
-    if (genFiles.length) {
-      console.log(`\n量产主题：${genFiles.length} 套（themes/generated/，gen-themes.sh 生成）`);
-      console.log(`  用 --theme generated/<文件名> 引用，例如：--theme generated/${path.basename(genFiles[0], '.json')}`);
     }
     return;
   }

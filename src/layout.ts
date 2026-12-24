@@ -4,6 +4,7 @@ import { Plugin, applyVariantPlugins } from './plugin';
 import { chartHeight } from './chart/render';
 import { textWidthCoarse, titleScaleFor, charWidthCoarse } from './metrics';
 import { typeSizes } from './design/type-parts';
+import { resolveFrame, type ImageFrame, type ResolvedFrame } from './design/image-frame';
 
 /**
  * A1-3：单块溢出是可诊断的硬错误，不是"塞进页面被页脚裁掉"的静默事故。
@@ -329,6 +330,69 @@ export function imageBox(img: { width: number; height: number }, token: DesignTo
 }
 
 /**
+ * 图片装裱盒：估算与渲染同源（v2.6）。
+ * 在 imageBox 之上叠加装裱内衬/边框/胶带/题注，再按旋转角算外接矩形，
+ * 若超过内容区宽度则整体等比缩小，保证「算多少、画多少」，旋转不压字不裁切。
+ * plain 帧时退化为 imageBox + 原题注公式，默认路径逐字节不变。
+ */
+export interface ImageFrameBox {
+  width: number;         // 外层槽位预留宽（含旋转外接矩形）
+  height: number;        // 外层槽位预留高（含旋转外接矩形，含题注）
+  figureWidth: number;   // figure 自身宽（border-box）
+  figureHeight: number;  // figure 自身高（border-box）
+  imgWidth: number;      // img 显示宽
+  imgHeight: number;     // img 显示高
+  capWidth: number;      // 题注可用宽
+  capHeight: number;     // 题注高（含上边距）；0 = 无题注
+  rotate: number;        // 旋转角（度）
+  fitted: ResolvedFrame; // 解析后的装裱参数
+  scaleK: number;        // 为适配内容区宽度所做的等比缩小
+}
+
+export function imageFrameBox(
+  img: { width: number; height: number },
+  token: DesignToken,
+  localFrame?: ImageFrame,
+  captionText?: string,
+): ImageFrameBox {
+  const fitted = resolveFrame(token.imageFrame, localFrame, token);
+  const base = imageBox(img, token);
+  const cw = token.canvas.width - token.space.cardPadding * 2;
+  const capSize = typeSizes(token).caption;
+  // plain 路径与旧公式逐字一致：题注宽度 = 图盒宽，字号 caption，行高 1.6，上边距 16
+  const capWidth = Math.max(1, base.width - (fitted.isPlain ? 0 : fitted.padX * 2));
+  const capLines = captionText ? wrapLines(captionText, capSize, capWidth) : 0;
+  const capMargin = fitted.isPlain ? 16 : Math.round(12 * (token.canvas.width / 1080));
+  const capHeight = capLines ? capLines * capSize * 1.6 + capMargin : 0;
+
+  const imgWidth = base.width;
+  const imgHeight = base.height;
+  const figureWidth = imgWidth + fitted.padX * 2;
+  const figureHeight = imgHeight + capHeight + fitted.padTop + fitted.padBottom;
+
+  const rad = Math.abs(fitted.rotate) * Math.PI / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  const outerW = figureWidth * cos + figureHeight * sin;
+  const outerH = figureWidth * sin + figureHeight * cos;
+  // 装裱与旋转后不得超出内容区宽度；等比缩放所有线性尺寸（含题注字号交给 CSS 的 transform 缩放）
+  const scaleK = outerW > cw ? cw / outerW : 1;
+  const k = (n: number) => Math.round(n * scaleK);
+  return {
+    width: Math.round(outerW * scaleK),
+    height: Math.round(outerH * scaleK),
+    figureWidth: k(figureWidth),
+    figureHeight: k(figureHeight),
+    imgWidth: k(imgWidth),
+    imgHeight: k(imgHeight),
+    capWidth: k(capWidth),
+    capHeight: k(capHeight),
+    rotate: fitted.rotate,
+    fitted,
+    scaleK,
+  };
+}
+
+/**
  * 引用内部的 token：可用宽度收窄 44px（border-left 8 + padding-left 36）。
  * 估算与渲染都从这里取，改一处两处一起变。
  */
@@ -364,16 +428,16 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
   if (variant.startsWith('chart-') && block.chart) {
     return chartHeight(block.chart, token) + gap;
   }
-  // 图片块：同样与渲染共用 imageBox()，估算偏差为 0
+  // 图片块：plain 走旧公式（逐字节不变）；装裱帧走 imageFrameBox，估算与实绘同源
   if (variant === 'image' && block.image) {
-    const box = imageBox(block.image, token);
-    // A1-4：题注按实际折行数估高，不再固定一行。
-    // figcaption 的宽度受图盒约束（figure 与 img 同宽），字号 small、行高 1.6、上边距 16，
-    // 与 renderer/html.ts 的 .img-slot figcaption 同一组数。长题注以前只算一行，
-    // 实绘折成多行后就侵入后续内容/页脚——这是内容被裁掉的前兆。
-    const capLines = block.text ? wrapLines(block.text, captionSize, box.width) : 0;
-    const cap = capLines ? capLines * captionSize * 1.6 + 16 : 0;
-    return box.height + cap + gap;
+    const fitted = resolveFrame(token.imageFrame, block.image.frame, token);
+    if (fitted.isPlain) {
+      const box = imageBox(block.image, token);
+      const capLines = block.text ? wrapLines(block.text, captionSize, box.width) : 0;
+      const cap = capLines ? capLines * captionSize * 1.6 + 16 : 0;
+      return box.height + cap + gap;
+    }
+    return imageFrameBox(block.image, token, block.image.frame, block.text).height + gap;
   }
   // 指令块：三处高度全部由 metrics 推出，改字号只改一处
   if (variant === 'stat' && block.directive) {

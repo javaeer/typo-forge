@@ -99,7 +99,7 @@ test('资源根：CLI 在空 cwd 下能列出主题（端到端）', () => {
     });
     assert.match(out, /设计模板/, '应打印模板分组');
     assert.match(out, /editorial/, '应包含 editorial');
-    assert.match(out, /量产主题：205 套/, '应统计到量产主题');
+    assert.ok(!/量产主题/.test(out), '量产主题库存已移除，不应再出现');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

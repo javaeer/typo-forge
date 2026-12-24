@@ -1,5 +1,6 @@
 // TypoForge 核心数据模型 —— 层间唯一契约
 import type { ChartSpec } from './chart/types';
+import type { ImageFrame } from './design/image-frame';
 
 export type BlockType =
   | 'heading'
@@ -111,6 +112,7 @@ export interface ImageAsset {
   width: number;           // 原始像素宽（编译期探测）
   height: number;          // 原始像素高
   uri?: string;            // data:image/...;base64,... —— 内嵌后跨机字节一致
+  frame?: ImageFrame;      // v2.6 单图装裱帧（块级 {...} 解析；缺省走全局/预设）
 }
 
 export interface ContentIR {
@@ -236,6 +238,7 @@ export interface DesignToken {
   paper?: Paper;                     // 纸张/背景；缺省 solid(color.bg)
   fontFace?: string;                 // 注入的 @font-face CSS（宿主机字体内嵌）
   recipe?: LayoutRecipe;             // 缺省时渲染层按 editorial/normal 等价派生
+  imageFrame?: ImageFrame;           // v2.6 全局默认装裱帧；缺省等价于 plain（逐字节不变）
 }
 
 // 保留旧的 AdaptResult 引用出处（原定义在 adapters.ts，此处统一到契约层）

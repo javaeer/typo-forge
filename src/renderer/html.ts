@@ -3,7 +3,8 @@
 import { LayoutSlot, DesignToken, LayoutRecipe, ListItem } from '../types';
 import { chartToSVG, chartHeight } from '../chart/render';
 import { defaultRecipe, densityMultiplier } from '../design/recipe';
-import { imageBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, tableColRatios, defMetrics, decideVariant, footerMetrics, contentUsableHeight, coverTitleMetrics } from '../layout';
+import { imageBox, imageFrameBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, tableColRatios, defMetrics, decideVariant, footerMetrics, contentUsableHeight, coverTitleMetrics } from '../layout';
+import { frameShadowCSS, resolveFrame, TAPE_HEIGHT } from '../design/image-frame';
 import { titleScaleFor } from '../metrics';
 import { typeSizes } from '../design/type-parts';
 import { paperCSS } from '../design/paper';
@@ -81,13 +82,39 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     const svg = chartToSVG(block.chart, token, w, h);
     return `<div class="slot chart-slot">${svg}</div>`;
   }
-  // 图片块：盒子尺寸与 estimateHeight 同源（imageBox），宽度吃满内容区
+  // 图片块：盒子尺寸与 estimateHeight 同源（plain 走 imageBox，装裱走 imageFrameBox）
   if (variant === 'image' && block.image && block.image.uri && token) {
     const img = block.image;
-    const box = imageBox(img, token);
-    const w = Math.round(box.width * scale), h = Math.round(box.height * scale);
+    const fitted = resolveFrame(token.imageFrame, img.frame, token);
     const cap = block.text ? `<figcaption>${safeHtml(block.text)}</figcaption>` : '';
-    return `<div class="slot img-slot"><figure><img src="${img.uri}" width="${w}" height="${h}" alt="${esc(img.alt)}">${cap}</figure></div>`;
+    // plain：默认路径逐字节不变
+    if (fitted.isPlain) {
+      const box = imageBox(img, token);
+      const w = Math.round(box.width * scale), h = Math.round(box.height * scale);
+      return `<div class="slot img-slot"><figure><img src="${img.uri}" width="${w}" height="${h}" alt="${esc(img.alt)}">${cap}</figure></div>`;
+    }
+    const fb = imageFrameBox(img, token, img.frame, block.text);
+    const f = fb.fitted;
+    const sc = (n: number) => Math.round(n * scale);
+    const w = sc(fb.imgWidth), h = sc(fb.imgHeight);
+    const px = (n: number) => `${sc(n)}px`;
+    const borderStyle = f.border === 'none' || f.borderWidth === 0 ? 'none' : `${px(f.borderWidth)} ${f.border === 'mat' ? 'solid' : f.border} ${f.borderColor}`;
+    const radius = f.radius === null ? token.radius : f.radius;
+    const figStyle = [
+      `width:${px(fb.figureWidth)}`, `height:${px(fb.figureHeight)}`,
+      `background:${f.bg || 'transparent'}`, `border:${borderStyle}`,
+      `box-shadow:${frameShadowCSS(f.shadow, token)}`,
+      `border-radius:${px(radius)}`,
+      `padding:${px(f.padTop)} ${px(f.padX)} ${px(f.padBottom)}`,
+      `transform:rotate(${f.rotate}deg)`,
+    ].join(';');
+    const capMargin = Math.round(12 * (token.canvas.width / 1080));
+    const capStyle = `margin-top:${px(capMargin)};font-size:${Math.round(typeSizes(token).caption * scale)}px;width:${px(fb.capWidth)};box-sizing:border-box`;
+    const capHtml = cap ? `<figcaption style="${capStyle}">${safeHtml(block.text)}</figcaption>` : '';
+    const tapeCls = f.tape ? ' tf-tape' : '';
+    return `<div class="slot img-slot"><div class="tf-frame-outer" style="width:${px(fb.width)};height:${px(fb.height)}">`
+      + `<figure class="tf-frame${tapeCls}" style="${figStyle}">`
+      + `<img src="${img.uri}" width="${w}" height="${h}" alt="${esc(img.alt)}">${capHtml}</figure></div></div>`;
   }
   // 指令块：大数字 / 金句 / 步骤 —— 结构与度量都和估算同源
   if (variant === 'stat' && block.directive) {
@@ -365,6 +392,8 @@ function navHTMLOf(token: DesignToken): string {
 
 function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): string {
   const hasImage = flat.some((x) => x.variant === 'image');
+  const hasFramed = flat.some((x) => x.variant === 'image' && x.block.image
+    && !resolveFrame(token.imageFrame, x.block.image.frame, token).isPlain);
   const z = typeSizes(token);
   const px0 = (n: number) => Math.round(n * scale);
   const s = px0(z.chrome);
@@ -558,7 +587,15 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
     .img-slot img { display:block; max-width:100%; height:auto; border-radius:${token.radius}px;
       background:${token.color.surface}; object-fit:contain; }
     .img-slot figcaption { margin-top:${Math.round(16 * scale)}px; font-size:${px0(z.caption)}px; line-height:1.6;
-      color:${token.color.muted}; letter-spacing:.3px; border-left:3px solid ${token.color.accent}; padding-left:12px; }` : ''}${dirCSS}${mdCSS}
+      color:${token.color.muted}; letter-spacing:.3px; border-left:3px solid ${token.color.accent}; padding-left:12px; }` : ''}${hasFramed ? `
+    .tf-frame-outer { display:flex; align-items:center; justify-content:center; margin:0 auto; box-sizing:border-box; }
+    .tf-frame { position:relative; margin:0; display:flex; flex-direction:column; box-sizing:border-box; }
+    .tf-frame img { border-radius:0; background:transparent; }
+    .tf-frame figcaption { flex:0 0 auto; border-left:3px solid ${token.color.accent}; padding-left:12px; line-height:1.6;
+      color:${token.color.muted}; letter-spacing:.3px; }
+    .tf-tape::before { content:""; position:absolute; top:2px; left:50%; width:96px; height:${TAPE_HEIGHT}px;
+      transform:translateX(-50%) rotate(-2deg); background:rgba(255,255,255,.62);
+      border:1px solid rgba(0,0,0,.08); box-shadow:0 1px 3px rgba(0,0,0,.1); pointer-events:none; }` : ''}${dirCSS}${mdCSS}
     .footer { position:absolute; bottom:${footerBottom}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
       display:flex; justify-content:space-between; font-size:${s}px; color:${token.color.muted};
       border-top:1px solid ${token.color.border}; padding-top:16px; font-family:${sansStack}; }${override}${paperBlock}${navCSS}${badgeCSS}

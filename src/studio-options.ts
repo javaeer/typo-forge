@@ -4,6 +4,10 @@ import { ApplyOptions } from './design/override';
 import { formatPaper, COLOR_SLOTS, ColorSlotKey } from './design/catalog';
 import { PAPER_KINDS, PAPER_FITS, PAPER_BLENDS } from './design/paper';
 import { FONT_SIZE_KEYS, FONT_SIZE_MIN, FONT_SIZE_MAX, typeSizes } from './design/type-parts';
+import {
+  IMAGE_FRAME_KINDS, IMAGE_BORDER_KINDS, IMAGE_TONES,
+  FRAME_MIN, FRAME_MAX, type ImageFrameKind, type ImageBorderKind, type ImageTone,
+} from './design/image-frame';
 
 export interface StudioPaperOpts {
   color?: string;
@@ -33,6 +37,11 @@ export interface StudioState {
   density?: string;
   fontScale?: number;        // 全局字号倍率 0.6..2；undefined/1 = 跟随主题
   fontSizes?: Record<string, number>;  // 各部件字号独立覆盖（px），优先级高于 fontScale
+  // v2.6 图片装裱：全局默认帧，单图 {...} 优先；缺省等价于 plain
+  imageFrame?: string;
+  imageBorder?: string;
+  imageTone?: string;
+  imageRotate?: number;
   // 文案三态：undefined=跟随主题、''=移除、非空=自定义
   header?: string;
   footer?: string;
@@ -151,6 +160,20 @@ export function normalizeState(raw: any): StudioState {
     }
     if (Object.keys(sizes).length) s.fontSizes = sizes;
   }
+  // v2.6 图片装裱：枚举白名单 + 角度范围，非法丢弃并留 notes（不静默）
+  const frameRaw = str(raw?.imageFrame);
+  if (frameRaw && !(IMAGE_FRAME_KINDS as readonly string[]).includes(frameRaw)) {
+    notes.push(`未知装裱帧，已忽略：${frameRaw}`);
+  } else s.imageFrame = frameRaw || undefined;
+  const bRaw = str(raw?.imageBorder);
+  if (bRaw && !(IMAGE_BORDER_KINDS as readonly string[]).includes(bRaw)) {
+    notes.push(`未知外边框样式，已忽略：${bRaw}`);
+  } else s.imageBorder = bRaw || undefined;
+  const tRaw = str(raw?.imageTone);
+  if (tRaw && !(IMAGE_TONES as readonly string[]).includes(tRaw)) {
+    notes.push(`未知纸底色，已忽略：${tRaw}`);
+  } else s.imageTone = tRaw || undefined;
+  s.imageRotate = numIn(raw?.imageRotate, FRAME_MIN.rotate, FRAME_MAX.rotate, '图片倾斜角度');
   // 文案三态：键不存在 → undefined（跟随）；存在则 ''=移除，非空=自定义。
   // 用 `in` 判断键是否存在，不能靠 `||`（那会把 '' 吞掉）。
   for (const key of ['header', 'footer', 'coverKicker', 'pageNumber', 'pageCode', 'badge', 'prev', 'next'] as const) {
@@ -185,6 +208,10 @@ export function stateToOptions(s: StudioState): ApplyOptions {
     density: s.density || undefined,
     fontScale: s.fontScale,
     fontSizes: s.fontSizes,
+    imageFrame: s.imageFrame,
+    imageBorder: s.imageBorder,
+    imageTone: s.imageTone,
+    imageRotate: s.imageRotate,
     header: s.header,
     footer: s.footer,
     coverKicker: s.coverKicker,
@@ -215,6 +242,10 @@ export function stateToCli(s: StudioState, input?: string, outDir = 'output'): s
     const pairs = Object.entries(s.fontSizes).map(([k, v]) => `${k}=${v}`);
     if (pairs.length) parts.push(`--font-size ${q(pairs.join(','))}`);
   }
+  if (s.imageFrame) parts.push(`--image-frame ${q(s.imageFrame)}`);
+  if (s.imageBorder) parts.push(`--image-border ${q(s.imageBorder)}`);
+  if (s.imageTone) parts.push(`--image-tone ${q(s.imageTone)}`);
+  if (s.imageRotate !== undefined) parts.push(`--image-rotate ${s.imageRotate}`);
   // 文案三态：undefined 不写（跟随主题）；'' 写空串参数表示移除；非空写值
   for (const [flag, v] of [['--header', s.header], ['--footer', s.footer], ['--cover-kicker', s.coverKicker], ['--page-number', s.pageNumber], ['--page-code', s.pageCode], ['--badge', s.badge], ['--prev', s.prev], ['--next', s.next]] as const) {
     if (v === undefined) continue;
@@ -246,6 +277,12 @@ export function summarize(s: StudioState): string[] {
   if (s.fontScale !== undefined && Math.abs(s.fontScale - 1) > 0.001) bits.push(`字号 ${Math.round(s.fontScale * 100)}%`);
   const partCount = s.fontSizes ? Object.keys(s.fontSizes).length : 0;
   if (partCount) bits.push(`部件字号 ${partCount} 项`);
+  const frameBits: string[] = [];
+  if (s.imageFrame) frameBits.push(`帧 ${s.imageFrame}`);
+  if (s.imageBorder) frameBits.push(`边框 ${s.imageBorder}`);
+  if (s.imageTone) frameBits.push(`底色 ${s.imageTone}`);
+  if (s.imageRotate !== undefined) frameBits.push(`倾斜 ${s.imageRotate}°`);
+  if (frameBits.length) bits.push(`图片装裱 ${frameBits.join('·')}`);
   const chromeBits: string[] = [];
   if (s.header !== undefined) chromeBits.push(s.header === '' ? '无页眉' : '页眉');
   if (s.footer !== undefined) chromeBits.push(s.footer === '' ? '无页脚' : '页脚');

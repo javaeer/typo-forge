@@ -227,49 +227,33 @@ function hostFamilies(): { family: string; cjk: boolean }[] {
   return fontCache;
 }
 
-function themeFiles(): { key: string; group: 'template' | 'generated'; file: string }[] {
+function themeFiles(): { key: string; file: string }[] {
   // 全局安装后内置主题在包根下，不在 cwd —— 必须走 assetDirs（见 paths.ts）
   const dirs = assetDirs('themes');
   if (!dirs.length) return [];
   const seen = new Set<string>();
-  const out: { key: string; group: 'template' | 'generated'; file: string }[] = [];
+  const out: { key: string; file: string }[] = [];
   for (const dir of dirs) {
     for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) {
       const key = path.basename(f, '.json');
       if (seen.has(key)) continue; // 用户目录同名主题覆盖内置
       seen.add(key);
-      out.push({ key, group: 'template', file: path.join(dir, f) });
-    }
-  }
-  // themes/generated 是 gen-themes.sh 的量产产物（5 原型 × 5 密度 × N 色相）。
-  // key 带 generated/ 前缀，loadTheme 拼 themes/<key>.json 正好命中。
-  for (const dir of dirs) {
-    const gen = path.join(dir, 'generated');
-    if (!fs.existsSync(gen)) continue;
-    for (const f of fs.readdirSync(gen).filter((n) => n.endsWith('.json')).sort()) {
-      const key = path.basename(f, '.json');
-      if (seen.has(`generated/${key}`)) continue;
-      seen.add(`generated/${key}`);
-      out.push({ key: `generated/${key}`, group: 'generated', file: path.join(gen, f) });
+      out.push({ key, file: path.join(dir, f) });
     }
   }
   return out;
 }
 
 function themeList(): { id: string; name: string; group: string }[] {
-  return themeFiles().map(({ key, group, file }) => {
-    if (group === 'generated') {
-      // 量产主题的 json 里 name 只是原型名（bold / swiss…），重名没法选，直接用文件名
-      return { id: key, name: key.replace('generated/', ''), group };
-    }
+  return themeFiles().map(({ key, file }) => {
     try {
       // E1：按 assetDirs 定位到的真实文件读名称（全局安装/桌面版 ROOT != 安装目录时
       // 旧代码拼 ROOT/themes/<key>.json 会读不到，名称全退化成 key）
       const t = JSON.parse(fs.readFileSync(file, 'utf-8'));
-      return { id: key, name: t.name || t.id || key, group };
+      return { id: key, name: t.name || t.id || key, group: 'template' };
     } catch {
       // 静默：主题 JSON 读不出来就用文件名当显示名，下拉里少一个漂亮名字，但不该因此整个列表失败
-      return { id: key, name: key, group };
+      return { id: key, name: key, group: 'template' };
     }
   });
 }

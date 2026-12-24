@@ -7,6 +7,7 @@ import { hexToOklch, derivePalette, isHex } from './color';
 import { RATIO_PRESETS, ratioPreset } from './catalog';
 import { deriveRecipe, densityMultiplier, DENSITY } from './recipe';
 import { FONT_SIZE_KEYS, FONT_SIZE_MIN, FONT_SIZE_MAX } from './type-parts';
+import { frameFromGlobal } from './image-frame';
 
 export interface ApplyOptions {
   ratio?: string;
@@ -42,6 +43,11 @@ export interface ApplyOptions {
   fontScale?: number;
   // 各部件字号独立覆盖（px），优先级高于 fontScale；缺省逐字节不变
   fontSizes?: Record<string, number>;
+  // v2.6 全局默认图片装裱帧；单图 {...} 优先。缺省等价于 plain（逐字节不变）
+  imageFrame?: string;
+  imageBorder?: string;
+  imageRotate?: number;
+  imageTone?: string;
   // S1：字体文件（fontFiles）的允许根目录。Studio 传 [工作根]；CLI 不传（本机任意字体是正当能力）
   assetRoots?: string[];
 }
@@ -247,6 +253,13 @@ export function applyOverrides(base: DesignToken, o: ApplyOptions): { token: Des
   }
   if (Object.keys(explicit).length) {
     Object.defineProperty(token, '__tfExplicitChrome', { value: explicit, enumerable: false, configurable: true });
+  }
+
+  // ⑥ 全局默认图片装裱帧（v2.6）：白名单校验，非法明确报错；缺省不挂字段，逐字节不变
+  const globalFrame = frameFromGlobal(o);
+  if (globalFrame) {
+    token.imageFrame = globalFrame;
+    notes.push(`图片装裱：${globalFrame.kind || '跟随预设'}${globalFrame.rotate !== undefined ? ` / 旋转 ${globalFrame.rotate}°` : ''}`);
   }
 
   return { token, notes };

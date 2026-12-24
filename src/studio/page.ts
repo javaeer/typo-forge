@@ -4,8 +4,9 @@ import { RATIO_PRESETS, PAPER_PRESETS, COLOR_SLOTS } from '../design/catalog';
 import { SUPPORT, supportSummary } from '../support';
 import { MD_SNIPPETS } from '../studio-options';
 import { FONT_SIZE_PARTS, FONT_SIZE_MIN, FONT_SIZE_MAX } from '../design/type-parts';
+import { IMAGE_FRAME_KINDS, IMAGE_BORDER_KINDS, IMAGE_TONES, FRAME_MIN, FRAME_MAX } from '../design/image-frame';
 import { MD_BLOCK_SNIPPETS } from '../blocks-edit';
-import { TEMPLATES, defaultTemplate } from '../templates';
+import { TEMPLATES, TEMPLATE_GROUPS, defaultTemplate } from '../templates';
 import { htmlToMdSource } from '../html2md';
 import { draftScriptSource } from './draft-source';
 
@@ -233,7 +234,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   body.mode-src textarea#md{font-size:14px;line-height:1.9}
 
   /* 首屏模板卡片：比任何引导文案都有效 —— 第一屏是成品的形状 */
-  .tpl-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:2px 0 8px}
+  .tpl-group{margin-bottom:10px}
+  .tpl-group h4{margin:0 0 6px;font-size:10px;color:var(--dim);letter-spacing:1px;font-weight:600}
+  .tpl-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:2px 0 4px}
   .tpl-card{border:1px solid var(--line);border-radius:6px;background:#1d1d1d;color:var(--txt);
     padding:10px;cursor:pointer;text-align:left;font-family:inherit;line-height:1.5;transition:border-color .12s}
   .tpl-card:hover{border-color:var(--accent);background:#231a1a}
@@ -327,9 +330,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
     <div class="panel-head"><span>参数台</span><button class="mini" id="btnReset" title="清空全部覆盖，回到主题">全部重置</button></div>
     <div class="panel-body">
 
-      <details class="sec" id="secTpl" open><summary>从模板开始<span class="badge">4 张</span></summary>
+      <details class="sec" id="secTpl" open><summary>从模板开始<span class="badge" id="bdTpl">16 张</span></summary>
         <div class="sec-body">
-          <div class="tpl-grid" id="tplGrid"></div>
+          <div id="tplGroups"></div>
           <div class="note">点一张就替换当前内容并自动配好主题。想从头写，直接在左边清空即可。</div>
         </div>
       </details>
@@ -394,6 +397,17 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
           <div class="note">每个部分可独立指定像素字号（${FONT_SIZE_MIN}–${FONT_SIZE_MAX}px），留空跟随主题/全局字号倍率；这里的覆盖优先级高于倍率与画幅。估算与实绘同源，分页自动重算。</div>
           ${fontSizeRows}
           <div class="row-btns"><button id="btnFontSizeClear">全部回到跟随</button></div>
+        </div>
+      </details>
+
+      <details class="sec" id="secImageFrame"><summary>图片装裱<span class="badge" id="bdImageFrame">跟随预设</span></summary>
+        <div class="sec-body">
+          <div class="note">给图片加外框、纸底色与倾斜角度；单张图也可以在 Markdown 行尾写 {frame=sticky,tone=yellow,rotate=-3} 单独指定，优先级高于这里。</div>
+          <div class="field"><label>帧样式</label><select id="imageFrame"><option value="">跟随预设</option>${IMAGE_FRAME_KINDS.map((k) => `<option value="${k}">${k}</option>`).join('')}</select></div>
+          <div class="field"><label>外边框</label><select id="imageBorder"><option value="">跟随帧</option>${IMAGE_BORDER_KINDS.map((k) => `<option value="${k}">${k}</option>`).join('')}</select></div>
+          <div class="field"><label>纸底色</label><select id="imageTone"><option value="">跟随帧</option>${IMAGE_TONES.map((k) => `<option value="${k}">${k}</option>`).join('')}</select></div>
+          <div class="field"><label>倾斜</label><input type="range" id="imageRotate" min="${FRAME_MIN.rotate}" max="${FRAME_MAX.rotate}" step="1" value="0"><span class="pct" id="imageRotateVal">跟随帧</span></div>
+          <div class="row-btns"><button id="btnImageFrameClear">全部回到跟随</button></div>
         </div>
       </details>
 
@@ -571,16 +585,8 @@ function loadHash() {
 }
 async function loadThemes(keep) {
   const r = await fetch('/api/themes'); const list = await r.json();
-  // 分组显示：设计模板（人手调的）与量产主题（gen-themes 出的）分开，避免两百项糊在一起
-  const groups = [['template', '设计模板'], ['generated', '量产主题 · 5 原型 × 5 密度']];
-  let html = '';
-  for (const [g, label] of groups) {
-    const items = list.filter(t => (t.group || 'template') === g);
-    if (!items.length) continue;
-    html += '<optgroup label="' + label + '">' +
-      items.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('') + '</optgroup>';
-  }
-  $('theme').innerHTML = html || list.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
+  // 只列设计模板：量产主题库存已移除，主题下拉不再被两百项糊住
+  $('theme').innerHTML = list.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
   if (keep && list.some(t => t.id === keep)) $('theme').value = keep;
   else if (list.length) $('theme').value = S.theme = list[0].id;
 }
@@ -656,6 +662,15 @@ function syncControls() {
     el.value = S.fontSizes && S.fontSizes[k] !== undefined ? S.fontSizes[k] : '';
     el.placeholder = FS_DEFAULT[k] !== undefined ? FS_DEFAULT[k] + 'px' : '跟随';
   });
+  // v2.6 图片装裱
+  $('imageFrame').value = S.imageFrame || '';
+  $('imageBorder').value = S.imageBorder || '';
+  $('imageTone').value = S.imageTone || '';
+  $('imageRotate').value = S.imageRotate === undefined ? 0 : S.imageRotate;
+  $('imageRotateVal').textContent = S.imageRotate === undefined ? '跟随帧' : S.imageRotate + '°';
+  const frameBits = [S.imageFrame, S.imageBorder, S.imageTone].filter(Boolean);
+  if (S.imageRotate !== undefined) frameBits.push(S.imageRotate + '°');
+  $('bdImageFrame').textContent = frameBits.length ? frameBits.join('·') : '跟随预设';
   // 文案三态 → (select mode, input text)
   const chromeSync = (key, modeId, textId) => {
     const v = S[key], mode = $(modeId), text = $(textId);
@@ -954,18 +969,34 @@ $('editSave').onclick = async () => {
 };
 
 // ---- 首屏模板（§25.3）----
-const TPLS = ${JSON.stringify(TEMPLATES.map((t) => ({ id: t.id, name: t.name, hint: t.hint, theme: t.theme })))};
+const TPLS = ${JSON.stringify(TEMPLATES.map((t) => ({ id: t.id, name: t.name, hint: t.hint, theme: t.theme, group: t.group })))};
+const TPL_GROUPS = ${JSON.stringify(TEMPLATE_GROUPS)};
 const TEMPLATES_DEFAULT = ${JSON.stringify(defaultTemplate())};
 function renderTplCards() {
-  const g = $('tplGrid');
-  g.innerHTML = '';
-  TPLS.forEach(t => {
-    const b = document.createElement('button');
-    b.className = 'tpl-card';
-    b.innerHTML = '<b>' + esc(t.name) + '</b><span>' + esc(t.hint) + '</span><div class="th">主题 ' + esc(t.theme) + '</div>';
-    b.onclick = () => loadTemplate(t.id);
-    g.appendChild(b);
-  });
+  const root = $('tplGroups');
+  root.innerHTML = '';
+  const badge = $('bdTpl');
+  if (badge) badge.textContent = TPLS.length + ' 张';
+  for (const grp of TPL_GROUPS) {
+    const items = TPLS.filter(t => t.group === grp);
+    if (!items.length) continue;
+    const box = document.createElement('div');
+    box.className = 'tpl-group';
+    const h = document.createElement('h4');
+    h.textContent = grp;
+    box.appendChild(h);
+    const g = document.createElement('div');
+    g.className = 'tpl-grid';
+    items.forEach(t => {
+      const b = document.createElement('button');
+      b.className = 'tpl-card';
+      b.innerHTML = '<b>' + esc(t.name) + '</b><span>' + esc(t.hint) + '</span><div class="th">主题 ' + esc(t.theme) + '</div>';
+      b.onclick = () => loadTemplate(t.id);
+      g.appendChild(b);
+    });
+    box.appendChild(g);
+    root.appendChild(box);
+  }
 }
 async function loadTemplate(id) {
   if (md.value.trim() && !window.confirm('载入模板会替换当前正文，并解除与源文件的关联。继续？')) return;
@@ -979,6 +1010,7 @@ async function loadTemplate(id) {
     S.theme = d.theme; S.brand = ''; S.ratio = ''; S.size = '';
     S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
     S.font = ''; S.mono = ''; S.archetype = ''; S.density = ''; S.file = '';
+    S.imageFrame = undefined; S.imageBorder = undefined; S.imageTone = undefined; S.imageRotate = undefined;
     S.sourceFile = ''; S.openedHash = '';
     S.header = undefined; S.footer = undefined; S.coverKicker = undefined;   // 换模板回到主题默认，不残留上个模板的文案
     S.pageNumber = undefined; S.pageCode = undefined;
@@ -1085,6 +1117,19 @@ $('fontScale').oninput = (e) => {
   touched();
 };
 $('btnFontScaleReset').onclick = () => { S.fontScale = 1; syncControls(); touched(); };
+$('imageFrame').onchange = (e) => { S.imageFrame = e.target.value || undefined; touched(); };
+$('imageBorder').onchange = (e) => { S.imageBorder = e.target.value || undefined; touched(); };
+$('imageTone').onchange = (e) => { S.imageTone = e.target.value || undefined; touched(); };
+$('imageRotate').oninput = (e) => {
+  S.imageRotate = Number(e.target.value);
+  $('imageRotateVal').textContent = S.imageRotate + '°';
+  $('bdImageFrame').textContent = [S.imageFrame, S.imageBorder, S.imageTone, S.imageRotate + '°'].filter(Boolean).join('·');
+  touched();
+};
+$('btnImageFrameClear').onclick = () => {
+  S.imageFrame = undefined; S.imageBorder = undefined; S.imageTone = undefined; S.imageRotate = undefined;
+  syncControls(); touched();
+};
 document.querySelectorAll('.fs-in').forEach((el) => {
   const k = el.getAttribute('data-fs');
   const read = () => {
@@ -1131,6 +1176,7 @@ chromeBind('next', 'nextMode', 'nextText');
 $('btnReset').onclick = () => {
   S.ratio = ''; S.size = ''; S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
   S.font = ''; S.mono = ''; S.fontFiles = []; S.archetype = ''; S.density = ''; S.brand = ''; S.fontScale = 1; S.fontSizes = {};
+  S.imageFrame = undefined; S.imageBorder = undefined; S.imageTone = undefined; S.imageRotate = undefined;
   S.header = undefined; S.footer = undefined; S.coverKicker = undefined;
   S.pageNumber = undefined; S.pageCode = undefined; S.badge = undefined; S.prev = undefined; S.next = undefined;
   syncControls(); touched(); toast('已回到主题默认');
