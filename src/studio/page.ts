@@ -76,13 +76,14 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   *{box-sizing:border-box;margin:0;padding:0}
   :root{--bg:#141414;--bg2:#181818;--bg3:#1f1f1f;--line:#2c2c2c;--txt:#e8e8e8;--dim:#8a8a8a;--accent:#e60000}
   body{font-family:"Noto Sans CJK SC",system-ui,sans-serif;background:var(--bg);color:var(--txt);height:100vh;display:flex;flex-direction:column;overflow:hidden;font-size:13px}
-  header{height:56px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);flex:none;overflow:hidden}
+  header{height:56px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);flex:none;overflow:visible;position:relative;z-index:82}
   header select,header button,header summary{flex:none;white-space:nowrap}
   #theme{max-width:150px} #platform{max-width:164px} #brand{max-width:96px} #mode{max-width:78px}
   .logo{font-weight:700;letter-spacing:1px;color:#fff;white-space:nowrap;flex:none}
   .logo span{color:var(--accent)}
   .spacer{flex:1}
   select,button,input,textarea{background:#232323;color:var(--txt);border:1px solid #3a3a3a;border-radius:4px;padding:6px 10px;font-size:12px;font-family:inherit}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   select{cursor:pointer;max-width:260px}
   button{cursor:pointer}
   button:hover{border-color:#555}
@@ -90,13 +91,13 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   button.mini{padding:2px 6px;font-size:11px;line-height:1.4}
   select.mini{padding:2px 4px;font-size:11px;max-width:112px}
   button:disabled{opacity:.5;cursor:not-allowed}
-  button.on{background:#2b2b2b;border-color:#666;color:#fff}
+  button.on{background:#2b2b2b;border-color:#9a9a9a;color:#fff}
   #btnPanel{min-width:70px}
   details.more{position:relative;flex:none}
   details.more>summary{list-style:none;cursor:pointer;background:#232323;border:1px solid #3a3a3a;border-radius:4px;padding:6px 10px;font-size:12px}
   details.more>summary::-webkit-details-marker{display:none}
   details.more>summary:hover{border-color:#555}
-  details.more .more-pop{position:absolute;right:0;top:34px;z-index:50;background:var(--bg3);border:1px solid #3a3a3a;border-radius:6px;padding:4px;display:flex;flex-direction:column;gap:2px;min-width:128px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  details.more .more-pop{position:absolute;right:0;top:34px;z-index:80;background:var(--bg3);border:1px solid #3a3a3a;border-radius:6px;padding:4px;display:flex;flex-direction:column;gap:2px;min-width:128px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
   details.more .more-pop button{text-align:left;padding:7px 10px;font-size:12px;background:transparent;border:0}
   details.more .more-pop button:hover{background:#2a2a2a}
   .filetag{font-size:10px;color:#8ab;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:monospace}
@@ -119,12 +120,12 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
      若这里写死 3 列，1320px 以下块大纲已被隐藏，col2 会把预览挤成 210px 窄条 */
   .pane{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
   .pane-title{padding:9px 12px;font-size:11px;color:var(--dim);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;letter-spacing:1px;text-transform:uppercase;flex:none}
-  textarea#md{flex:1;resize:none;background:var(--bg2);border:0;padding:16px;font-family:"Noto Sans Mono CJK SC",monospace;font-size:13px;line-height:1.75;outline:none;color:#ddd;border-radius:0}
+  textarea#md{flex:1;resize:none;background:var(--bg2);border:0;padding:16px;font-family:"Noto Sans Mono CJK SC",monospace;font-size:13px;line-height:1.75;color:#ddd;border-radius:0}
   .outline{flex:1;overflow:auto;padding:8px}
   .oblock{padding:7px 9px;margin-bottom:3px;border-radius:4px;cursor:pointer;font-size:12px;color:#bbb;border-left:3px solid transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .oblock:hover{background:#242424;color:#fff}
   .oblock.active{background:#2a1a1a;border-left-color:var(--accent);color:#fff}
-  .oblock .tag{display:inline-block;font-size:9px;padding:1px 5px;border:1px solid #444;border-radius:3px;margin-right:6px;color:#888;vertical-align:middle}
+  .oblock .tag{display:inline-block;font-size:9px;padding:1px 5px;border:1px solid #444;border-radius:3px;margin-right:6px;color:#9a9a9a;vertical-align:middle}
   .edit-panel{padding:10px;border-top:1px solid var(--line);background:var(--bg2);display:none;flex:none}
   .edit-panel.show{display:block}
   .edit-panel label{font-size:11px;color:var(--accent);display:block;margin-bottom:6px}
@@ -138,6 +139,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .edit-form .fsrc input[type=text]{flex:1 1 120px;min-width:0;font-size:11.5px;padding:4px 6px}
   .edit-form .fsrc button{flex:none;font-size:10.5px;padding:3px 6px;border:1px solid var(--line);border-radius:4px;background:#222;color:var(--txt);cursor:pointer}
   .edit-form .fthumb{max-width:100%;max-height:110px;border-radius:4px;border:1px solid var(--line);background:#111;object-fit:contain}
+  .edit-form .fthumb-err{font-size:10.5px;color:#ff9a9a;margin-top:4px;line-height:1.5}
   .edit-form textarea{min-height:52px}
   .edit-form .grid{width:100%;border-collapse:collapse;margin:4px 0 6px;table-layout:fixed}
   .edit-form .grid th{font-size:10px;color:var(--dim);font-weight:500;padding:2px 3px;text-align:left}
@@ -146,14 +148,25 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .edit-form .grid .rm{width:18px;height:18px;padding:0;line-height:1;font-size:10px}
   .edit-form .rowbtn{font-size:10.5px;padding:3px 7px;margin:2px 4px 2px 0}
   .edit-form .grp{font-size:10.5px;color:var(--dim);margin:8px 0 4px;border-top:1px dashed var(--line);padding-top:6px}
-  .hint{font-size:11px;color:#666;padding:8px 12px;line-height:1.7}
+  .wide-modal{position:fixed;inset:0;z-index:75;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:16px}
+  .wide-modal.show{display:flex}
+  .wide-modal-inner{width:min(860px,94vw);max-height:82vh;display:flex;flex-direction:column;background:var(--bg2);border:1px solid #444;border-radius:8px;box-shadow:0 16px 48px rgba(0,0,0,.7)}
+  .wide-modal-body{flex:1;overflow:auto;padding:12px 16px}
+  .wide-modal .grid-wrap{overflow-x:auto}
+  .wide-modal .grid{table-layout:auto;width:100%;min-width:max-content}
+  .wide-modal .grid input{min-width:96px}
+  .wide-modal .actions{padding:10px 16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px}
+  .hint{font-size:11px;color:#9a9a9a;padding:8px 12px;line-height:1.7}
   .preview-pane{display:flex;flex-direction:column;min-width:0;min-height:0;background:#1c1c1c;position:relative}
   .preview-bar{flex:none;height:36px;display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1px solid var(--line);font-size:11px;color:var(--dim);letter-spacing:.5px}
   .preview-bar b{color:#ddd;font-weight:600}
   .cards-wrap{flex:1;overflow:auto;padding:22px}
   .cards{display:flex;flex-wrap:wrap;gap:20px 22px;justify-content:center;align-items:flex-start}
   .cardwrap{display:flex;flex-direction:column;align-items:center;gap:6px}
-  .cap{font-size:10px;color:#777;letter-spacing:1px}
+  .cap{font-size:10px;color:#9a9a9a;letter-spacing:1px}
+  .card .page-warn{position:absolute;right:6px;top:6px;z-index:2;background:#3a2a10;border:1px solid #8a6a20;color:#f0d890;font-size:10px;padding:2px 6px;border-radius:3px;pointer-events:none}
+  .oblock.card-active{outline:1px solid var(--accent);background:#2a1a1a}
+  .zoom-ctl{display:inline-flex;align-items:center;gap:4px}
   .card{position:relative;overflow:hidden;border-radius:2px;box-shadow:0 10px 34px rgba(0,0,0,.55);background:#fff;flex:0 0 auto}
   .card iframe{border:0;transform-origin:top left;pointer-events:none;display:block}
   
@@ -163,9 +176,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   details.sec{border-bottom:1px solid var(--line)}
   details.sec>summary{cursor:pointer;padding:11px 14px;font-size:12px;color:#ddd;display:flex;align-items:center;gap:8px;list-style:none;user-select:none}
   details.sec>summary::-webkit-details-marker{display:none}
-  details.sec>summary::before{content:"▸";color:#666;font-size:10px;transition:transform .15s}
+  details.sec>summary::before{content:"▸";color:#9a9a9a;font-size:10px;transition:transform .15s}
   details.sec[open]>summary::before{transform:rotate(90deg)}
-  details.sec>summary .badge{margin-left:auto;font-size:10px;color:#777;font-weight:400;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  details.sec>summary .badge{margin-left:auto;font-size:10px;color:#9a9a9a;font-weight:400;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .sec-body{padding:2px 14px 14px}
   .field{display:flex;align-items:center;gap:8px;margin-bottom:9px}
   .field>label{width:56px;flex:none;font-size:11px;color:var(--dim)}
@@ -175,11 +188,11 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .field.chrome select{flex:0 0 68px!important}
   .field.chrome .resolved{flex:1;min-width:0;font-size:10.5px;color:#9aa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .field.chrome .resolved.doc{color:#8ab}
-  .field.chrome .resolved.none{color:#666}
+  .field.chrome .resolved.none{color:#9a9a9a}
   .field.chrome input[type=text]{display:none;flex:1 1 100%!important}
   .field.chrome.custom .resolved{display:none}
   .field.chrome.custom input[type=text]{display:block}
-  .field .unit{font-size:10px;color:#666;width:22px;flex:none}
+  .field .unit{font-size:10px;color:#9a9a9a;width:22px;flex:none}
   .field input[type=range]{flex:1;min-width:0;accent-color:var(--accent);padding:0}
   .field .pct{width:42px;flex:none;text-align:right;font-size:11px;color:var(--dim);font-family:monospace}
   .fs-group{font-size:10px;color:var(--accent);letter-spacing:1px;margin:10px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
@@ -191,10 +204,17 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .color-row input.hex{flex:1;min-width:0;font-family:monospace;font-size:11px;padding:4px 6px}
   .row-btns{display:flex;gap:8px;margin-top:6px}
   .row-btns button{flex:1;font-size:11px;padding:5px}
-  .note{font-size:10px;color:#666;line-height:1.6;margin-top:6px}
+  .note{font-size:10px;color:#9a9a9a;line-height:1.6;margin-top:6px}
   pre.cli{white-space:pre-wrap;word-break:break-all;background:#111;border:1px solid #333;border-radius:4px;padding:8px;font-size:10.5px;line-height:1.6;color:#9ad;margin-top:8px;max-height:150px;overflow:auto}
   .export-card{flex:none;border-top:1px solid var(--line);background:#101a10;padding:10px 16px;font-size:11px;display:none}
-  .export-card.show{display:block}
+  .export-card.show{display:block;position:relative}
+  .export-card .export-close{position:absolute;right:8px;top:8px;background:#1a241a;border:1px solid #3a5a3a;color:#b6ffb6}
+  .confirm-modal{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.62);display:none;align-items:center;justify-content:center;padding:16px}
+  .confirm-modal.show{display:flex}
+  .confirm-box{width:min(460px,94vw);background:var(--bg3);border:1px solid #444;border-radius:8px;padding:16px 18px;box-shadow:0 16px 48px rgba(0,0,0,.7)}
+  .confirm-box h4{font-size:13px;margin-bottom:8px;color:#fff}
+  .confirm-box p{font-size:12px;line-height:1.7;color:#ccc;white-space:pre-line;margin-bottom:14px}
+  .confirm-box .actions{display:flex;justify-content:flex-end;gap:8px}
   .export-card a{color:#7fd67f;text-decoration:none;margin-right:12px;border-bottom:1px dashed #3a5a3a}
   .export-card a:hover{color:#b6ffb6}
   .export-card .path{color:#6a8a6a;font-family:monospace;font-size:10px}
@@ -233,7 +253,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   @media(max-width:1320px){main{grid-template-columns:minmax(260px,30%) 1fr 300px}.outline-pane{display:none}
     body.no-panel main{grid-template-columns:minmax(260px,34%) 1fr}}
   @media(max-width:1040px){main{grid-template-columns:1fr}
-    .mtabs{display:flex;flex:none;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--bg2)}
+    .mtabs{display:flex;flex:none;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--bg2);position:relative;z-index:20}
+    .preview-bar{flex-wrap:wrap;height:auto;min-height:36px;padding:6px 10px;gap:8px}
+    .preview-bar>span:nth-child(1),.preview-bar>span:nth-child(2){display:none}
     .mtabs button{flex:1;font-size:12px;padding:6px}
     .mtabs button.on{border-color:var(--accent);color:#fff}
     .source-pane,.preview-pane,.panel{display:none}
@@ -241,6 +263,9 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
     body.m-view-src .source-pane{display:flex}
     body.m-view-prev .preview-pane{display:flex}
     body.m-view-panel .panel{display:flex}
+    body.m-view-outline .outline-pane{display:flex!important;position:static;width:auto;box-shadow:none}
+    body.m-view-outline .source-pane,body.m-view-outline .preview-pane,body.m-view-outline .panel{display:none}
+    body.m-view-outline .outline-mask{display:none}
     body.no-panel .panel{display:none!important}
     body.no-panel main{grid-template-columns:1fr}}
   .support-pop{position:fixed;right:16px;top:54px;width:min(560px,92vw);max-height:72vh;overflow:auto;
@@ -252,7 +277,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .support-pop th,.support-pop td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top}
   .support-pop th{font-weight:600;color:var(--muted);font-size:11px;letter-spacing:.5px}
   .support-pop .st{white-space:nowrap;font-weight:600}
-  .support-pop .st.full{color:#1a7f4b}.support-pop .st.partial{color:#a86b00}.support-pop .st.none{color:#b3261e}
+  .support-pop .st.full{color:#5cd69a}.support-pop .st.partial{color:#f0b849}.support-pop .st.none{color:#ff7b72}
   .support-pop .tip{margin-top:10px;color:var(--muted)}
 
   /* ---- 三模式（v1.3 §25.2）：一个 body 类名切换，不做组件级显隐 ---- */
@@ -275,13 +300,14 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .tpl-card:hover{border-color:var(--accent);background:#231a1a}
   .tpl-card b{display:block;font-size:12px;margin-bottom:3px}
   .tpl-card span{font-size:10px;color:var(--dim)}
-  .tpl-card .th{font-size:9px;color:#666;margin-top:5px;letter-spacing:.5px}
+  .tpl-card .th{font-size:9px;color:#9a9a9a;margin-top:5px;letter-spacing:.5px}
 
   /* 块工具条：悬停出现，四个动作。放在大纲里而不是预览里 —— 预览是 srcdoc 产出物本身，
      往里注入脚本就等于改变了产出物，所见即所得当场失效 */
   .oblock{position:relative;padding-right:64px}
   .oblock .btns{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:none;gap:2px}
-  .oblock:hover .btns{display:flex}
+  .oblock:hover .btns,.oblock.active .btns,.oblock:focus-within .btns{display:flex}
+  @media(hover:none){.oblock .btns{display:flex}}
   .oblock .btns button{padding:1px 4px;font-size:10px;line-height:1.5;background:#2a2a2a;border:1px solid #444;border-radius:3px}
   .oblock .btns button:hover{border-color:var(--accent);color:#fff}
   .blockpop{position:fixed;z-index:70;background:var(--bg3);border:1px solid #3a3a3a;border-radius:6px;
@@ -292,9 +318,27 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .tp-grid{display:grid;grid-template-columns:repeat(8,16px);gap:2px;padding:5px 7px 7px}
   .tp-grid button{width:16px;height:16px;padding:0;border:1px solid #3d3d3d;background:#242424;border-radius:2px;cursor:pointer}
   .tp-grid button.on{background:var(--accent);border-color:var(--accent)}
+
+  /* B1：header 不裁切「更多 ▾」；≤1320px 用抽屉让块大纲/块级表单始终可达 */
+  #btnOutline{display:none}
+  @media(max-width:1320px){
+    header select{flex:0 1 auto;min-width:56px}
+    header #brand,header .status{display:none}
+    #btnOutline{display:inline-flex}
+  }
+  @media(max-width:640px){
+    header #theme,header #platform,header #mode{display:none}
+    header .logo{font-size:11px}
+    header .lg-studio{display:none}
+    header #btnPanel{padding:6px 6px;min-width:0}
+  }
+  .outline-mask{position:fixed;inset:0;z-index:64;background:rgba(0,0,0,.55);display:none}
+  body.outline-drawer .outline-mask{display:block}
+  body.outline-drawer .outline-pane{display:flex!important;position:fixed;left:0;top:56px;bottom:0;width:min(320px,88vw);z-index:65;background:var(--bg2);box-shadow:0 0 30px rgba(0,0,0,.7)}
+  body.outline-drawer .outline-pane .pane-title::after{content:"✕ 关闭大纲";cursor:pointer;color:var(--dim);font-size:10px}
 </style></head><body>
 <header>
-  <div class="logo">TYPO<span>FORGE</span> STUDIO</div>
+  <div class="logo">TYPO<span>FORGE</span><em class="lg-studio" style="font-style:normal"> STUDIO</em></div>
   <select id="theme" title="主题"></select>
   <select id="platform" title="输出平台">${cfg.platforms.map((p) => `<option value="${p.id}">${p.label}</option>`).join('')}</select>
   <select id="brand" title="品牌资产"><option value="">无品牌</option>${cfg.brands.map((b) => `<option value="${b.id}">${b.name}</option>`).join('')}</select>
@@ -303,6 +347,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   <select id="mode" title="界面模式：简洁只看模板与导出；完整全部参数；源码只写不预览">
     <option value="fast">简洁</option><option value="fine">完整</option><option value="src">源码</option>
   </select>
+  <button id="btnOutline" title="打开块大纲与块级表单（Ctrl/⌘ + Shift + O）">大纲</button>
   <button id="btnPanel" title="显示/隐藏参数台">参数台</button>
   <details class="more" id="moreMenu"><summary title="更多操作">更多 ▾</summary>
     <div class="more-pop">
@@ -312,7 +357,17 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   </details>
   <button class="primary" id="btnExport" title="导出当前稿件">导出产物</button>
 </header>
-<div class="mtabs" id="mtabs"><button data-m="src">源码</button><button data-m="prev" class="on">预览</button><button data-m="panel">参数</button></div>
+<div class="mtabs" id="mtabs"><button data-m="src">源码</button><button data-m="outline">大纲</button><button data-m="prev" class="on">预览</button><button data-m="panel">参数</button></div>
+<div class="outline-mask" id="outlineMask"></div>
+<div class="confirm-modal" id="confirmModal"><div class="confirm-box">
+  <h4 id="confirmTitle">确认</h4><p id="confirmMsg"></p>
+  <div class="actions"><button id="confirmCancel">取消</button><button class="primary" id="confirmOk">确定</button></div>
+</div></div>
+<div class="wide-modal" id="wideEditModal"><div class="wide-modal-inner">
+  <div class="panel-head"><span id="wideEditTitle">编辑数据</span><button class="mini" id="wideEditClose" title="关闭">✕</button></div>
+  <div class="wide-modal-body" id="wideEditBody"></div>
+  <div class="actions"><button id="wideEditCancel">取消</button><button class="primary" id="wideEditSave">写回源码</button></div>
+</div></div>
 <div class="draft-bar" id="draftBar"></div>
 <div class="support-pop" id="supportPop">
   <h4>语法支持 · ${(() => { const x = supportSummary(); return `${x.total} 项（完整 ${x.full} / 有限制 ${x.partial} / 不支持 ${x.none}）`; })()}</h4>
@@ -359,13 +414,15 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
       <span>纸张 <b id="iPaper">—</b></span>
       <span>字体 <b id="iFont">—</b></span>
       <span class="spacer"></span>
+      <label class="zoom-ctl">缩放 <select id="zoomPreset" class="mini" title="预览缩放"><option value="fit">适应</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option></select></label>
+      <select id="pageJump" class="mini" title="跳转到指定页"></select>
       <span id="iPages">—</span>
     </div>
     <div class="cards-wrap"><div class="cards" id="cards"></div></div>
     <div class="export-card" id="exportCard"></div>
   </section>
   <aside class="panel" id="panel">
-    <div class="panel-head"><span>参数台</span><button class="mini" id="btnReset" title="清空全部覆盖，回到主题">全部重置</button></div>
+    <div class="panel-head"><span>参数台</span><span style="display:flex;gap:6px"><button class="mini hide" id="btnUnlockParams" title="切换到完整模式，解锁全部参数">展开全部参数 →</button><button class="mini" id="btnReset" title="清空全部覆盖，回到主题">全部重置</button></span></div>
     <div class="panel-body">
 
       <details class="sec" id="secTpl" open><summary>从模板开始<span class="badge" id="bdTpl">16 张</span></summary>
@@ -585,14 +642,18 @@ function flushTypingUndo() {
   typingBefore = null;
 }
 // 正文唯一改写入口：所有块操作/插入/写回/模板切换都收敛到这里（B3 统一）
-function commitMarkdown(next, reason) {
+function commitMarkdown(next, reason, opts) {
   if (next === md.value) return;
+  fmDirty = false; fmDraft = {};
   clearTimeout(typingTimer); typingBefore = null;
   pushUndo(md.value);
   REDO.length = 0;
   md.value = next;
   currentBlock = null; editPanel.classList.remove('show');
-  renderOutline(); touched(); scheduleDraft(); markDirty();
+  renderOutline();
+  if (!(opts && opts.silent)) { touched(); schedule(); }
+  else { updateBadges(); saveHash(); }
+  scheduleDraft(); markDirty();
 }
 
 // 三模式：只切 body 类名，不销毁任何控件 —— syncControls() 读 .value 依旧正常
@@ -600,6 +661,8 @@ function applyMode() {
   document.body.classList.remove('mode-fast', 'mode-fine', 'mode-src');
   document.body.classList.add('mode-' + (S.mode || 'fast'));
   $('mode').value = S.mode || 'fast';
+  const unlock = $('btnUnlockParams');
+  if (unlock) unlock.classList.toggle('hide', (S.mode || 'fast') !== 'fast');
   // 简洁模式下正文非空时折叠模板区，把最常用的页眉页脚留在首屏；空稿时仍展开当引导
   const tplSec = $('secTpl');
   if (tplSec && (S.mode || 'fast') === 'fast') tplSec.open = !md.value.trim();
@@ -607,6 +670,27 @@ function applyMode() {
   // 以后任何依赖布局尺寸的逻辑都必须先判 offsetParent —— test 里有一条哨兵盯着。
   if (S.mode === 'src') setStatus('源码模式：预览已隐藏，写完切回简洁即可看到成图');
 }
+
+// B6：DOM 确认条替代 window.confirm（保留 Promise 语义，内嵌 WebView 不被拦截）
+let confirmResolve = null;
+function confirmDialog(title, msg, opts) {
+  const o = opts || {};
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+    $('confirmTitle').textContent = title;
+    $('confirmMsg').textContent = msg;
+    $('confirmOk').textContent = o.okText || '确定';
+    $('confirmCancel').textContent = o.cancelText || '取消';
+    $('confirmModal').classList.add('show');
+  });
+}
+function finishConfirm(v) {
+  $('confirmModal').classList.remove('show');
+  const fn = confirmResolve; confirmResolve = null;
+  if (fn) fn(v);
+}
+$('confirmOk').onclick = () => finishConfirm(true);
+$('confirmCancel').onclick = () => finishConfirm(false);
 
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
@@ -831,7 +915,7 @@ async function preview() {
     updateChromeResolved();
     updateBadges();
     renderFrontmatterSlots(d.frontmatter);
-  renderFmForm(d.frontmatter);
+  renderFmForm(d.frontmatter, { preserveDraft: fmDirty });
     const sums = d.summary || [];
     setStatus(sums.length ? '已同步 · ' + sums.join(' · ') : '已同步 · 全程跟随主题');
   } catch (e) { setStatus(e.message, true); }
@@ -872,10 +956,11 @@ function renderFrontmatterSlots(fm) {
   list.querySelectorAll('button').forEach(b => b.onclick = () => insertAtCursor('{' + b.getAttribute('data-fm') + '}', '插入模板变量'));
 }
 // ---- 文档属性（v2.7）：frontmatter 表单，改完点「应用」写回 YAML 头部 ----
-let fmDraft = {};
-function renderFmForm(fm) {
+let fmDraft = {}, fmDirty = false;
+function renderFmForm(fm, opts) {
   const box = $('fmForm');
-  fmDraft = Object.assign({}, fm || {});
+  // B2：预览触发时只跳过 fmDraft 重置，仍重建 DOM；应用成功后显式刷新
+  if (!(opts && opts.preserveDraft)) { fmDraft = Object.assign({}, fm || {}); fmDirty = false; }
   const keys = Object.keys(fmDraft);
   const extra = keys.filter(function (k) { return !FM_KNOWN.some(function (f) { return f.key === k; }); });
   box.innerHTML = '';
@@ -884,12 +969,12 @@ function renderFmForm(fm) {
     const l = document.createElement('label'); l.textContent = label; l.title = key;
     const inp = document.createElement('input'); inp.type = 'text'; inp.value = val || '';
     inp.placeholder = '留空 = 不设置';
-    inp.oninput = function () { fmDraft[key] = inp.value; };
+    inp.oninput = function () { fmDraft[key] = inp.value; fmDirty = true; };
     r.appendChild(l); r.appendChild(inp);
     if (removable) {
       const b = document.createElement('button'); b.className = 'rm'; b.type = 'button'; b.textContent = '✕';
       b.title = '删除该字段';
-      b.onclick = function () { delete fmDraft[key]; renderFmForm(fmDraft); };
+      b.onclick = function () { delete fmDraft[key]; fmDirty = true; renderFmForm(fmDraft, { preserveDraft: true }); };
       r.appendChild(b);
     }
     box.appendChild(r);
@@ -908,7 +993,9 @@ $('fmApply').onclick = async function () {
     if (!r.ok) throw new Error(d.error || '写回失败');
     if (!d.changed) return toast('没有改动');
     commitMarkdown(d.markdown, '写回文档属性');
+    fmDirty = false;
     await preview();
+    renderFmForm(d.frontmatter || {});
     toast('已写回文档属性');
   } catch (e) { setStatus(e.message, true); }
 };
@@ -916,47 +1003,89 @@ $('fmAddBtn').onclick = function () {
   const inp = $('fmNewKey');
   const k = (inp.value || '').trim();
   if (!/^[A-Za-z_][\w.-]*$/.test(k)) return toast('字段名只能是字母/数字/下划线/点/连字符，且以字母或下划线开头');
-  if (fmDraft[k] !== undefined) return toast('字段已存在：' + k);
-  fmDraft[k] = '';
+  if (Object.prototype.hasOwnProperty.call(fmDraft, k)) return toast('字段已存在：' + k);
+  fmDraft[k] = ''; fmDirty = true;
   inp.value = '';
-  renderFmForm(fmDraft);
+  renderFmForm(fmDraft, { preserveDraft: true });
 };
 
-function renderCards(d) {
+let lastPreview = null, zoomPreset = 'fit';
+// B5：纯前端重算卡片尺寸，零后端请求（拖窗口不再触发 /api/preview）
+function layoutCards() {
+  const d = lastPreview;
+  if (!d || !d.html || !d.html.length) return;
   const w = d.meta.canvas.width, h = d.meta.canvas.height;
   const aspect = w / h;
-  const maxW = aspect < 0.9 ? 380 : (aspect <= 1.15 ? 420 : 620);   // 横画幅给足宽度，才看得清
+  const aspectMaxW = aspect < 0.9 ? 380 : (aspect <= 1.15 ? 420 : 620);
+  const availW = Math.max(280, (cards.parentElement ? cards.parentElement.clientWidth : window.innerWidth) - 44);
+  const maxW = Math.min(aspectMaxW, availW);   // 消灭 1321–1440px 横画幅右切
   const maxH = Math.max(300, window.innerHeight - 190);
-  let cw = maxW, ch = Math.round(cw * h / w);
-  if (ch > maxH) { ch = maxH; cw = Math.round(ch * w / h); }
+  let cw = zoomPreset === 'fit' ? maxW : Math.round(w * Number(zoomPreset));
+  let ch = Math.round(cw * h / w);
+  if (zoomPreset === 'fit' && ch > maxH) { ch = maxH; cw = Math.round(ch * w / h); }
   const scale = cw / w;
+  cards.querySelectorAll('.cardwrap').forEach((outer, i) => {
+    const wrap = outer.querySelector('.card');
+    const f = outer.querySelector('iframe');
+    wrap.style.width = cw + 'px'; wrap.style.height = ch + 'px';
+    f.style.transform = 'scale(' + scale + ')';
+    const warn = (d.warnings || []).find((x) => x.page === i + 1 && x.message);
+    const tag = wrap.querySelector('.page-warn');
+    if (warn) { if (tag) tag.textContent = warn.message; else { const n = fEl('div', 'page-warn', warn.message); wrap.appendChild(n); } }
+    else if (tag) tag.remove();
+  });
+}
+function highlightOutlineBlock(id) {
+  const el = Array.from(outline.querySelectorAll('.oblock')).find((x) => x.getAttribute('data-bid') === id);
+  if (!el) return;
+  el.classList.add('card-active');
+  el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  setTimeout(() => el.classList.remove('card-active'), 2200);
+}
+function renderCards(d) {
+  lastPreview = d;
   const decode = (b64) => decodeURIComponent(escape(atob(b64)));
   cards.innerHTML = '';
   d.html.forEach((b64, i) => {
     const outer = document.createElement('div');
     outer.className = 'cardwrap';
+    outer.setAttribute('data-page-idx', String(i));
     const wrap = document.createElement('div');
     wrap.className = 'card';
-    wrap.style.width = cw + 'px'; wrap.style.height = ch + 'px';
     const f = document.createElement('iframe');
     f.setAttribute('sandbox', 'allow-same-origin');
     f.srcdoc = decode(b64);
-    f.style.width = w + 'px'; f.style.height = h + 'px';
-    f.style.transform = 'scale(' + scale + ')';
+    f.style.width = d.meta.canvas.width + 'px'; f.style.height = d.meta.canvas.height + 'px';
     wrap.appendChild(f);
     const cap = document.createElement('div');
     cap.className = 'cap';
     cap.textContent = '第 ' + (i + 1) + ' / ' + d.html.length + ' 页';
     outer.appendChild(wrap); outer.appendChild(cap);
+    // 点击卡片高亮该页首个块的大纲项（不往 srcdoc 注入任何脚本）
+    outer.onclick = () => {
+      const ids = (d.pageBlockIds || [])[i] || [];
+      if (ids.length) highlightOutlineBlock(ids[0]);
+    };
     cards.appendChild(outer);
   });
+  const jump = $('pageJump');
+  jump.innerHTML = d.html.map((_, i) => '<option value="' + i + '">第 ' + (i + 1) + ' 页</option>').join('');
+  layoutCards();
 }
+$('zoomPreset').onchange = function () { zoomPreset = $('zoomPreset').value; layoutCards(); };
+$('pageJump').onchange = function () {
+  const el = cards.querySelectorAll('.cardwrap')[Number($('pageJump').value)];
+  if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+};
 // ---- 块大纲与双向绑定 ----
 function renderOutline() {
   outline.innerHTML = '';
   outlineData.forEach((b, i) => {
     const el = document.createElement('div');
     el.className = 'oblock' + (currentBlock === b.id ? ' active' : '');
+    el.setAttribute('data-bid', b.id);
+    el.setAttribute('tabindex', '0');
+    el.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); selectBlock(b); } };
     if (b.depth) el.style.marginLeft = (b.depth * 14) + 'px';
     const txt = (b.text || '').replace(/\\n/g, ' ').slice(0, 18) || '(空)';
     // 「型」只在"一段文字"上出现：表格/代码/图片改成标题只会把结构拍平（服务端也会拒）
@@ -1031,6 +1160,18 @@ async function runBlockOp(body) {
     toast(d.note || '已改写源码');
   } catch (e) { setStatus(e.message, true); }
 }
+// B1：大纲抽屉（≤1320px 桌面/笔电）与快捷键
+function closeOutlineDrawer() { document.body.classList.remove('outline-drawer'); }
+function toggleOutlineDrawer() {
+  if (document.body.classList.contains('outline-drawer')) return closeOutlineDrawer();
+  if (S.mode === 'src') { S.mode = 'fine'; applyMode(); saveHash(); }
+  document.body.classList.add('outline-drawer');
+}
+$('btnOutline').onclick = toggleOutlineDrawer;
+$('outlineMask').onclick = closeOutlineDrawer;
+document.querySelectorAll('.outline-pane .pane-title').forEach((el) => { el.onclick = closeOutlineDrawer; });
+
+$('btnUnlockParams').onclick = () => { S.mode = 'fine'; applyMode(); saveHash(); };
 $('btnUndo').onclick = async () => {
   const prev = UNDO.pop();
   if (prev === undefined) { syncUndo(); return toast('没有可撤销的操作'); }
@@ -1048,7 +1189,11 @@ $('btnRedo').onclick = async () => {
 // ---- 块级表单（v2.7）：自造语法的表单投影 ----
 // 表单不存第二份状态：渲染自 outline[].form（服务端从 IR 提取），保存发回 op:'form'，
 // 由服务端 validateForm + renderFormSource 生成标准源码。这里只做控件与内存对象。
-let currentForm = null;
+let currentForm = null, formDirty = false, discardGuard = null;
+function closeWideModal() { $('wideEditModal').classList.remove('show'); }
+$('wideEditClose').onclick = closeWideModal;
+$('wideEditCancel').onclick = () => { closeWideModal(); $('editCancel').click(); };
+$('wideEditSave').onclick = () => { $('editSave').click(); };
 function fEl(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
 function fInput(val, ph, type) { const i = fEl('input'); i.type = type || 'text'; i.value = val == null ? '' : String(val); if (ph) i.placeholder = ph; return i; }
 function fArea(val, rows) { const t = fEl('textarea'); t.value = val == null ? '' : String(val); if (rows) t.rows = rows; return t; }
@@ -1061,23 +1206,38 @@ function fOpts(list, blank) { const out = blank ? [['', blank]] : []; list.forEa
 function renderBlockForm(form) {
   currentForm = JSON.parse(JSON.stringify(form));
   const f = currentForm;
-  editFormEl.innerHTML = '';
-  const add = function (n) { editFormEl.appendChild(n); return n; };
+  formDirty = false;
+  const wide = f.kind === 'table' || f.kind === 'chart';
+  const target = wide ? $('wideEditBody') : editFormEl;
+  editFormEl.classList.toggle('hide', wide);
+  $('wideEditModal').classList.toggle('show', wide);
+  if (wide) $('wideEditTitle').textContent = '编辑 ' + (f.kind === 'table' ? '表格' : '图表');
+  target.innerHTML = '';
+  const add = function (n) { target.appendChild(n); return n; };
+  target.oninput = target.onchange = function () { formDirty = true; };
 
   if (f.kind === 'image') {
     f.frame = f.frame || {};
     // v3.0 图片路径 + 上传 + 缩略图：图片块必须能换图；旧版表单只读 src，插入占位图后无从替换
     const thumb = fEl('img', 'fthumb');
     thumb.alt = '图片预览';
-    thumb.onerror = function () { thumb.classList.add('hide'); };
+    const thumbErr = fEl('div', 'fthumb-err hide', '无法加载预览：请检查路径是否存在或越界');
+    thumb.onerror = function () { thumb.classList.add('hide'); thumbErr.classList.remove('hide'); };
+    thumb.onload = function () { thumbErr.classList.add('hide'); };
     const srcInp = fInput(f.src, './assets/placeholder-image.svg');
+    let thumbTimer = null;
     function refreshThumb() {
       const v = String(f.src || '').trim();
-      if (!v) { thumb.classList.add('hide'); return; }
+      if (!v) { thumb.classList.add('hide'); thumbErr.classList.add('hide'); return; }
       thumb.classList.remove('hide');
-      thumb.src = '/api/asset?path=' + encodeURIComponent(v) + '&f=' + encodeURIComponent(S.file || '') + '&t=' + Date.now();
+      thumbErr.classList.add('hide');
+      thumb.src = '/api/asset?path=' + encodeURIComponent(v) + '&f=' + encodeURIComponent(S.file || '');
     }
-    srcInp.oninput = function () { f.src = srcInp.value; refreshThumb(); };
+    srcInp.oninput = function () {
+      f.src = srcInp.value;
+      clearTimeout(thumbTimer);
+      thumbTimer = setTimeout(refreshThumb, 300);
+    };
     const pick = fEl('button', null, '选择图片…');
     pick.type = 'button';
     const pickFile = fEl('input');
@@ -1087,7 +1247,7 @@ function renderBlockForm(form) {
       const file = pickFile.files && pickFile.files[0];
       pickFile.value = '';
       if (!file) return;
-      const d = await upload(file, null);
+      const d = await uploadWithGuard(file, pick, { maxBytes: 8 * 1024 * 1024, acceptRe: /\.(png|jpe?g|gif|webp|svg)$/i });
       if (!d || !d.path) return;
       f.src = d.path;
       srcInp.value = d.path;
@@ -1096,14 +1256,16 @@ function renderBlockForm(form) {
     const srcWrap = fEl('div', 'fsrc');
     srcWrap.appendChild(srcInp); srcWrap.appendChild(pick); srcWrap.appendChild(pickFile);
     add(fRow('图片路径', srcWrap));
-    add(fRow('缩略图', thumb));
+    const thumbRow = fRow('缩略图', thumb);
+    thumbRow.appendChild(thumbErr);
+    add(thumbRow);
     refreshThumb();
     const alt = fInput(f.alt, '题注（同时是 alt）');
     alt.oninput = function () { f.alt = alt.value; };
     add(fRow('题注', alt));
     add(fGroup('装裱帧（数值留空 = 跟随预设）'));
-    const kind = fSelect(f.frame.kind || 'plain', fOpts(FRAME_META.kinds));
-    kind.onchange = function () { f.frame.kind = kind.value; };
+    const kind = fSelect(f.frame.kind || '', fOpts(FRAME_META.kinds, '跟随全局预设'));
+    kind.onchange = function () { if (kind.value) f.frame.kind = kind.value; else delete f.frame.kind; };
     add(fRow('帧', kind));
     const tone = fSelect(f.frame.tone || '', fOpts(FRAME_META.tones, '跟随预设'));
     tone.onchange = function () { if (tone.value) f.frame.tone = tone.value; else delete f.frame.tone; };
@@ -1224,7 +1386,7 @@ function renderBlockForm(form) {
   }
 
   if (f.kind === 'table') {
-    const wrap = fEl('div');
+    const wrap = fEl('div', 'grid-wrap');
     const draw = function () {
       wrap.innerHTML = '';
       const tb = fEl('table', 'grid');
@@ -1312,8 +1474,25 @@ function renderBlockForm(form) {
   }
 }
 
+function hasUnsavedBlockEdit() {
+  if (currentForm) return formDirty;
+  return !editText.classList.contains('hide') && editText.value !== (selectBlock._snapshot || '');
+}
+function confirmDiscardForm(b) {
+  if (!hasUnsavedBlockEdit()) return true;
+  if (discardGuard && discardGuard.id === b.id) {
+    clearTimeout(discardGuard.t); discardGuard = null; return true;
+  }
+  if (discardGuard) clearTimeout(discardGuard.t);
+  discardGuard = { id: b.id, t: setTimeout(() => { discardGuard = null; }, 4000) };
+  toast('当前块有未写回的修改：再点一次切换将丢弃，或点「写回源码」保存');
+  return false;
+}
 function selectBlock(b) {
+  if (!confirmDiscardForm(b)) return;
   currentBlock = b.id;
+  formDirty = false; discardGuard = null;
+  closeWideModal();
   editLabel.textContent = '编辑块 ' + b.id + ' · ' + b.type + ' · 行 ' + (b.start + 1) + '-' + (b.end + 1);
   if (b.form) {
     editText.classList.add('hide');
@@ -1325,6 +1504,7 @@ function selectBlock(b) {
     editFormEl.innerHTML = '';
     editText.classList.remove('hide');
     editText.value = b.text;
+    selectBlock._snapshot = b.text;
   }
   editPanel.classList.add('show');
   renderOutline();
@@ -1332,15 +1512,17 @@ function selectBlock(b) {
   let before = 0;
   for (let i = 0; i < b.start; i++) before += lines[i].length + 1;
   md.focus(); md.setSelectionRange(before, before);
-  md.scrollTop = Math.max(0, b.start * 24 - md.clientHeight / 2);
+  const lh = parseFloat(getComputedStyle(md).lineHeight) || 24;
+  md.scrollTop = Math.max(0, b.start * lh - md.clientHeight / 2);
 }
-$('editCancel').onclick = () => { editPanel.classList.remove('show'); currentBlock = null; currentForm = null; editFormEl.innerHTML = ''; renderOutline(); };
+$('editCancel').onclick = () => { editPanel.classList.remove('show'); currentBlock = null; currentForm = null; formDirty = false; discardGuard = null; closeWideModal(); editFormEl.innerHTML = ''; renderOutline(); };
 $('editSave').onclick = async () => {
   if (!currentBlock) return;
   setStatus('写回源码中…');
   try {
     // 结构化块走表单通道：服务端 validateForm + renderFormSource 生成标准源码
     if (currentForm) {
+      formDirty = false; discardGuard = null; closeWideModal();
       const r = await fetch('/api/block', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ markdown: md.value, state: S, op: 'form', id: currentBlock, form: currentForm }) });
       const d = await r.json();
@@ -1354,6 +1536,7 @@ $('editSave').onclick = async () => {
       body: JSON.stringify({ markdown: md.value, id: currentBlock, text: editText.value, state: S }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || '写回失败');
+    formDirty = false; discardGuard = null;
     commitMarkdown(d.markdown, '写回块');
     await preview();
     // rewritten:true 时必须告警：那是"格式被规范化"的信号，沉默就等于骗人
@@ -1392,7 +1575,7 @@ function renderTplCards() {
   }
 }
 async function loadTemplate(id) {
-  if (md.value.trim() && !window.confirm('载入模板会替换当前正文，并解除与源文件的关联。继续？')) return;
+  if (md.value.trim() && !(await confirmDialog('载入模板', '载入模板会替换当前正文，并解除与源文件的关联。继续？'))) return;
   setStatus('载入模板…');
   try {
     const r = await fetch('/api/template?id=' + encodeURIComponent(id));
@@ -1403,6 +1586,7 @@ async function loadTemplate(id) {
     S.theme = d.theme; S.brand = ''; S.ratio = ''; S.size = '';
     S.paper = 'solid'; S.paperOpts = {}; S.colors = {};
     S.font = ''; S.mono = ''; S.archetype = ''; S.density = ''; S.file = '';
+    S.fontScale = 1; S.fontSizes = {};   // B2：换模板不残留上个模板的字号覆盖
     S.imageFrame = undefined; S.imageBorder = undefined; S.imageTone = undefined; S.imageRotate = undefined;
     S.sourceFile = ''; S.openedHash = '';
     S.header = undefined; S.footer = undefined; S.coverKicker = undefined;   // 换模板回到主题默认，不残留上个模板的文案
@@ -1622,12 +1806,13 @@ async function openMd(file) {
   let up = null;
   try { up = await doUpload(); }
   catch (e) {
-    const onlyTemp = window.confirm('工作副本上传失败：' + (e.message || e)
-      + '\\n\\n「确定」= 仅临时打开（不关联源文件，同目录图片可能无法解析）\\n「取消」= 放弃打开，保留当前内容');
+    const onlyTemp = await confirmDialog('工作副本上传失败', '工作副本上传失败：' + (e.message || e)
+      + '\\n\\n「仅临时打开」= 不关联源文件，同目录图片可能无法解析\\n「放弃打开」= 保留当前内容',
+      { okText: '仅临时打开', cancelText: '放弃打开' });
     if (!onlyTemp) { setStatus('已取消打开', true); return; }
   }
   // 上传成功（或用户明确选择仅临时打开）后，一次性切换正文与状态，绝不沿用旧 S.file
-  commitMarkdown(text, '打开 ' + file.name);
+  commitMarkdown(text, '打开 ' + file.name, { silent: true });
   UNDO.length = 0; REDO.length = 0; syncUndo();
   S.file = up ? up.path : '';
   S.sourceFile = real || '';
@@ -1640,7 +1825,7 @@ async function openMd(file) {
   saveHash(); syncControls();
   await preview();
   scrollPastFrontmatter();
-  toast('已载入 ' + file.name + '（' + text.length + ' 字）' + (up ? '' : ' · 仅临时打开'));
+  toast('已载入 ' + file.name + '（' + text.length + ' 字，撤销栈已重置）' + (up ? '' : ' · 仅临时打开'));
   markClean();
 }
 $('btnOpenMd').onclick = () => $('mFile').click();
@@ -1670,6 +1855,20 @@ async function upload(file, onDone) {
   toast('已上传：' + (d.savedName || d.path));
   return d;
 }
+// B3：上传防重入 + 前端体积/类型前置校验（避免等服务端拒收）
+async function uploadWithGuard(file, btn, opts) {
+  const o = opts || {};
+  if (o.acceptRe && !o.acceptRe.test(file.name)) { toast('不支持的文件类型：' + file.name); return null; }
+  if (o.maxBytes && file.size > o.maxBytes) {
+    toast('文件过大（上限 ' + Math.round(o.maxBytes / 1024 / 1024) + 'MB）');
+    return null;
+  }
+  const oldText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '上传中…'; }
+  try { return await upload(file, o.onDone); }
+  catch (err) { toast('上传失败：' + (err.message || err)); return null; }
+  finally { if (btn) { btn.disabled = false; btn.textContent = oldText; } }
+}
 function insertAtCursor(text, reason) {
   const start = md.selectionStart == null ? md.value.length : md.selectionStart;
   const end = md.selectionEnd == null ? start : md.selectionEnd;
@@ -1682,7 +1881,7 @@ $('mImgFile').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   try {
-    const d = await upload(f, null);
+    const d = await uploadWithGuard(f, $('btnInsertImg'), { maxBytes: 8 * 1024 * 1024, acceptRe: /\.(png|jpe?g|gif|webp|svg)$/i });
     if (!d || !d.path) return;
     const label = (d.savedName || f.name).replace(/\\.[^.]+$/, '');
     // 用 <...> 包裹真实相对路径：中文、空格、全角标点都能被块/行内图片解析
@@ -1690,11 +1889,11 @@ $('mImgFile').onchange = async (e) => {
   } catch (err) { toast('图片插入失败：' + (err.message || err)); }
 };
 $('pUpload').onclick = () => $('pFile').click();
-$('pFile').onchange = (e) => { if (e.target.files[0]) upload(e.target.files[0], (p) => { S.paperOpts.image = p; syncControls(); touched(); }); };
+$('pFile').onchange = (e) => { if (e.target.files[0]) uploadWithGuard(e.target.files[0], $('pUpload'), { maxBytes: 8 * 1024 * 1024, acceptRe: /\.(png|jpe?g|gif|webp|svg)$/i, onDone: (p) => { S.paperOpts.image = p; syncControls(); touched(); } }); };
 $('fUpload').onclick = () => $('fFile').click();
 $('fFile').onchange = (e) => {
   if (!e.target.files[0]) return;
-  upload(e.target.files[0], (p) => { S.fontFiles = (S.fontFiles || []).concat([p]); syncControls(); touched(); });
+  uploadWithGuard(e.target.files[0], $('fUpload'), { maxBytes: 20 * 1024 * 1024, acceptRe: /\.(woff2?|ttf|otf)$/i, onDone: (p) => { S.fontFiles = (S.fontFiles || []).concat([p]); syncControls(); touched(); } });
 };
 
 // ---- 另存为主题 ----
@@ -1714,7 +1913,7 @@ $('btnSaveTheme').onclick = async () => {
 };
 
 // ---- 导出：轮询阶段进度 + 结构化错误面板（B5）----
-let exportPollTimer = null;
+let exportPollTimer = null, exportDismissed = false;
 async function pollExport(id, startedAt) {
   try {
     const r = await fetch('/api/export/status?id=' + encodeURIComponent(id));
@@ -1724,7 +1923,10 @@ async function pollExport(id, startedAt) {
     const last = d.stages[d.stages.length - 1];
     const pct = last ? last.pct : 5;
     const card = $('exportCard');
+    if (exportDismissed) return;   // 已手动关闭：轮询继续，但不再弹回卡片
     card.className = 'export-card show' + (d.status === 'error' ? ' err' : '');
+    card.innerHTML = '<button class="mini export-close" id="btnExportClose" title="关闭导出栏">✕</button>';
+    $('btnExportClose').onclick = () => { exportDismissed = true; card.classList.remove('show'); };
     if (d.status === 'running' || d.status === 'queued') {
       const queued = d.status === 'queued';
       const trail = queued ? '排队等待空闲导出槽位（最多 2 个并发）'
@@ -1739,12 +1941,14 @@ async function pollExport(id, startedAt) {
     if (d.status === 'error') {
       const e = d.error || { code: 'UNKNOWN', title: '导出失败', message: '未知错误', suggestion: '重试' };
       const diag = esc(d.diagnostic || '');
-      card.innerHTML = '<div class="err-title">[' + esc(e.code) + '] ' + esc(e.title) + '</div>'
+      card.innerHTML = '<button class="mini export-close" id="btnExportClose" title="关闭导出栏">✕</button>'
+        + '<div class="err-title">[' + esc(e.code) + '] ' + esc(e.title) + '</div>'
         + '<div class="err-msg">' + esc(e.message) + '</div>'
         + '<div class="err-tip">建议：' + esc(e.suggestion) + '</div>'
         + (e.pathOrLine ? '<div class="path">位置：' + esc(e.pathOrLine) + '</div>' : '')
         + '<div class="err-actions"><button id="btnExportRetry">重试</button><button id="btnCopyDiag">复制诊断</button><span class="path">已等待 ' + esc(waited) + 's</span></div>'
         + '<pre class="diag">' + diag + '</pre>';
+      $('btnExportClose').onclick = () => { exportDismissed = true; card.classList.remove('show'); };
       $('btnExportRetry').onclick = () => $('btnExport').click();
       $('btnCopyDiag').onclick = () => navigator.clipboard.writeText(d.diagnostic || '').then(() => toast('诊断已复制'));
       setStatus('导出失败：' + e.title, true);
@@ -1752,8 +1956,10 @@ async function pollExport(id, startedAt) {
     }
     const res = d.result || {};
     const links = (res.outputs || []).map(o => '<a href="' + esc(o.url) + '" target="_blank">' + esc(o.name) + '</a>').join('');
-    card.innerHTML = '<div>' + links + '<a href="' + esc(res.zipUrl) + '"><b>⤓ 全部打包 .zip</b></a></div>' +
+    card.innerHTML = '<button class="mini export-close" id="btnExportClose" title="关闭导出栏">✕</button>'
+      + '<div>' + links + '<a href="' + esc(res.zipUrl) + '"><b>⤓ 全部打包 .zip</b></a></div>' +
       '<div class="path">' + esc(res.outDir) + ' · 用时 ' + esc(waited) + 's</div>';
+    $('btnExportClose').onclick = () => { exportDismissed = true; card.classList.remove('show'); };
     setStatus('导出完成：' + (res.outputs || []).length + ' 个文件');
   } catch (e) {
     clearTimeout(exportPollTimer);
@@ -1768,6 +1974,7 @@ $('btnExport').onclick = async () => {
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || '导出失败');
     clearTimeout(exportPollTimer);
+    exportDismissed = false;
     await pollExport(d.id, Date.now());
   } catch (e) { setStatus(e.message, true); }
   finally { btn.disabled = false; }
@@ -1827,6 +2034,7 @@ $('insKind').onchange = (e) => {
 md.addEventListener('focus', () => { typingBefore = md.value; });
 md.addEventListener('beforeinput', () => { if (typingBefore === null) typingBefore = md.value; });
 md.addEventListener('blur', flushTypingUndo);
+editText.addEventListener('input', () => { formDirty = true; });
 md.addEventListener('input', () => {
   if (typingBefore === null) typingBefore = md.value;
   saveHash(); schedule(); scheduleDraft(); markDirty();
@@ -1834,7 +2042,7 @@ md.addEventListener('input', () => {
   typingTimer = setTimeout(flushTypingUndo, 800);
 });
 md.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); preview(); } });
-window.addEventListener('resize', () => { if (outlineData.length) preview(); });
+window.addEventListener('resize', () => { if (lastPreview) requestAnimationFrame(layoutCards); });
 // ---- 显式写回源文件（B4）：默认不静默覆盖，仅桌面版关联源文件时写回 ----
 let sourceDirty = false;
 function syncSourceTag() {
@@ -1843,9 +2051,11 @@ function syncSourceTag() {
     tag.className = 'source-tag' + (sourceDirty ? ' dirty' : '');
     tag.textContent = sourceDirty ? '● 源文件有未保存改动' : '✓ 已关联源文件';
     tag.title = S.sourceFile;
+    $('btnSaveSource').textContent = '保存';
   } else {
     tag.className = 'source-tag copy';
     tag.textContent = '副本模式 · 未修改源文件';
+    $('btnSaveSource').textContent = '下载 .md';
     tag.title = '浏览器模式或未关联真实 MD 文件';
   }
 }
@@ -1892,7 +2102,7 @@ async function saveSource(force) {
     }
     if (res.conflict) {
       setStatus('冲突：源文件已被外部修改，未覆盖', true);
-      const overwrite = window.confirm('源文件已被外部修改，拒绝直接覆盖。\\n\\n「确定」= 强制覆盖（仍会先备份外部版本）\\n「取消」= 放弃写回，保留当前编辑');
+      const overwrite = await confirmDialog('源文件已被外部修改', '源文件已被外部修改，拒绝直接覆盖。\\n\\n「强制覆盖」= 仍会先备份外部版本\\n「放弃写回」= 保留当前编辑', { okText: '强制覆盖', cancelText: '放弃写回' });
       if (overwrite) return saveSource(true);
       return;
     }
@@ -1910,8 +2120,11 @@ document.addEventListener('click', (e) => {
 });
 document.querySelectorAll('#mtabs button').forEach((b) => {
   b.onclick = () => {
-    document.body.classList.remove('m-view-src', 'm-view-prev', 'm-view-panel');
-    document.body.classList.add('m-view-' + b.getAttribute('data-m'));
+    const m = b.getAttribute('data-m');
+    if (S.mode === 'src') { S.mode = 'fine'; applyMode(); saveHash(); }
+    if (m === 'outline') closeOutlineDrawer();
+    document.body.classList.remove('m-view-src', 'm-view-outline', 'm-view-prev', 'm-view-panel');
+    document.body.classList.add('m-view-' + m);
     document.querySelectorAll('#mtabs button').forEach((x) => x.classList.toggle('on', x === b));
   };
 });
@@ -1919,6 +2132,8 @@ document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === '.') { e.preventDefault(); togglePanel(); }
   const mod = e.metaKey || e.ctrlKey;
   const key = e.key.toLowerCase();
+  if (e.key === 'Escape') { if (confirmResolve) finishConfirm(false); closeOutlineDrawer(); closeWideModal(); closePop(); $('moreMenu').open = false; return; }
+  if (mod && e.shiftKey && key === 'o') { e.preventDefault(); toggleOutlineDrawer(); return; }
   if (mod && key === 's') { e.preventDefault(); saveSource(); return; }
   if (mod && (key === 'z' && e.shiftKey || key === 'y')) { e.preventDefault(); $('btnRedo').click(); return; }
   if (mod && key === 'z' && document.activeElement !== md) { e.preventDefault(); flushTypingUndo(); $('btnUndo').click(); }
@@ -1932,8 +2147,12 @@ document.addEventListener('keydown', (e) => {
   applyMode();
   syncUndo();
   if (restored) {
-    // 刷新/分享链接：内容由用户自己带（没有存 md，存的是文件路径），先放示例兜底
-    try { const r = await fetch('/api/demo'); md.value = await r.text(); } catch (e) { setStatus('示例载入失败，已放入空白模板', true); md.value = '# 标题\\n\\n正文'; }
+    // 刷新/分享链接：先查草稿，有则弹恢复条且不盲闪 demo
+    const hasDraft = await checkDraft();
+    if (!hasDraft) {
+      try { const r = await fetch('/api/demo'); md.value = await r.text(); }
+      catch (e) { setStatus('示例载入失败，已放入空白模板', true); md.value = '# 标题\\n\\n正文'; }
+    }
   } else {
     // 首屏不空白（§25.3）：直接放一份成品，用户看到的是"能做成什么样"，不是一片空白 + 说明
     try {

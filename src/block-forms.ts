@@ -9,6 +9,7 @@ import { ImageFrame, formatImageFrameArgs, parseImageFrameArgs } from './design/
 import { ChartType, ChartOptions, VALID_TYPES, DEFAULT_OPTIONS } from './chart/types';
 import { htmlToPlain } from './inline';
 import { addQuote, stripQuote } from './rewrite';
+import { FOOTNOTE_FORM_RE, FOOTNOTE_ID_RE } from './parser';
 
 export interface ImageForm {
   kind: 'image';
@@ -232,10 +233,24 @@ export function formOf(block: Block, markdown?: string): BlockForm | null {
   }
 
   if (block.type === 'footnotes' && block.footnotes) {
+    // A1：优先按每条 note.src 精确取原文（含缩进续行），分散脚注之间的正文行一概不碰；
+    // 无 src 的历史调用回退为正文行正则扫描（兼容前导空格，不隐式放宽解析侧）。
+    if (src && block.footnotes.every((n) => n.src)) {
+      const all = markdown ? markdown.replace(/\r\n/g, '\n').split('\n') : [];
+      const depth = block.quoteDepth || 0;
+      const items = block.footnotes.map((n) => {
+        const s = n.src!;
+        const seg = all.slice(s.start, s.end + 1).map((l) => (depth ? stripQuote(l, depth) : l));
+        const head = seg[0].match(FOOTNOTE_FORM_RE);
+        const body = [head ? head[2].trim() : '', ...seg.slice(1).map((l) => l.trim())].filter(Boolean);
+        return { id: head ? head[1].trim() : n.id, text: body.join(' ') };
+      });
+      return { kind: 'footnotes', items };
+    }
     if (src) {
       const items: { id: string; text: string }[] = [];
       for (const l of src) {
-        const m = l.match(/^\s*\[\^([^\]]+)\]:\s*(.*)$/);
+        const m = l.match(FOOTNOTE_FORM_RE);
         if (m) items.push({ id: m[1].trim(), text: m[2].trim() });
       }
       return { kind: 'footnotes', items };
@@ -487,8 +502,8 @@ export function validateForm(raw: unknown, expected: FormKind | string): BlockFo
     const items = rawItems.map((it, i) => {
       if (!it || typeof it !== 'object') throw new Error(`第 ${i + 1} 条脚注格式不对`);
       const o = it as Record<string, unknown>;
-      const id = text(o.id ?? '', `第 ${i + 1} 条脚注编号`, 16);
-      if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`第 ${i + 1} 条脚注编号只能是字母/数字/-/_`);
+      const id = text(o.id ?? '', `第 ${i + 1} 条脚注编号`, 40);
+      if (!FOOTNOTE_ID_RE.test(id)) throw new Error(`第 ${i + 1} 条脚注编号不合法：${id}（1–40 个字符，不能含空格或 ]，支持中文）`);
       if (seen.has(id)) throw new Error(`脚注编号重复：${id}`);
       seen.add(id);
       const body = text(o.text ?? '', `脚注 ${id} 的内容`, FORM_LIMITS.footText);
@@ -526,11 +541,59 @@ export function applyForm(markdown: string, block: Block, form: BlockForm): { ma
     form.kind === 'image' && !form.src && block.image ? { ...form, src: block.image.src } : form;
 
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const depth = block.quoteDepth || 0;
+
+  // A1：脚注走专用无损回写路径。
+  // 旧版用单个 at:{start,end} 整块覆盖，顶部 [^1] 与文末 [^2] 之间的正文会被整段删掉。
+  // 现在按每条 note.src 倒序原地替换/删除，新增脚注追加到最后一条定义之后，绝不触碰正文行。
+  if (form.kind === 'footnotes') {
+    const existing = block.footnotes || [];
+    if (!existing.length || existing.some((n) => !n.src)) {
+      throw new Error('脚注块缺少逐条源码位置，无法安全写回（请重新打开文档）');
+    }
+    for (const n of existing) {
+      const r = n.src!;
+      if (r.start < 0 || r.end >= lines.length || r.start > r.end) {
+        throw new Error(`脚注定义源码位置越界：${n.id}（${r.start}-${r.end} / 共 ${lines.length} 行）`);
+      }
+    }
+    const defRows = new Set<number>();
+    for (const n of existing) for (let i = n.src!.start; i <= n.src!.end; i++) defRows.add(i);
+    // 正文快照：剔除全部脚注定义行后，写回前后必须逐字节相等
+    const bodyBefore = lines.filter((_, i) => !defRows.has(i));
+
+    const byId = new Map(existing.map((n) => [n.id, n]));
+    const newById = new Map(form.items.map((it) => [it.id, it]));
+    const edits: { start: number; end: number; text: string[] }[] = existing.map((n) => ({
+      start: n.src!.start,
+      end: n.src!.end,
+      text: newById.has(n.id) ? [addQuote(`[^${n.id}]: ${newById.get(n.id)!.text}`, depth)] : [],
+    }));
+    const added = form.items.filter((it) => !byId.has(it.id))
+      .map((it) => addQuote(`[^${it.id}]: ${it.text}`, depth));
+    if (added.length) {
+      const last = existing[existing.length - 1].src!;
+      edits.push({ start: last.end + 1, end: last.end, text: added });
+    }
+    // 倒序应用，行号不漂移；同起点时先处理插入（起点更大）
+    edits.sort((a, b) => b.start - a.start || b.end - a.end);
+    const out = lines.slice();
+    const keep = lines.map((_, i) => !defRows.has(i));
+    for (const e of edits) {
+      out.splice(e.start, e.end - e.start + 1, ...e.text);
+      keep.splice(e.start, e.end - e.start + 1, ...e.text.map(() => false));
+    }
+    const bodyAfter = out.filter((_, i) => keep[i]);
+    if (bodyBefore.join('\n') !== bodyAfter.join('\n')) {
+      throw new Error('脚注写回会影响正文内容，已拒绝本次保存（请重新打开脚注表单）');
+    }
+    return { markdown: out.join('\n') };
+  }
+
   const { start, end } = block.src;
   if (start < 0 || end >= lines.length || start > end) {
     throw new Error(`源码位置越界：${start}-${end} / 共 ${lines.length} 行`);
   }
-  const depth = block.quoteDepth || 0;
   const next = renderFormSource(safe).map((l) => addQuote(l, depth));
   return { markdown: [...lines.slice(0, start), ...next, ...lines.slice(end + 1)].join('\n') };
 }

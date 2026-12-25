@@ -12,6 +12,7 @@ import { buildHTML, buildPDFHTML } from './html';
 async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number): Promise<FontStatus> {
   const max = 6;
   let scale = 1;
+  let lastDims = { h: 0, avail: 0 };
   let status: FontStatus = { loaded: [], failed: [], declared: 0 };
   for (let attempt = 0; attempt < max; attempt++) {
     await page.setContent(buildHTML(slots, token, pageNo, total, scale), { waitUntil: 'load' });
@@ -27,11 +28,12 @@ async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: Desig
       const used = last ? Math.ceil(last.getBoundingClientRect().bottom - top) : 0;
       return { h: used, avail: c.clientHeight };
     });
+    lastDims = dims;
     if (dims.h <= dims.avail + 4) return status; // 通过
     scale = Math.max(0.62, scale * 0.94);  // 降级：整体缩小字号
   }
   // 到达这里说明内容过密，仍输出（分页阶段应尽量规避）
-  console.warn(`  ⚠ 第 ${pageNo} 页在 ${max} 次降级后仍偏密，建议拆分内容`);
+  console.warn(`  ⚠ 第 ${pageNo} 页在 ${max} 次降级后内容高 ${lastDims.h}px 仍超过可用 ${lastDims.avail}px，正文可能压到页脚；建议拆分内容或换用更大画幅`);
   return status;
 }
 

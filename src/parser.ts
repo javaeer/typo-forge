@@ -7,12 +7,19 @@
 // 前面是空行时它才是分隔线。顺序放反，`标题\n---` 就会被拆成「段落 + 分隔线」。
 //
 // 纯函数、无 IO，保证确定性。
-import { ContentIR, Block, Directive, DirectiveKind, ListItem, TableSpec, TableAlign, Diagnostic, ImageAsset } from './types';
+import { ContentIR, Block, Directive, DirectiveKind, ListItem, TableSpec, TableAlign, Diagnostic, ImageAsset, FootNote, SourceRange } from './types';
 import { parseChart } from './chart/parse';
 import { parseImageFrameArgs } from './design/image-frame';
 import { renderInline, joinSoftLines, hasHardBreak } from './inline';
 
 const DIRECTIVES: DirectiveKind[] = ['stat', 'quote', 'steps'];
+
+// v3.0 审计 A1：脚注 ID 与定义行正则的单一真源。
+// 解析侧严格无前导空格（避免 4 空格缩进代码块里的 `[^1]:` 示例被当脚注）；
+// 表单读侧兼容前导空格（历史源码投影）；写回统一无前导空格 —— 显式决策，不隐式放宽。
+export const FOOTNOTE_ID_RE = /^[^\]\s]{1,40}$/;
+export const FOOTNOTE_DEF_RE = /^\[\^([^\]\s]{1,40})\]:\s*(.*)$/;
+export const FOOTNOTE_FORM_RE = /^\s*\[\^([^\]\s]{1,40})\]:\s*(.*)$/;
 
 // 行首加粗标签保留换行（v2.4.2；v2.5.0 收窄为「标签行」规则）：
 // 只认 `**标签**：…` 这种带冒号的 run-in 标签（1–24 字），且必须上一行整体是 **…**
@@ -315,8 +322,8 @@ function maskCodeForScan(lines: string[]): string[] {
   return out;
 }
 
-function collectFootnotes(lines: string[]): { lines: string[]; notes: { id: string; text: string }[]; at?: { start: number; end: number } } {
-  const notes: { id: string; text: string }[] = [];
+function collectFootnotes(lines: string[]): { lines: string[]; notes: (FootNote & { src: SourceRange })[]; at?: { start: number; end: number } } {
+  const notes: (FootNote & { src: SourceRange })[] = [];
   const out = lines.slice();
   let at: { start: number; end: number } | undefined;
   let fence: { ch: string; len: number } | null = null;
@@ -330,7 +337,7 @@ function collectFootnotes(lines: string[]): { lines: string[]; notes: { id: stri
       continue;
     }
     if (fence) continue;
-    const m = out[i].match(/^\[\^([^\]\s]{1,40})\]:\s*(.*)$/);
+    const m = out[i].match(FOOTNOTE_DEF_RE);
     if (!m) continue;
     const start = i;
     const body = [m[2]];
@@ -343,7 +350,8 @@ function collectFootnotes(lines: string[]): { lines: string[]; notes: { id: stri
       i++;
     }
     i--;
-    notes.push({ id: m[1], text: body.filter(Boolean).join(' ') });
+    // A1：每条定义记录自身的行区间（含缩进续行），后续按条精确回写，绝不触碰正文行
+    notes.push({ id: m[1], text: body.filter(Boolean).join(' '), src: { start, end: i } });
     at = at ? { start: at.start, end: i } : { start, end: i };
   }
   return { lines: out, notes, at };
@@ -364,7 +372,7 @@ function extractFrontmatter(lines: string[]): {
     if (/^\s*---\s*$/.test(lines[i])) { end = i; break; }
   }
   if (end < 0) return { lines, lineOffset: 0, diagnostics: [] };
-  const frontmatter: Record<string, string> = {};
+  const frontmatter: Record<string, string> = Object.create(null);
   const diagnostics: Diagnostic[] = [];
   for (let i = 1; i < end; i++) {
     const raw = lines[i];
@@ -413,7 +421,11 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
       id: id(),
       type: 'footnotes',
       text: '',
-      footnotes: fn.notes.map((n) => ({ id: n.id, text: renderInline(n.text) })),
+      footnotes: fn.notes.map((n) => ({
+        id: n.id,
+        text: renderInline(n.text),
+        src: { start: n.src.start + fm.lineOffset, end: n.src.end + fm.lineOffset },
+      })),
       src: fn.at ? { start: fn.at.start + fm.lineOffset, end: fn.at.end + fm.lineOffset } : { start: 0, end: 0 },
     });
   }
@@ -551,7 +563,7 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
         if (/^#{1,6}\s/.test(cur) || /^```/.test(cur) || /^:::\s*[A-Za-z]/.test(cur)) {
           const what = /^```/.test(cur) ? '代码块' : /^:::\s*[A-Za-z]/.test(cur) ? '另一个指令块' : '标题';
           throw new Error(
-            `指令块未闭合：第 ${start + 1} 行 :::${kind} 在第 ${i + 1} 行撞上了${what}，八成是忘了写收尾的 :::\n` +
+            `指令块未闭合：第 ${start + ctx.lineOffset + 1} 行 :::${kind} 在第 ${i + ctx.lineOffset + 1} 行撞上了${what}，八成是忘了写收尾的 :::\n` +
             `  不收尾会把后面所有内容都吞进这个块里`
           );
         }
@@ -560,12 +572,12 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
       }
       if (i >= lines.length) {
         throw new Error(
-          `指令块未闭合：第 ${start + 1} 行 :::${kind} 没有收尾的 :::\n` +
+          `指令块未闭合：第 ${start + ctx.lineOffset + 1} 行 :::${kind} 没有收尾的 :::\n` +
           `  不收尾会把后面所有内容都吞进这个块里，所以这里直接报错`
         );
       }
       i++;
-      const block = buildDirective(kind, dir[2].trim(), buf, start + 1);
+      const block = buildDirective(kind, dir[2].trim(), buf, start + ctx.lineOffset + 1);
       // C14：走 push() 才能带上 quoteDepth（引用里的 :::stat 回写时才知道要补 `>` 前缀）
       push({ ...block, src: { start, end: i - 1 } });
       continue;

@@ -3,7 +3,7 @@ import { Block, DesignToken, LayoutPlan, LayoutSlot, StatParts, ListItem } from 
 import { Plugin, applyVariantPlugins } from './plugin';
 import { chartHeight } from './chart/render';
 import { textWidthCoarse, titleScaleFor, charWidthCoarse } from './metrics';
-import { typeSizes } from './design/type-parts';
+import { typeSizes, subsectionSize } from './design/type-parts';
 import { resolveFrame, type ImageFrame, type ResolvedFrame } from './design/image-frame';
 
 /**
@@ -59,7 +59,7 @@ export function decideVariant(block: Block, plugins: Plugin[] = []): string {
   else if (!a) variant = 'prose';
   else {
     switch (block.type) {
-      case 'heading': variant = block.level === 1 ? 'cover' : 'section'; break;
+      case 'heading': variant = block.level === 1 ? 'cover' : (block.level === 2 ? 'section' : 'subsection'); break;
       case 'list': variant = a.intent === 'sequence' ? 'numbered-list' : 'bullet-list'; break;
       case 'quote': variant = 'pull-quote'; break;
       case 'code': variant = 'code-block'; break;
@@ -507,6 +507,11 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
     case 'section':
       // h2 行高 1.4，无内外边距（装饰线用 border-left，不占高度）
       return lines(block.text, z.h2) * z.h2 * 1.4 + gap;
+    case 'subsection': {
+      // C2：h3/h4 独立字阶与轻量装饰（与 buildPageCSS 的 subsectionSize 同源）
+      const hs = subsectionSize(token);
+      return lines(block.text, hs) * hs * 1.45 + Math.round(z.chrome * 0.6) + gap;
+    }
     case 'table': {
       // 表格高度：表头 + 各行；每行按「该行最挤的格子折成几行」算
       if (!block.table) return 120;
@@ -559,7 +564,8 @@ export function estimateHeight(slot: Omit<LayoutSlot, 'estimated'>, token: Desig
       return 2 + 48 + gap;
     case 'callout': {
       // 32 内边距 ×2 + 6 顶部强调线；段落内 <br> 分段估行
-      const n = blockLineCount(block.text, z.callout, cw);
+      // C3：.callout 左右各 32px 内边距，估行宽度必须扣掉 64px，否则长文本提前换行、估算偏矮
+      const n = blockLineCount(block.text, z.callout, cw - 64);
       return n * z.callout * token.type.lineHeight + 64 + 6 + gap;
     }
     default: {
@@ -829,7 +835,7 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
     const next = slots[i + 1] && slots[i + 1].block.type !== 'page-break' ? slots[i + 1] : undefined;
     // 标题不许落在页底：孤零零一行标题，翻页后才见到它的内容，是最典型的排版事故。
     // 上限取 0.6 页，避免下一块本身就占满一页时，把标题推到前一页造成更大的空洞。
-    const reserve = next && slot.variant === 'section'
+    const reserve = next && (slot.variant === 'section' || slot.variant === 'subsection')
       ? Math.min(next.estimated, Math.round(usable * 0.6))
       : 0;
 
@@ -883,10 +889,30 @@ export function buildPlan(blocks: Block[], token: DesignToken, plugins: Plugin[]
   // 保证至少一页
   if (!pages.length) pages.push([]);
 
+  // C4：排版可观测性提示（复用 LayoutPlan，不另起通道；不写入产出 HTML）
+  const warnings: NonNullable<LayoutPlan['warnings']> = [];
+  const pageCw = token.canvas.width - token.space.cardPadding * 2;
+  pages.forEach((pg, p) => {
+    const usedH = pg.reduce((s, x) => s + x.estimated, 0);
+    if (usedH / usable > 0.94) {
+      warnings.push({ page: p + 1, kind: 'tight-fit', message: '页面紧贴页脚 · 建议拆页' });
+    }
+    for (const sl of pg) {
+      if (sl.block.type === 'table' && sl.block.table && sl.block.table.head.length >= 6) {
+        const avg = pageCw / sl.block.table.head.length;
+        if (avg < 120) {
+          warnings.push({ page: p + 1, kind: 'wide-table', message: '宽表列过窄 · 建议换横版画幅或拆表' });
+          break;
+        }
+      }
+    }
+  });
+
   return {
     theme: token.id,
     slots,
     pages,
     constraints: ['no-overflow', 'baseline-grid', 'widow-orphan', 'keep-together'],
+    warnings,
   };
 }

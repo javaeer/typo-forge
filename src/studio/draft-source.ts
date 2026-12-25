@@ -88,10 +88,10 @@ function draftText(s) {
 async function checkDraft() {
   try {
     const rec = await draftRead();
-    if (!rec || !rec.markdown) return;
+    if (!rec || !rec.markdown) return false;
     let dismissed = '';
     try { dismissed = localStorage.getItem(DRAFT_DISMISS) || ''; } catch {}
-    if (dismissed === rec.contentHash) return;
+    if (dismissed === rec.contentHash) return false;
     const bar = $('draftBar');
     const when = new Date(rec.updatedAt).toLocaleString();
     const summary = String(rec.markdown).replace(/\s+/g, ' ').slice(0, 70);

@@ -182,12 +182,20 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
       const m = /\bdata-src="([^"]*)"/.exec(tag);
       if (!m) return tag;
       const inl = resolveSrc(unescapeAttr(m[1]));
-      return tag.replace(/(?<![-\w])src="[^"]*"/, `src="${inl.uri}"`);
+      // 替换 src 后剥离编译期占位属性 data-src，避免导出 HTML 泄露本地相对路径/文件名
+      return tag.replace(/(?<![-\w])src="[^"]*"/, `src="${inl.uri}"`)
+        .replace(/\s+data-src="[^"]*"/, '');
     });
   };
 
   const walk = (bs: ContentIR['blocks']): void => {
     for (const b of bs) {
+      // A2：代码块 / 图表围栏里的示例 HTML（如 <img class="inline-img" data-src="...">）
+      // 只是文本，不能当真实图片去解析 —— 否则一段语法示例就能让整篇编译失败或篡改代码原文。
+      if (b.type === 'code' || b.type === 'chart') {
+        if (b.children?.length) walk(b.children);
+        continue;
+      }
       if (b.type === 'image' && b.image) {
         const inl = resolveSrc(b.image.src);
         b.image = { ...b.image, uri: inl.uri, width: inl.width, height: inl.height };

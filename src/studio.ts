@@ -447,6 +447,8 @@ export function createStudioServer(): StudioServer {
           blocks: ir.blocks.length,
           pages: total,
           html: pages.map((h) => Buffer.from(h, 'utf-8').toString('base64')),
+          pageBlockIds: plan.pages.map((p) => Array.from(new Set(p.map((s) => s.block.id)))),
+          warnings: plan.warnings || [],
           outline: editableBlocks(ir.blocks),
           meta: {
             blocks: ir.blocks.length,

@@ -8,7 +8,9 @@
     "muted": "#8A90A0",
     "accent": "#4EC9B0",
     "surface": "#1A1D25",
-    "border": "#2A2F3A"
+    "border": "#2A2F3A",
+    "codeBg": "#0B0D12",
+    "codeFg": "#DCE2EC"
   },
   "type": {
     "family": "Noto Sans CJK SC",

@@ -164,6 +164,19 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<{ 
       if (!outDir.startsWith(cwd + path.sep)) {
         throw new Error(`outDir 越出当前工作目录：${rawOut}`);
       }
+      // A3：词法检查挡不住目录软链逃逸（cwd/out -> /etc）。向上追溯最近的已存在父目录，
+      // 用 realpath 校验它仍在 cwd 的真实路径内；outDir 本身已存在则直接 realpath 它。
+      let probe = outDir;
+      while (!fs.existsSync(probe)) {
+        const parent = path.dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+      }
+      const realCwd = fs.realpathSync(cwd);
+      const realProbe = fs.realpathSync(probe);
+      if (realProbe !== realCwd && !realProbe.startsWith(realCwd + path.sep)) {
+        throw new Error(`outDir 通过符号链接越出当前工作目录：${rawOut}`);
+      }
       const manifest = await silent(() =>
         compileAndRenderMCP(String(args.markdown || ''), {
           theme: String(args.theme || 'editorial'),

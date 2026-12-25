@@ -71,8 +71,9 @@ export interface DefItem {
 
 // 脚注：正文里的 [^1] 收成文末的"注"
 export interface FootNote {
-  id: string;     // 方括号里的标记（一般就用数字）
-  text: string;   // 已转行内 HTML
+  id: string;       // 方括号里的标记（一般就用数字）
+  text: string;     // 已转行内 HTML
+  src?: SourceRange; // v3.0 审计 A1：每条定义自身的原文件行区间（含缩进续行），供表单无损回写
 }
 
 // 列表条目：depth=0 是顶层，checked 只在任务列表（- [ ]）里有值
@@ -219,6 +220,8 @@ export interface DesignToken {
     accent: string;
     surface: string;
     border: string;
+    codeBg?: string;                // C3：代码块底色令牌（浅色主题不配置时逐字节不变）
+    codeFg?: string;                // C3：代码块文字令牌
     palette?: string[];              // 工厂派生的同源多色板（与正文同源）
   };
   type: {
@@ -254,6 +257,8 @@ export interface LayoutPlan {
   slots: LayoutSlot[];
   pages: LayoutSlot[][];
   constraints: string[];
+  /** C4：排版可观测性提示（宽表/紧贴页脚），仅在 Studio 卡片角标展示，不写入产出 HTML */
+  warnings?: { page: number; kind: 'wide-table' | 'tight-fit'; message: string }[];
 }
 
 export interface RenderManifest {

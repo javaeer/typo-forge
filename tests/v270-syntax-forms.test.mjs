@@ -117,7 +117,7 @@ test('图片帧序列化与解析互逆（键序固定、默认不写花括号�
     assert.equal(formatImageFrameArgs(back), s, `往返不稳定：${JSON.stringify(c)}`);
   }
   assert.equal(formatImageFrameArgs({}), '', '空帧不应写花括号');
-  assert.equal(formatImageFrameArgs({ kind: 'plain' }), '', 'plain 单独出现不写（默认路径）');
+  assert.equal(formatImageFrameArgs({ kind: 'plain' }), 'frame=plain', '显式 plain 须写出以覆盖全局帧（A4）');
   assert.equal(formatImageFrameArgs({ kind: 'plain', border: 'solid' }), 'frame=plain,border=solid');
 });
 
@@ -166,7 +166,7 @@ test('非法表单输入：一律中文报错，不静默降级', () => {
     [{ kind: 'deflist', items: [{ term: '', def: 'x' }] }, 'deflist', /术语不能为空/],
     [{ kind: 'footnotes', items: [] }, 'footnotes', /至少要有一条/],
     [{ kind: 'footnotes', items: [{ id: '1', text: 'a' }, { id: '1', text: 'b' }] }, 'footnotes', /编号重复/],
-    [{ kind: 'footnotes', items: [{ id: 'bad id', text: 'a' }] }, 'footnotes', /只能是字母/],
+    [{ kind: 'footnotes', items: [{ id: 'bad id', text: 'a' }] }, 'footnotes', /编号不合法/],
     [{ kind: 'stat', value: '1', label: 'a\nb' }, 'stat', /不能换行/],
     [{ kind: 'image', alt: '图', src: './a.png', frame: { kind: 'sticky' } }, 'stat', /表单类型不匹配/],
   ];

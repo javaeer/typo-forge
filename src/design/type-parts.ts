@@ -49,6 +49,10 @@ export const FONT_SIZE_MIN = 8;
 export const FONT_SIZE_MAX = 200;
 
 export type Sizes = Record<string, number>;
+/** C2：### 及以下小标题的派生字号（CSS 派生，不新增 FONT_SIZE_PARTS 键，守住 30 部件契约） */
+export function subsectionSize(token: DesignToken): number {
+  return Math.round(typeSizes(token).h2 * 0.78);
+}
 
 /** 按 token.type.scale 原公式派生全部部件的默认字号 */
 export function defaultSizes(token: DesignToken): Record<string, number> {

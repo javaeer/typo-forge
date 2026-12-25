@@ -168,9 +168,9 @@ export function formatImageFrameArgs(frame: ImageFrame): string {
   push('pad', frame.pad);
   push('rotate', frame.rotate);
   if (frame.tape !== undefined) others.push(`tape=${frame.tape ? 1 : 0}`);
-  // frame=plain 只有「同时设了别的参数」时才需要显式写出：
-  // 否则全局默认是 sticky 时，单图的 plain 会被全局帧覆盖掉。
-  if (frame.kind && (frame.kind !== 'plain' || others.length)) parts.push(`frame=${frame.kind}`);
+  // A4：只要显式选了帧（含 plain）就写出 frame=kind —— 全局帧为 sticky 时，
+  // 单图选 plain 必须能覆盖；未选（undefined）时不输出，保持「跟随全局预设」。
+  if (frame.kind) parts.push(`frame=${frame.kind}`);
   parts.push(...others);
   return parts.join(',');
 }
@@ -243,13 +243,34 @@ export function frameFromGlobal(o: {
   return Object.keys(f).length ? f : undefined;
 }
 
+/**
+ * A4：给任意合法色值附透明度，替代脆弱的 `${c}55` 拼接。
+ * 严格 #RRGGBB 拼 hex 透明度；#RGB 展开；rgb()/rgba() 转 rgba(r,g,b,a)；
+ * 命名色回退 color-mix；无法解析回退 #8A8175 —— 绝不产出无效 CSS。
+ */
+export function withAlpha(color: string, alpha: number): string {
+  const a = Math.max(0, Math.min(1, alpha));
+  const c = String(color || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(c)) return c + Math.round(a * 255).toString(16).padStart(2, '0');
+  if (/^#[0-9a-fA-F]{3}$/.test(c)) {
+    const hex = '#' + c.slice(1).split('').map((x) => x + x).join('');
+    return hex + Math.round(a * 255).toString(16).padStart(2, '0');
+  }
+  const rgb = c.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/);
+  if (rgb && [rgb[1], rgb[2], rgb[3]].every((n) => Number(n) <= 255)) {
+    return `rgba(${Number(rgb[1])},${Number(rgb[2])},${Number(rgb[3])},${Number(a.toFixed(3))})`;
+  }
+  if (/^[a-zA-Z]{3,20}$/.test(c)) return `color-mix(in srgb, ${c} ${Math.round(a * 100)}%, transparent)`;
+  return '#8A8175';
+}
+
 /** 投影白名单 → 确定性 box-shadow（无任何用户输入拼接） */
 export function frameShadowCSS(kind: ImageShadowKind, token?: DesignToken): string {
   const c = token?.color.muted || '#8A8175';
   switch (kind) {
-    case 'soft': return `0 8px 26px ${c}55`;
-    case 'hard': return `6px 6px 0 ${c}88`;
-    case 'lift': return `0 3px 8px ${c}66, 0 14px 30px ${c}33`;
+    case 'soft': return `0 8px 26px ${withAlpha(c, 0.33)}`;
+    case 'hard': return `6px 6px 0 ${withAlpha(c, 0.53)}`;
+    case 'lift': return `0 3px 8px ${withAlpha(c, 0.4)}, 0 14px 30px ${withAlpha(c, 0.2)}`;
     default: return 'none';
   }
 }

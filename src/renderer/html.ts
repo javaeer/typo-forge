@@ -4,6 +4,7 @@ import { LayoutSlot, DesignToken, LayoutRecipe, ListItem } from '../types';
 import { chartToSVG, chartHeight } from '../chart/render';
 import { defaultRecipe, densityMultiplier } from '../design/recipe';
 import { imageBox, imageFrameBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, tableColRatios, defMetrics, decideVariant, footerMetrics, contentUsableHeight, coverTitleMetrics } from '../layout';
+import { subsectionSize } from '../design/type-parts';
 import { frameShadowCSS, resolveFrame, TAPE_HEIGHT } from '../design/image-frame';
 import { titleScaleFor } from '../metrics';
 import { typeSizes } from '../design/type-parts';
@@ -210,6 +211,11 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
     }
     case 'section':
       return `<div class="slot section"><span class="sec-num"></span><h2>${safeHtml(block.text)}</h2></div>`;
+    case 'subsection': {
+      // C2：level>=4 用 h4，其余用 h3 —— 不再把所有 ###–###### 塌成同尺寸 <h2>
+      const tag = block.level && block.level >= 4 ? 'h4' : 'h3';
+      return `<div class="slot subsection"><${tag}>${safeHtml(block.text)}</${tag}></div>`;
+    }
     case 'numbered-list':
       return `<div class="slot">${renderListBlock(block, 'num-list')}</div>`;
     case 'bullet-list':
@@ -400,6 +406,9 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
   const b = px0(z.body);
   const h = px0(z.h2);
   const title = px0(z.h1);
+  const coverTitle = px0(z.coverTitle);   // C1：与 coverTitleMetrics 同源（scale[4]）
+  const hasSub = flat.some((x) => x.variant === 'subsection');
+  const h3Size = px0(subsectionSize(token));
   // 页眉/页脚跟着安全区走：默认 cardPadding=90 时恰好是 44 / 40（老基线逐字节不变），
   // 换窄画幅时自动收进，避免页眉压在正文上。
   const { chromeTop, footerBottom } = footerMetrics(token);
@@ -554,6 +563,9 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
     .content { min-height:${contentUsableHeight(token)}px; }
     .slot { margin-bottom:${Math.round(token.space.unit * 3.5 * scale)}px; }
     h1 { font-size:${title}px; font-weight:700; line-height:1.35; letter-spacing:1px; }
+    .cover h1 { font-size:${coverTitle}px; }
+    ${hasSub ? `h3,h4 { font-size:${h3Size}px; font-weight:700; line-height:1.45; letter-spacing:.5px; margin-bottom:${Math.round(z.chrome * 0.6 * scale)}px; }
+    h3::before,h4::before { content:""; display:inline-block; width:4px; height:4px; border-radius:50%; background:${token.color.accent}; margin-right:10px; vertical-align:middle; }` : ''}
     .kicker { font-family:${sansStack}; font-size:${px0(z.kicker)}px; color:${token.color.accent};
       font-weight:700; margin-bottom:28px; letter-spacing:3px; }
     .cover-rule { width:120px; height:6px; background:${token.color.accent}; margin-top:48px; }
@@ -572,7 +584,7 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
     .bul-list li::before { content:"—"; position:absolute; left:4px; color:${token.color.accent}; font-weight:700; }
     blockquote { font-size:${px0(z.quote)}px; line-height:${token.type.lineHeight}; color:${token.color.fg};
       border-left:8px solid ${token.color.accent}; padding:16px 0 16px 36px; font-style:italic; }
-    pre { background:${token.color.fg}; color:${token.color.bg}; padding:${Math.round(36 * scale)}px;
+    pre { background:${token.color.codeBg || token.color.fg}; color:${token.color.codeFg || token.color.bg}; padding:${Math.round(36 * scale)}px;
       border-radius:${token.radius}px; font-size:${px0(z.code)}px; line-height:1.6; overflow:hidden;
       font-family:${monoStack}; white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere; }
     /* UA 样式表给 code 单独写了 font-family:monospace，会盖掉 pre 上的字体栈，
@@ -642,6 +654,7 @@ export function buildPDFHTML(pages: LayoutSlot[][], token: DesignToken, scale = 
   const css = buildPageCSS(flat, token, scale);
   const total = pages.length;
   const pdfCSS = `
+    @page { size: ${token.canvas.width}px ${token.canvas.height}px; margin: 0; }
     body { padding:0; }
     .pdf-page { position:relative; width:${token.canvas.width}px; padding:${token.space.cardPadding}px;
       box-sizing:border-box; background:${token.color.bg}; page-break-after:always; break-after:page; }

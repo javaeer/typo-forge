@@ -12,11 +12,43 @@ export const PAPER_BLENDS = ['normal', 'multiply', 'screen', 'overlay', 'darken'
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'];
 const IMAGE_MAX = 8 * 1024 * 1024;
 const DATA_IMG_RE = /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/;
-const CSS_COLOR_RE = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|rgba?\([\d\s.,%]+\))$/;
+// A3 / W3.4 共用的严格色值口径：只放行 #RGB / #RRGGBB、rgb()/rgba() 与命名色白名单。
+// 不放行 4–8 位任意 hex、任意字母串（旧 CSS_COLOR_RE 会让 `#88855` 这类非法 5 位 hex 过关）。
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const RGB_COLOR_RE = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/;
+const NAMED_COLORS: Record<string, string> = {
+  black: '#000000', white: '#FFFFFF', red: '#FF0000', green: '#008000', blue: '#0000FF',
+  gray: '#808080', grey: '#808080', yellow: '#FFFF00', orange: '#FFA500', purple: '#800080',
+  pink: '#FFC0CB', brown: '#A52A2A', cyan: '#00FFFF', magenta: '#FF00FF', lime: '#00FF00',
+  navy: '#000080', teal: '#008080', maroon: '#800000', olive: '#808000', silver: '#C0C0C0',
+  aqua: '#00FFFF', fuchsia: '#FF00FF', transparent: '#000000',
+};
+
+/** 严格校验色值；非法一律中文报错，绝不拼进 CSS（防绕过 parsePaper 的主题 JSON 注入） */
+export function assertSafeColor(v: unknown, label: string): string {
+  const s = String(v ?? '').trim();
+  if (HEX_COLOR_RE.test(s)) return s;
+  const rgb = s.match(RGB_COLOR_RE);
+  if (rgb && [rgb[1], rgb[2], rgb[3]].every((n) => Number(n) <= 255)) return s;
+  if (Object.prototype.hasOwnProperty.call(NAMED_COLORS, s.toLowerCase())) return s;
+  throw new Error(`${label}非法：${v}（仅支持 #RGB / #RRGGBB / rgb() / 常见命名色）`);
+}
+
+/** 把严格色值归一成 #RRGGBB，供需要 hex 的纹理/rgba 计算（hex 输入原样返回，字节不变） */
+function colorToHex(v: string): string {
+  const s = assertSafeColor(v, '纹理');
+  if (HEX_COLOR_RE.test(s)) {
+    const h = s.slice(1);
+    return h.length === 3 ? h.split('').map((c) => c + c).join('').toUpperCase() : s;
+  }
+  const rgb = s.match(RGB_COLOR_RE);
+  if (rgb) return '#' + [rgb[1], rgb[2], rgb[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('').toUpperCase();
+  return NAMED_COLORS[s.toLowerCase()];
+}
 
 // 纹理色转 rgba（hex 无法直接表达透明度，纹理必须能淡而可见）
 function rgba(hex: string, a: number): string {
-  const [r, g, b] = hexToRgb(hex);
+  const [r, g, b] = hexToRgb(colorToHex(hex));
   return `rgba(${r},${g},${b},${a})`;
 }
 
@@ -80,6 +112,7 @@ export function imageToDataUri(file: string): string {
 
 // 噪点纸：确定性点阵（不是浏览器 feTurbulence，跨机渲染一致）
 function noisePattern(color: string, size: number, opacity: number): string {
+  assertSafeColor(color, '噪点');
   const rnd = lcg(20240501);
   const cells = 16;                       // 密度固定：16×16 网格，图案不随 size 变稀
   const step = size / cells;
@@ -106,10 +139,11 @@ export function paperCSS(paper: Paper | undefined, token: DesignToken): string {
   if (!paper || paper.kind === 'solid') return '';
   // 颜色策略：用户显式给色 → 原样（他自己负责浓淡）；
   // 未给 → 取 muted 并套默认透明度（border 太浅，纹理等于看不见）
-  const userColor = paper.color;
-  const stroke = userColor || token.color.muted;
-  const ink = userColor || rgba(stroke, 0.45);
-  const inkSoft = userColor || rgba(stroke, 0.28);
+  const userColor = paper.color ? assertSafeColor(paper.color, '纸张 color') : undefined;
+  const stroke = userColor || assertSafeColor(token.color.muted, '主题 muted');
+  const strokeHex = colorToHex(stroke);
+  const ink = userColor || rgba(strokeHex, 0.45);
+  const inkSoft = userColor || rgba(strokeHex, 0.28);
   const op = Number.isFinite(paper.opacity) ? Math.min(1, Math.max(0, paper.opacity as number)) : 1;
   const d = Number.isFinite(paper.size) && (paper.size as number) > 0 ? Math.min(400, paper.size as number) : 24;
   const angle = Number.isFinite(paper.angle) ? Math.min(360, Math.max(-360, paper.angle as number)) : 0;
@@ -157,15 +191,15 @@ export function paperCSS(paper: Paper | undefined, token: DesignToken): string {
       break;
     }
     case 'gradient': {
-      const from = paper.from || token.color.bg;
-      const to = paper.to || token.color.surface;
+      const from = assertSafeColor(paper.from || token.color.bg, '纸张 from');
+      const to = assertSafeColor(paper.to || token.color.surface, '纸张 to');
       layers.push(`linear-gradient(${angle}deg, ${from}, ${to})`);
       sizes.push('100% 100%');
       break;
     }
     case 'noise': {
       // SVG fill 用纯色（rgba 在 SVG 属性上兼容性差），透明度走 fill-opacity
-      layers.push(noisePattern(stroke, d, userColor ? op * 0.6 : Math.min(1, op * 0.55)));
+      layers.push(noisePattern(strokeHex, d, userColor ? op * 0.6 : Math.min(1, op * 0.55)));
       sizes.push(`${d}px ${d}px`);
       repeat.push('repeat');
       break;
@@ -239,7 +273,7 @@ export function parsePaper(spec: string | undefined, token?: DesignToken): Paper
       if (!v) continue;
       switch (k) {
         case 'color': case 'from': case 'to':
-          if (!CSS_COLOR_RE.test(v)) throw new Error(`纸张颜色非法：${v}（需 #RRGGBB / 颜色名 / rgb()）`);
+          assertSafeColor(v, '纸张颜色');
           if (k === 'color') paper.color = v; else if (k === 'from') paper.from = v; else paper.to = v;
           break;
         case 'opacity': {

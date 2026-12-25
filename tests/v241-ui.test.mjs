@@ -43,7 +43,7 @@ test('v241-1 预览返回 bindings/chrome，页面文案与控件结构已按 P1
     for (const anchor of [
       'lastBindings = d.bindings || {}', 'lastChrome = d.chrome || {}',
       'updateChromeResolved', '文档绑定 ', 'S.badge = undefined; S.prev = undefined; S.next = undefined;',
-      "window.confirm('载入模板会替换当前正文", 'btnFmJump', 'scrollPastFrontmatter', 'm-view-src',
+      "confirmDialog('载入模板', '载入模板会替换当前正文", 'btnFmJump', 'scrollPastFrontmatter', 'm-view-src',
     ]) assert.ok(m[1].includes(anchor), `缺少锚点 ${anchor}`);
   });
 });
@@ -91,11 +91,11 @@ test('v241-2 真实浏览器 1080 宽：顶栏不溢出、生效值可见、模�
       // 模板切换：正文非空必须先确认；取消后正文不变
       await page.evaluate(() => { document.getElementById('secTpl').open = true; });
       const before = await page.$eval('#md', (el) => el.value);
-      let dialogs = 0;
-      page.once('dialog', async (d) => { dialogs++; await d.dismiss(); });
       await page.click('.tpl-card');
+      await page.waitForSelector('#confirmModal.show', { timeout: 3000 });
+      await page.click('#confirmCancel');
       await page.waitForTimeout(250);
-      assert.equal(dialogs, 1, '模板替换需先确认');
+      assert.equal(await page.$eval('#confirmModal', (el) => el.classList.contains('show')), false, '模板替换需先确认');
       assert.equal(await page.$eval('#md', (el) => el.value), before, '取消后正文保持不变');
 
       // 窄屏：三 Tab 切换可回到源码与参数
