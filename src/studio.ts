@@ -392,7 +392,10 @@ export function createStudioServer(): StudioServer {
       if (!isOriginAllowed(origin, host)) {
         return json(res, 403, { error: '跨站请求被拒绝' });
       }
-      if (origin && p.startsWith('/api/') && req.headers['x-tf-token'] !== SESSION_TOKEN) {
+      // 浏览器请求必须带会话令牌；显式监听非环回地址时，非 GET 的 API（写文件/导出/上传）
+      // 即使没有 Origin 头也必须带令牌，避免同网段任意进程直连改文件。
+      const isReadMethod = req.method === 'GET' || req.method === 'HEAD';
+      if (p.startsWith('/api/') && (origin || (allowRemoteHost && !isReadMethod)) && req.headers['x-tf-token'] !== SESSION_TOKEN) {
         return json(res, 403, { error: '会话令牌无效' });
       }
 
@@ -935,9 +938,12 @@ export async function startStudio(port = 4321, opts: { open?: boolean; host?: st
     return;
   }
 
-  const displayHost = host === '0.0.0.0' ? '0.0.0.0' : 'localhost';
-  const url = `http://${displayHost}:${actual}`;
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  const url = `http://localhost:${actual}`;
   console.log(`TypoForge Studio 已启动 → ${url}`);
+  if (!isLoopback) {
+    console.log(`（正在监听 ${host}：局域网/容器内可访问；写操作仍需会话令牌，请勿暴露到不可信网络）`);
+  }
   if (actual !== port) console.log(`（${port} 被占用，已自动改用 ${actual}）`);
   console.log('参数台：画幅 / 纸张 / 配色 / 字体 / 版式 · 右上「导出产物」支持单文件与 zip 打包');
   console.log('按 Ctrl+C 停止');

@@ -1,3 +1,4 @@
+# pnpm 10 起，构建脚本白名单搬到这里（package.json 的 pnpm 字段不再被读取）。
 # pnpm 12 又把它从 onlyBuiltDependencies 数组改成了 allowBuilds 映射。
 #
 # electron 的 postinstall 会去 GitHub 拉 ~100MB 平台二进制，国内经常 ECONNRESET，

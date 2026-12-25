@@ -542,10 +542,10 @@ else
 fi
 
 info "33/34 v3.0 审计 B/C 批：无损表单、Studio UX 与成品排版"
-if node --test tests/v310-lossless-forms.test.mjs tests/v310-studio-ux.test.mjs tests/v320-typography.test.mjs >/dev/null 2>&1; then
-  ok "带注释 YAML 往返、全断点大纲可达、宽模态/零请求、封面同源、h3 层级、callout/暗色代码块/@page/预警全过"
+if node --test tests/v310-lossless-forms.test.mjs tests/v310-studio-ux.test.mjs tests/v320-typography.test.mjs tests/v300-stabilize.test.mjs >/dev/null 2>&1; then
+  ok "带注释 YAML 往返、全断点大纲可达、宽模态/零请求、封面同源、h3 层级、callout/暗色代码块/@page/预警、单行图例/非环回令牌/SVG 百分比全过"
 else
-  echo "  ✗ v3.0 审计 B/C 批失败，分别跑三个测试文件看详情"; exit 1
+  echo "  ✗ v3.0 审计 B/C 批失败，分别跑对应测试文件看详情"; exit 1
 fi
 
 info "34/34 跨平台基线（页数 + 结构哈希）"

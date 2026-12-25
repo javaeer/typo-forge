@@ -282,8 +282,9 @@ async function main() {
 
   if (cmd === 'studio') {
     const { startStudio } = require('./studio') as typeof import('./studio');
-    const port = parseInt(arg('--port', process.env.PORT || '4321'), 10);
-    const host = has('--host') ? arg('--host', '127.0.0.1') : (process.env.HOST || '127.0.0.1');
+    const port = parseInt(arg('--port', process.env.TYPEFORGE_PORT || process.env.PORT || '4321'), 10);
+    // 不用通用的 HOST：zsh 等 shell 里 HOST 是主机名内置变量，会误把监听地址设成机器名
+    const host = has('--host') ? arg('--host', '127.0.0.1') : (process.env.TYPEFORGE_HOST || '127.0.0.1');
     await startStudio(port, { open: !has('--no-open'), host });
     return;
   }

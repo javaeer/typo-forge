@@ -108,8 +108,11 @@ export function probeImage(buf: Buffer, ext = ''): ProbeResult | null {
     const wAttr = /(?:^|\s)width\s*=\s*["']([^"']+)["']/i.exec(attrs);
     const hAttr = /(?:^|\s)height\s*=\s*["']([^"']+)["']/i.exec(attrs);
     const vb = /(?:^|\s)viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["']/i.exec(attrs);
-    const w = wAttr ? parseSvgLen(wAttr[1]) : vb ? Number(vb[1]) : 0;
-    const h = hAttr ? parseSvgLen(hAttr[1]) : vb ? Number(vb[2]) : 0;
+    const wa = wAttr ? parseSvgLen(wAttr[1]) : 0;
+    const ha = hAttr ? parseSvgLen(hAttr[1]) : 0;
+    // 宽高要么都是绝对长度，要么都回退 viewBox（width="100%" 这类百分比无绝对像素意义）
+    const w = wa > 0 && ha > 0 ? wa : vb ? Number(vb[1]) : 0;
+    const h = wa > 0 && ha > 0 ? ha : vb ? Number(vb[2]) : 0;
     if (w > 0 && h > 0) {
       if (!validDims(w, h)) return null;
       return { width: Math.round(w), height: Math.round(h), mime: 'image/svg+xml' };

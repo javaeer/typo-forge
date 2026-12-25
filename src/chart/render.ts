@@ -158,7 +158,10 @@ export function chartHeight(spec: ChartSpec, token: DesignToken, availW?: number
   const axisW = noAxis ? 0 : Math.round(fs * 2.6);
   const estPlotW = Math.max(60, (availW ?? (token.canvas.width - token.space.cardPadding * 2)) - axisW - 40);
   const legendRows = countLegendRows(spec, token, estPlotW);
-  const legendH = legendRows > 0 ? Math.round(fs * (0.8 + legendRows * 1.8)) : 0;
+  // 单行图例沿用旧公式（fs * 2.6，不取整）保证默认路径逐字节不变；多行才用换行后的行高
+  const legendH = legendRows > 0
+    ? (legendRows === 1 ? fs * 2.6 : Math.round(fs * (0.8 + legendRows * 1.8)))
+    : 0;
   const axisH = noAxis ? 0 : fs * 2.4;
   const titleH = spec.options.title ? token.type.scale[2] * 1.7 : 0;
   const overhead = token.space.cardPadding * 0.4 + titleH + legendH + axisH + 40;
