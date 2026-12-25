@@ -57,12 +57,20 @@ jobs:
       - name: 补 Electron 二进制
         run: node scripts/setup-electron.mjs
 
+      - name: 校验静态资源清单（打包前）
+        run: node scripts/check-pack.mjs --source
+
       - name: 构建安装包
         run: pnpm exec electron-builder ${{ matrix.target }} --publish never
         env:
           # macOS 签名与公证：没有证书也能出包（用户首次打开需右键「打开」）
           CSC_IDENTITY_AUTO_DISCOVERY: false
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # v3.0：拆开 app.asar 逐项断言模板图/示例图/占位图/字体/Studio 都在包里。
+      # 客户反馈「图片块用不了」时，第一嫌疑就是静态资源没打进包 —— 把它变成断言。
+      - name: 校验静态资源已打进包
+        run: node scripts/check-pack.mjs release
 
       - name: 上传构建产物
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -152,6 +160,10 @@ jobs:
             exit 1
           fi
           echo "legacy 无更新元数据，确认隔离"
+
+      - name: 校验 legacy 包静态资源
+        if: runner.os == 'macOS'
+        run: node scripts/check-pack.mjs release-legacy
 
       - name: 上传 legacy 构建产物
         if: runner.os == 'macOS'

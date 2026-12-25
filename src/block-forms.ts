@@ -520,9 +520,10 @@ export function applyForm(markdown: string, block: Block, form: BlockForm): { ma
   if (!expect) throw new Error(`这种块没有表单：${block.type}`);
   if (expect !== form.kind) throw new Error(`表单类型与块不匹配：块是 ${expect}，表单是 ${form.kind}`);
 
-  // 图片路径只读：表单不能把 src 改到别处（改路径要重新过图片根约束）
+  // v3.0 图片路径可改：表单是源码投影，换图必须能改 src（旧版只读，图片块根本没法换图）。
+  // 路径安全不在这里判：渲染期 resolveImages 会按工作根/内置只读根重新校验，越界照样拒绝。
   const safe: BlockForm =
-    form.kind === 'image' && block.image ? { ...form, src: block.image.src } : form;
+    form.kind === 'image' && !form.src && block.image ? { ...form, src: block.image.src } : form;
 
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const { start, end } = block.src;

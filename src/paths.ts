@@ -66,3 +66,25 @@ export function searchedHint(kind: AssetKind, rel: string): string {
   const list = dirs.length ? dirs.map((d) => path.join(d, rel)) : [path.resolve(process.cwd(), rel), path.resolve(packageRoot(), rel)];
   return `  查找过：${list.join(' / ')}`;
 }
+
+/**
+ * 包内置的只读静态资源根（v3.0）：
+ *   <包根>/templates、<包根>/examples、<包根>/assets（各自带 assets/ 子目录）
+ *
+ * 为什么需要它：模板与示例正文里的图片写的是相对路径（`./assets/notebook.svg`），
+ * 这些图跟着包分发在 app.asar / node_modules 里，不在用户工作根里。
+ * Studio 里点开「图文手账」模板时，正文没有关联源文件目录，相对路径只能落到工作根，
+ * 结果整页报「找不到图片 / 图片路径越界」—— 包里有图却用不了。
+ *
+ * 安全边界：这三个目录只作为「只读兜底」加入解析与白名单，用户工作根永远排在前面
+ * （同名文件用户优先）；写盘能力完全不受影响（上传仍然只写工作根）。
+ */
+export function builtinAssetDirs(): string[] {
+  const root = packageRoot();
+  const out: string[] = [];
+  for (const sub of ['templates', 'examples', 'assets']) {
+    const abs = path.resolve(root, sub);
+    if (fs.existsSync(abs) && fs.statSync(abs).isDirectory() && !out.includes(abs)) out.push(abs);
+  }
+  return out;
+}

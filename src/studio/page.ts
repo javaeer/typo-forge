@@ -71,6 +71,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TypoForge Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23141414'/%3E%3Cpath d='M16 20h32v8H36v22h-8V28H16z' fill='%23e60000'/%3E%3C/svg%3E">
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   :root{--bg:#141414;--bg2:#181818;--bg3:#1f1f1f;--line:#2c2c2c;--txt:#e8e8e8;--dim:#8a8a8a;--accent:#e60000}
@@ -133,6 +134,10 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .edit-form .frow{display:flex;align-items:center;gap:6px;margin-bottom:6px}
   .edit-form .frow>label{flex:none;width:64px;font-size:10.5px;color:var(--dim);margin:0}
   .edit-form .frow>input,.edit-form .frow>select,.edit-form .frow>textarea{flex:1;min-width:0;font-size:11.5px;padding:4px 6px}
+  .edit-form .fsrc{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+  .edit-form .fsrc input[type=text]{flex:1 1 120px;min-width:0;font-size:11.5px;padding:4px 6px}
+  .edit-form .fsrc button{flex:none;font-size:10.5px;padding:3px 6px;border:1px solid var(--line);border-radius:4px;background:#222;color:var(--txt);cursor:pointer}
+  .edit-form .fthumb{max-width:100%;max-height:110px;border-radius:4px;border:1px solid var(--line);background:#111;object-fit:contain}
   .edit-form textarea{min-height:52px}
   .edit-form .grid{width:100%;border-collapse:collapse;margin:4px 0 6px;table-layout:fixed}
   .edit-form .grid th{font-size:10px;color:var(--dim);font-weight:500;padding:2px 3px;text-align:left}
@@ -1061,6 +1066,38 @@ function renderBlockForm(form) {
 
   if (f.kind === 'image') {
     f.frame = f.frame || {};
+    // v3.0 图片路径 + 上传 + 缩略图：图片块必须能换图；旧版表单只读 src，插入占位图后无从替换
+    const thumb = fEl('img', 'fthumb');
+    thumb.alt = '图片预览';
+    thumb.onerror = function () { thumb.classList.add('hide'); };
+    const srcInp = fInput(f.src, './assets/placeholder-image.svg');
+    function refreshThumb() {
+      const v = String(f.src || '').trim();
+      if (!v) { thumb.classList.add('hide'); return; }
+      thumb.classList.remove('hide');
+      thumb.src = '/api/asset?path=' + encodeURIComponent(v) + '&f=' + encodeURIComponent(S.file || '') + '&t=' + Date.now();
+    }
+    srcInp.oninput = function () { f.src = srcInp.value; refreshThumb(); };
+    const pick = fEl('button', null, '选择图片…');
+    pick.type = 'button';
+    const pickFile = fEl('input');
+    pickFile.type = 'file'; pickFile.accept = 'image/*'; pickFile.className = 'hide';
+    pick.onclick = function () { pickFile.click(); };
+    pickFile.onchange = async function () {
+      const file = pickFile.files && pickFile.files[0];
+      pickFile.value = '';
+      if (!file) return;
+      const d = await upload(file, null);
+      if (!d || !d.path) return;
+      f.src = d.path;
+      srcInp.value = d.path;
+      refreshThumb();
+    };
+    const srcWrap = fEl('div', 'fsrc');
+    srcWrap.appendChild(srcInp); srcWrap.appendChild(pick); srcWrap.appendChild(pickFile);
+    add(fRow('图片路径', srcWrap));
+    add(fRow('缩略图', thumb));
+    refreshThumb();
     const alt = fInput(f.alt, '题注（同时是 alt）');
     alt.oninput = function () { f.alt = alt.value; };
     add(fRow('题注', alt));

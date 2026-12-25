@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes, createHash } from 'crypto';
 import { spawn } from 'child_process';
-import { compileAndRender, compileToPlan, loadTheme } from './compiler';
+import { compileAndRender, compileToPlan, loadTheme, resolveImageFile } from './compiler';
 import { buildHTML } from './renderer';
 import { platformInfo } from './platforms/registry';
 import { editableBlocks } from './binding';
@@ -632,6 +632,40 @@ export function createStudioServer(): StudioServer {
           error: job.error,
           diagnostic: job.diagnostic,
         });
+      }
+
+      // v3.0 图片块只读预览：表单缩略图 / 插入占位图都用它。
+      // 与编译期同一套解析与越界规则（resolveImageFile），不另开一条解析逻辑。
+      if (p === '/api/asset' && req.method === 'GET') {
+        const rel = url.searchParams.get('path') || '';
+        const f = url.searchParams.get('f') || '';
+        const sc = sourceOf(f || undefined);
+        let hit: string;
+        try {
+          hit = resolveImageFile(rel, { baseDir: sc.baseDir, extraBases: rootsFor(sc) });
+        } catch (e) {
+          // 静默：不向上抛成 500，越界/找不到分别转 403/404，原因原文回给前端
+          const msg = (e as Error).message || '图片不存在';
+          return json(res, /越界/.test(msg) ? 403 : 404, { error: msg });
+        }
+        const IMG_MIME: Record<string, string> = {
+          '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+          '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+        };
+        const ext = path.extname(hit).toLowerCase();
+        if (!IMG_MIME[ext]) return json(res, 415, { error: `不支持的图片类型：${ext || '无扩展名'}` });
+        if (fs.statSync(hit).size > 20 * 1024 * 1024) return json(res, 413, { error: '图片过大（上限 20MB）' });
+        const buf = fs.readFileSync(hit);
+        res.writeHead(200, {
+          'Content-Type': IMG_MIME[ext],
+          'Content-Length': String(buf.length),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          // SVG 可能是可执行文档：即便被直接打开也禁脚本/外链
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+        });
+        res.end(buf);
+        return;
       }
 
       if (p === '/api/file') {

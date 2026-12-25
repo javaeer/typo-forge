@@ -9,7 +9,7 @@ import { wideTableDiagnosis } from './layout';
 import { dispatch, buildManifest, Platform } from './adapters';
 import { loadPlugins } from './plugin';
 import { loadBrand, applyBrand } from './ecosystem';
-import { resolveAsset, searchedHint } from './paths';
+import { resolveAsset, searchedHint, builtinAssetDirs } from './paths';
 import { registerAllPlatforms } from './platforms';
 import { applyOverrides, ApplyOptions } from './design/override';
 import { applyDocumentChrome } from './document-chrome';
@@ -74,9 +74,21 @@ export function withSubsetFonts(token: DesignToken): DesignToken {
  * 不等于 process.cwd()。桌面版里 cwd 是安装目录，上传的图和 Markdown 都在文稿目录，
  * 少了这条基准，「上传图片 → 写进 MD → 出图」在桌面版上是 100% 失败。
  */
-export function resolveImages(blocks: ContentIR['blocks'], source?: string, baseDir?: string, extraBases: string[] = []): void {
+export interface ImageResolveOptions {
+  source?: string;
+  baseDir?: string;
+  extraBases?: string[];
+}
+
+/**
+ * 图片查找上下文：把「基准目录 / 白名单 / 越界判定」收敛成一处。
+ * resolveImages（编译期内联）与 Studio 的 /api/asset（表单缩略图）共用同一套规则，
+ * 否则「预览能用、表单缩略图 404」这种裂缝迟早出现。
+ */
+function imageLookup(opts: ImageResolveOptions): (src: string) => string {
   // S3：调用方传了 roots（Studio）即为强制约束 —— 所有候选（绝对路径 / ../ 相对）都必须落在
   // 某个 root 的 realpath 前缀内，否则直接拒绝。CLI 不传 roots，保留任意本机路径能力。
+  const extraBases = opts.extraBases || [];
   const roots = extraBases.map((d) => path.resolve(d));
   const restricted = roots.length > 0;
   const bases: string[] = [];
@@ -84,9 +96,9 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
     const abs = path.resolve(d);
     if (!bases.includes(abs)) bases.push(abs);
   }
-  if (baseDir) bases.push(path.resolve(baseDir));            // CLI 显式给的源文件目录（最优先）
-  if (source && source !== 'input.md') {
-    const abs = path.resolve(source);
+  if (opts.baseDir) bases.push(path.resolve(opts.baseDir));  // CLI 显式给的源文件目录（最优先）
+  if (opts.source && opts.source !== 'input.md') {
+    const abs = path.resolve(opts.source);
     if (fs.existsSync(abs)) bases.push(path.dirname(abs));
   }
   const cwd = process.cwd();
@@ -99,7 +111,14 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
   const fallback = [path.join(cwd, 'examples'), path.join(cwd, 'examples', 'assets'), path.join(cwd, 'assets')]
     .filter((d, i, a) => a.indexOf(d) === i && !bases.includes(d));
 
-  const resolveSrc = (src: string) => {
+  // v3.0 内置只读兜底：模板/示例正文里的 `./assets/x.svg` 跟着包分发（app.asar / node_modules），
+  // 不在用户工作根里。它们排在所有用户基准之后 —— 用户同名文件永远优先；同时作为只读根
+  // 加入越界白名单，否则 Studio 会把它当成「工作根之外」直接拒绝。
+  const builtin = builtinAssetDirs().filter((d) => !bases.includes(d));
+  const readOnlyRoots = restricted ? builtin : [];
+  const allowed = [...roots, ...readOnlyRoots];
+
+  return (src: string): string => {
     assertLocalImage(src);
     // 路径可能来自 URL 编码（如 %E4%B8%AD%E6%96%87、%20）或 Windows 反斜杠；
     // 先按原文找，未命中再解码并统一分隔符，非法编码按原文处理（不静默吞）。
@@ -110,16 +129,19 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
     const variants = [src, decoded].filter((s, i, a) => a.indexOf(s) === i);
     const candidate = variants.some((s) => path.isAbsolute(s))
       ? variants.filter((s) => path.isAbsolute(s))
-      : variants.flatMap((s) => [...bases, ...fallback].map((d) => path.resolve(d, s)));
+      : variants.flatMap((s) => [...bases, ...fallback, ...builtin].map((d) => path.resolve(d, s)));
     let hit: string | undefined;
     let sawOutside = false;
     for (const f of candidate) {
-      if (restricted && !isInsideRoots(f, roots)) { sawOutside = true; continue; }
-      if (fs.existsSync(f) && fs.statSync(f).isFile()) { hit = f; break; }
+      // 先看文件是否真的存在，再判越界：不存在的候选路径不该被说成「越界」（旧版文案误导）
+      if (!fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      if (restricted && !isInsideRoots(f, allowed)) { sawOutside = true; continue; }
+      hit = f;
+      break;
     }
     if (!hit) {
       if (sawOutside) {
-        throw new Error(`图片路径越界：${src}\n  只允许工作目录或 Markdown 所在目录内的图片`);
+        throw new Error(`图片路径越界：${src}\n  只允许工作目录、Markdown 所在目录或内置资源目录内的图片`);
       }
       throw new Error(
         `找不到图片：${src}\n` +
@@ -128,11 +150,21 @@ export function resolveImages(blocks: ContentIR['blocks'], source?: string, base
         `浏览器版的文件选择器拿不到原目录 —— 请用桌面版打开 MD，或改用 CLI 渲染（pnpm render <file>）`
       );
     }
-    if (restricted && !isInsideRoots(realOrResolved(hit), roots)) {
-      throw new Error(`图片路径越界：${src}\n  只允许工作目录或 Markdown 所在目录内的图片`);
+    if (restricted && !isInsideRoots(realOrResolved(hit), allowed)) {
+      throw new Error(`图片路径越界：${src}\n  只允许工作目录、Markdown 所在目录或内置资源目录内的图片`);
     }
-    return inlineImage(hit);
+    return hit;
   };
+}
+
+/** 解析一张图片的真实路径（不内联）；找不到/越界一律抛中文错误 */
+export function resolveImageFile(src: string, opts: ImageResolveOptions = {}): string {
+  return imageLookup(opts)(src);
+}
+
+export function resolveImages(blocks: ContentIR['blocks'], source?: string, baseDir?: string, extraBases: string[] = []): void {
+  const resolveFile = imageLookup({ source, baseDir, extraBases });
+  const resolveSrc = (src: string) => inlineImage(resolveFile(src));
 
   const unescapeAttr = (s: string) =>
     s.replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');

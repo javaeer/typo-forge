@@ -29,7 +29,7 @@ export const MD_BLOCK_SNIPPETS: MdBlockSnippet[] = [
   { id: 'task', label: '待办', caret: 0, text: '- [ ] 甲\n- [x] 乙\n' },
   { id: 'ol', label: '有序列表', caret: 0, text: '1. 甲\n2. 乙\n3. 丙\n' },
   { id: 'table', label: '表格', caret: 0, text: '| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n' },
-  { id: 'img', label: '图片', caret: 0, text: '![题注](./assets/x.png)\n' },
+  { id: 'img', label: '图片', caret: 0, text: '![题注](./assets/placeholder-image.svg)\n' },
   { id: 'code', label: '代码', caret: 1, text: '```js\nconst x = 1;\n```\n' },
   { id: 'quote', label: '引用', caret: 0, text: '> 一句话引用\n' },
   { id: 'stat', label: '大数字', caret: 0, text: ':::stat 87%\n一句话说明这个数字\n来源：口径与样本\n:::\n' },
