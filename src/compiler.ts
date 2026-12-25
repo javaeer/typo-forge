@@ -30,18 +30,26 @@ export function resolveToken(opts: ApplyOptions & { theme: string; brand?: strin
   return token;
 }
 
-export function loadTheme(idOrPath: string, brand?: string): DesignToken {
+export function loadTheme(idOrPath: string, brand?: string, opts?: { restrictToAssetDirs?: boolean }): DesignToken {
   if (idOrPath.startsWith('generated/')) {
     throw new Error(`量产主题库存已移除：${idOrPath}\n`
       + `  改用一行配方按需派生：typoforge theme factory --hue 210 --archetype swiss --density relaxed\n`
       + `  或用设计模板 + 参数覆盖：--theme editorial --archetype swiss --density relaxed`);
   }
-  const direct = path.resolve(idOrPath);
-  // 主题可能来自三处：显式路径 / 用户项目里的 themes/ / 包内置 themes/
-  // 全局安装后 cwd 是用户目录，内置主题只能在包根下找到（见 paths.ts）
-  const file = fs.existsSync(direct) && fs.statSync(direct).isFile()
-    ? direct
-    : resolveAsset('themes', `${idOrPath}.json`);
+  let file: string | undefined;
+  if (opts?.restrictToAssetDirs) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/.test(idOrPath)) {
+      throw new Error(`主题名称不合法：${idOrPath}（只允许内置或 themes/ 目录下的主题 id）`);
+    }
+    file = resolveAsset('themes', `${idOrPath}.json`);
+  } else {
+    const direct = path.resolve(idOrPath);
+    // 主题可能来自三处：显式路径 / 用户项目里的 themes/ / 包内置 themes/
+    // 全局安装后 cwd 是用户目录，内置主题只能在包根下找到（见 paths.ts）
+    file = fs.existsSync(direct) && fs.statSync(direct).isFile()
+      ? direct
+      : resolveAsset('themes', `${idOrPath}.json`);
+  }
   if (!file) {
     throw new Error(`找不到主题：${idOrPath}\n${searchedHint('themes', `${idOrPath}.json`)}`);
   }

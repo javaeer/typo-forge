@@ -103,6 +103,7 @@ const RE_SETEXT = /^ {0,3}(=+|-+)\s*$/;
 const RE_QUOTE = /^ {0,3}>/;
 const RE_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const RE_TABLE_SEP = /^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const RE_IMAGE_BLOCK = /^\s*!\[([^\]]*)\]\(\s*(<[^>]+>|(?:[^()\\]|\\.|(?:\([^()]*\)))+?)(?:\s+"([^"]*)")?\s*\)\s*(?:\{([^}]*)\})?\s*$/;
 
 function isTableStart(line: string, next: string | undefined): boolean {
   if (!next || !line.includes('|')) return false;
@@ -138,6 +139,7 @@ function parseTable(lines: string[], start: number): { spec: TableSpec; end: num
   const rows: string[][] = [];
   let i = start + 2;
   while (i < lines.length && lines[i].trim() !== '' && lines[i].includes('|')) {
+    if (/^\s*(#{1,6}\s|>|```|~~~|:::)/.test(lines[i])) break;
     const cells = splitRow(lines[i]);
     // 补齐/截断到表头列数：卡片上表格列数不齐比缺一格更难看
     const fixed = head.map((_, k) => cells[k] ?? '');
@@ -183,7 +185,7 @@ function parseList(lines: string[], start: number, inQuote: boolean): ParsedList
     }
     // 续行：缩进 ≥2 且非空、非新块 —— 拼回上一项（中文直连，拉丁补空格）
     const isCont = line.trim() !== '' && /^\s{2,}/.test(line) && !RE_ITEM.test(line);
-    if (isCont && lastText && !inQuote) {
+    if (isCont && lastText) {
       flush();
       lastText = joinSoftLines([lastText, line]);
       i++;
@@ -237,7 +239,11 @@ function parseQuote(
       const m = line.match(/^( {0,3}>\s?)+/);
       const lvl = m ? (m[0].match(/>/g) || []).length : 1;
       // 只剥一层：剩下的 `>` 留给递归去处理，嵌套层级才留得住（§23.4）
-      buf.push({ lvl, text: line.replace(/^( {0,3}>\s?)+/, ''), one: line.replace(/^ {0,3}>\s?/, '') });
+      buf.push({
+        lvl,
+        text: line.replace(/^( {0,3}>\s?)+/, ''),
+        one: line.replace(/^ {0,3}>(?: |\t)?/, ''),
+      });
       i++;
       continue;
     }
@@ -251,9 +257,10 @@ function parseQuote(
   }
   const end = i - 1;
 
-  // 引用里如果整段都是列表，就按列表出（否则卡片上会是「- 甲 - 乙」一行）
+  // 单层引用整段都是列表 → 按列表出；多层嵌套列表交给递归解析器保住层级
   const nonEmpty = buf.filter((l) => l.text.trim() !== '');
-  if (nonEmpty.length && nonEmpty.every((l) => RE_ITEM.test(l.text))) {
+  const singleLevel = new Set(nonEmpty.map((l) => l.lvl)).size <= 1;
+  if (singleLevel && nonEmpty.length && nonEmpty.every((l) => RE_ITEM.test(l.text))) {
     const plain = buf.map((l) => l.text);
     return { text: '', end, asList: parseList(plain, plain.findIndex((l) => RE_ITEM.test(l)), true) };
   }
@@ -303,18 +310,25 @@ function parseQuote(
  * 直接删行会让后面所有块的 src 整体上移，回写就切错行了（坑 23-b 的同一类）。
  * 返回的 at 记录"定义区在原文件里的行区间"，给合成出来的注块当 src。
  */
+/** 与 parseBlocks 完全同源的围栏开启判断（排除 info string 含反引号的反引号行） */
+function matchFenceOpen(line: string): RegExpMatchArray | null {
+  const m = line.match(RE_FENCE);
+  if (!m) return null;
+  if (m[2][0] === '`' && m[3].includes('`')) return null;
+  return m;
+}
+
 /** 遮掉围栏代码块与行内代码跨度：脚注扫描不能把代码里的 `[^1]` 当真（C15） */
 function maskCodeForScan(lines: string[]): string[] {
   const out: string[] = [];
   let fence: { ch: string; len: number } | null = null;
   for (const line of lines) {
-    const fl = line.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (fl) {
-      const mark = fl[1];
-      if (!fence) { fence = { ch: mark[0], len: mark.length }; out.push(''); continue; }
-      if (mark[0] === fence.ch && mark.length >= fence.len && /^ {0,3}[`~]+\s*$/.test(line)) {
-        fence = null; out.push(''); continue;
-      }
+    if (!fence) {
+      const fl = matchFenceOpen(line);
+      if (fl) { fence = { ch: fl[2][0], len: fl[2].length }; out.push(''); continue; }
+    } else {
+      const cl = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+      if (cl && cl[1][0] === fence.ch && cl[1].length >= fence.len) { fence = null; out.push(''); continue; }
     }
     if (fence) { out.push(''); continue; }
     out.push(line.replace(/`+[^`]*`+/g, ' '));
@@ -329,14 +343,14 @@ function collectFootnotes(lines: string[]): { lines: string[]; notes: (FootNote 
   let fence: { ch: string; len: number } | null = null;
   for (let i = 0; i < out.length; i++) {
     // C15：围栏代码块里的 `[^1]: ...` 是示例文本，不是脚注定义
-    const fl = out[i].match(/^ {0,3}(`{3,}|~{3,})/);
-    if (fl) {
-      const mark = fl[1];
-      if (!fence) fence = { ch: mark[0], len: mark.length };
-      else if (mark[0] === fence.ch && mark.length >= fence.len && /^ {0,3}[`~]+\s*$/.test(out[i])) fence = null;
+    if (!fence) {
+      const fl = matchFenceOpen(out[i]);
+      if (fl) { fence = { ch: fl[2][0], len: fl[2].length }; continue; }
+    } else {
+      const cl = out[i].match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+      if (cl && cl[1][0] === fence.ch && cl[1].length >= fence.len) fence = null;
       continue;
     }
-    if (fence) continue;
     const m = out[i].match(FOOTNOTE_DEF_RE);
     if (!m) continue;
     const start = i;
@@ -350,8 +364,8 @@ function collectFootnotes(lines: string[]): { lines: string[]; notes: (FootNote 
       i++;
     }
     i--;
-    // A1：每条定义记录自身的行区间（含缩进续行），后续按条精确回写，绝不触碰正文行
-    notes.push({ id: m[1], text: body.filter(Boolean).join(' '), src: { start, end: i } });
+    // A1：每条定义记录自身的行区间（含缩进续行），中文续行用 joinSoftLines 不强插空格
+    notes.push({ id: m[1], text: joinSoftLines(body.filter(Boolean)), src: { start, end: i } });
     at = at ? { start: at.start, end: i } : { start, end: i };
   }
   return { lines: out, notes, at };
@@ -388,8 +402,12 @@ function extractFrontmatter(lines: string[]): {
       continue;
     }
     let val = m[2].trim();
-    if (val.length >= 2 && ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))) {
-      val = val.slice(1, -1);
+    if (val.length >= 2 && val[0] === '"' && val[val.length - 1] === '"') {
+      const inner = val.slice(1, -1);
+      if (!/(?<!\\)"/.test(inner)) val = inner.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    } else if (val.length >= 2 && val[0] === "'" && val[val.length - 1] === "'") {
+      const inner = val.slice(1, -1);
+      if (!inner.includes("'")) val = inner;
     }
     if (Object.prototype.hasOwnProperty.call(frontmatter, m[1])) {
       diagnostics.push({
@@ -458,7 +476,9 @@ export function parseMarkdown(md: string, source = 'input.md'): ContentIR {
   return {
     version: '1',
     meta: {
-      title: fm.frontmatter?.title || (titleBlock ? titleBlock.text.replace(/<[^>]+>/g, '') : undefined),
+      title: fm.frontmatter && Object.prototype.hasOwnProperty.call(fm.frontmatter, 'title')
+        ? fm.frontmatter.title
+        : (titleBlock ? titleBlock.text.replace(/<[^>]+>/g, '') : undefined),
       locale: 'zh-CN',
       source,
       ...(fm.frontmatter ? { frontmatter: fm.frontmatter } : {}),
@@ -496,8 +516,8 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
     const line = lines[i];
 
     // ① 围栏代码块：``` 与 ~~~ 都算，收尾长度不短于开启
-    const fence = line.match(RE_FENCE);
-    if (fence && !(fence[2][0] === '`' && fence[3].includes('`'))) {
+    const fence = matchFenceOpen(line);
+    if (fence) {
       const start = i;
       const marker = fence[2];
       // info string 必须整串留着：```chart line 的类型就在第二个词里，
@@ -560,8 +580,8 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
       while (i < lines.length) {
         const cur = lines[i];
         if (/^:::\s*$/.test(cur.trim())) break;
-        if (/^#{1,6}\s/.test(cur) || /^```/.test(cur) || /^:::\s*[A-Za-z]/.test(cur)) {
-          const what = /^```/.test(cur) ? '代码块' : /^:::\s*[A-Za-z]/.test(cur) ? '另一个指令块' : '标题';
+        if (/^#{1,6}\s/.test(cur) || /^(`{3,}|~{3,})/.test(cur) || /^:::\s*[A-Za-z]/.test(cur)) {
+          const what = /^(`{3,}|~{3,})/.test(cur) ? '代码块' : /^:::\s*[A-Za-z]/.test(cur) ? '另一个指令块' : '标题';
           throw new Error(
             `指令块未闭合：第 ${start + ctx.lineOffset + 1} 行 :::${kind} 在第 ${i + ctx.lineOffset + 1} 行撞上了${what}，八成是忘了写收尾的 :::\n` +
             `  不收尾会把后面所有内容都吞进这个块里`
@@ -600,7 +620,7 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
     //    夹在文字中间的走行内图，不抢块位
     //    目标支持 <含空格路径> 与未包裹的含空格路径；无空格路径输出逐字节不变。
     //    v2.6：行尾可选 {...} 装裱帧参数（frame/tone/rotate/border…），无 {} 时输出逐字节不变。
-    const img = line.match(/^\s*!\[([^\]]*)\]\(\s*(<[^>]+>|[^)]+?)(?:\s+"([^"]*)")?\s*\)\s*(?:\{([^}]*)\})?\s*$/);
+    const img = line.match(RE_IMAGE_BLOCK);
     if (img) {
       const alt = img[1] || '';
       const rawSrc = img[2].trim();
@@ -610,7 +630,7 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
         try {
           image.frame = parseImageFrameArgs(img[4]);
         } catch (e) {
-          throw new Error(`${(e as Error).message}（第 ${i + 1} 行图片）`);
+          throw new Error(`${(e as Error).message}（第 ${i + ctx.lineOffset + 1} 行图片）`);
         }
       }
       push({
@@ -658,8 +678,14 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
           if (j < lines.length && /^\s*:\s+\S/.test(lines[j])) { i = j; continue; }
           break;
         }
-        // 下一个术语：紧跟着的普通行
-        if (!/^\s*[:>#`|]/.test(lines[i]) && lines[i].trim() !== '') {
+        // 下一个术语：紧跟着的普通行（排除块级语法，避免劫持 hr / 列表 / ~~~ / 独立图片）
+        if (
+          lines[i].trim() !== '' &&
+          !/^\s*[:>#`|~]/.test(lines[i]) &&
+          !RE_HR.test(lines[i]) &&
+          !RE_ITEM.test(lines[i]) &&
+          !/^\s*!\[[^\]]*\]\(/.test(lines[i])
+        ) {
           term = lines[i].trim();
           i++;
           continue;
@@ -728,6 +754,7 @@ function parseBlocks(lines: string[], id: () => string, ctx: ParseCtx): Block[] 
       const cur = lines[i];
       if (cur.trim() === '') break;
       if (buf.length && /^\s*(#{1,6}\s|>|```|~~~|:::|\||(?:[-*+]|\d{1,9}[.)])\s)/.test(cur)) break;
+      if (buf.length && RE_IMAGE_BLOCK.test(cur)) break;
       if (buf.length && RE_HR.test(cur)) break;
       if (buf.length && i + 1 < lines.length && RE_SETEXT.test(lines[i + 1]) && !RE_ITEM.test(cur)) break;
       hard.push(hasHardBreak(cur));

@@ -115,7 +115,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<{ 
       return { text: JSON.stringify(list, null, 2) };
     }
     case 'typoforge_preview': {
-      const token = loadTheme(String(args.theme || 'editorial'));
+      const token = loadTheme(String(args.theme || 'editorial'), undefined, { restrictToAssetDirs: true });
       const { ir, plan, token: docToken } = compileToPlan(String(args.markdown || ''), token, 'mcp.md');
       const total = plan.pages.length;
       const html = plan.pages.map((slots, i) => buildHTML(slots, docToken, i + 1, total, 1));
@@ -128,7 +128,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<{ 
       };
     }
     case 'typoforge_chart': {
-      const token = loadTheme(String(args.theme || 'editorial'));
+      const token = loadTheme(String(args.theme || 'editorial'), undefined, { restrictToAssetDirs: true });
       const type = String(args.type || 'bar');
       const data = String(args.data || '');
       let raw = data;
@@ -177,9 +177,13 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<{ 
       if (realProbe !== realCwd && !realProbe.startsWith(realCwd + path.sep)) {
         throw new Error(`outDir 通过符号链接越出当前工作目录：${rawOut}`);
       }
+      const themeId = String(args.theme || 'editorial');
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/.test(themeId)) {
+        throw new Error(`主题名称不合法：${themeId}（只允许内置或 themes/ 目录下的主题 id）`);
+      }
       const manifest = await silent(() =>
         compileAndRenderMCP(String(args.markdown || ''), {
-          theme: String(args.theme || 'editorial'),
+          theme: themeId,
           platform: String(args.platform || 'xhs'),
           outDir,
           source: 'mcp.md',

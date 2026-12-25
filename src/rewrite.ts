@@ -14,6 +14,7 @@
 // 也不静默毁掉格式。
 import { Block, TableSpec } from './types';
 import { htmlToPlain } from './inline';
+import { formatImageFrameArgs } from './design/image-frame';
 
 // ===== 块 → Markdown（按语义重写时用；也是保真路径的兜底）=====
 
@@ -50,11 +51,24 @@ export function blockToMarkdown(block: Block, text: string): string[] {
       return ['```' + (block.lang || ''), ...text.split('\n'), '```'];
     case 'list': {
       const items = text.split('\n').filter((l) => l.trim() !== '' && l.trim() !== '-');
+      const counters: number[] = [];
       return items.map((it, i) => {
         // 回写保留嵌套：行首的缩进由原文的空格反映，这里按 2 空格还原一层
         const lead = (it.match(/^\s*/) || [''])[0].length;
         const depth = Math.floor(lead / 2);
-        return `${'  '.repeat(depth)}${block.ordered ? `${i + 1}.` : '-'} ${it.trim()}`;
+        const body = it.trim();
+        const treeItem = block.listTree?.[i];
+        const hasBox = /^\[[ xX]\]\s+/.test(body);
+        const boxPrefix = !hasBox && treeItem?.checked !== undefined
+          ? (treeItem.checked ? '[x] ' : '[ ] ')
+          : '';
+        if (block.ordered) {
+          counters.length = depth + 1;
+          const start = depth === 0 && counters[depth] === undefined ? (block.listStart || 1) : undefined;
+          counters[depth] = start !== undefined ? start : (counters[depth] || 0) + 1;
+          return `${'  '.repeat(depth)}${counters[depth]}. ${boxPrefix}${body}`;
+        }
+        return `${'  '.repeat(depth)}- ${boxPrefix}${body}`;
       });
     }
     case 'table': {
@@ -63,8 +77,24 @@ export function blockToMarkdown(block: Block, text: string): string[] {
       const rows = text
         .split('\n')
         .filter((l) => l.trim() !== '')
-        .map((l) => l.split('|').map((c) => c.trim()).filter((c, i, arr) => !(c === '' && (i === 0 || i === arr.length - 1))));
+        .map((l) => splitTableCellsRaw(l).map((c) => c.trim()));
       return tableToMarkdown(rows[0] || t.head, rows.slice(1).length ? rows.slice(1) : t.rows);
+    }
+    case 'image': {
+      const t = text.trim();
+      if (/^!\[.*\]\(/.test(t)) return [t];
+      if (!block.image) return [text];
+      const alt = t || block.image.alt;
+      const src = block.image.src;
+      const target = /[\s)]/.test(src) && !/^<.*>$/.test(src) ? `<${src}>` : src;
+      const args = block.image.frame ? formatImageFrameArgs(block.image.frame) : '';
+      return [`![${alt}](${target})${args ? `{${args}}` : ''}`];
+    }
+    case 'chart': {
+      const t = text.trim();
+      if (/^\s*(`{3,}|~{3,})/.test(text)) return text.split('\n');
+      const chartType = block.chart?.type || 'bar';
+      return ['```chart ' + chartType, ...text.split('\n'), '```'];
     }
     case 'deflist': {
       // `术语` 换行 `: 定义`，同一术语的多条定义各占一行
@@ -115,51 +145,102 @@ const MARKERS = ['***', '**', '*', '___', '__', '_', '~~', '==', '`', '~', '^'];
 /** 行首块级标记（标题井号、列表符号、有序序号、引用尖括号、缩进代码） */
 const LINE_MARK = /^( {0,3}(?:#{1,6}\s|[-*+]\s|\d{1,9}[.)]\s|>\s?| {4}))/;
 
-/**
- * 把一行源码切成 T/M 序列。
- *
- * 判据只有一个：**M 是"不能动的语法"，T 是"用户可以改的字"**。
- * 所以 `[` `](url)` `<sup>` 都算 M —— 它们的字符不是内容。
- */
-function tokenizeLine(line: string): Tok[] {
-  const toks: Tok[] = [];
+/** 按未转义 `|` 切分表格行（保留首尾原始空格；剔除可选的首尾边框竖线） */
+function splitTableRawWithBounds(line: string): { parts: string[]; headEmpty: boolean; tailEmpty: boolean } {
+  const parts: string[] = [];
+  let cur = '';
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '\\' && line[i + 1] === '|') {
+      cur += '\\|';
+      i++;
+      continue;
+    }
+    if (line[i] === '|') {
+      parts.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += line[i];
+  }
+  parts.push(cur);
+  const headEmpty = parts.length > 1 && parts[0].trim() === '';
+  const tailEmpty = parts.length > 1 && parts[parts.length - 1].trim() === '';
+  return { parts, headEmpty, tailEmpty };
+}
+
+function splitTableCellsRaw(line: string): string[] {
+  const { parts, headEmpty, tailEmpty } = splitTableRawWithBounds(line);
+  return parts.slice(headEmpty ? 1 : 0, tailEmpty ? -1 : parts.length);
+}
+
+/** 平衡括号查找闭合字符（跳过反斜杠转义） */
+function findBalanced(s: string, from: number, open: string, close: string): number {
+  let depth = 1;
+  for (let i = from; i < s.length; i++) {
+    if (s[i] === '\\') { i++; continue; }
+    if (s[i] === open) depth++;
+    else if (s[i] === close) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+const INLINE_HTML_TAG_RE = /^<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/;
+
+function tokenizeInline(line: string, toks: Tok[]): void {
   const push = (kind: 'T' | 'M', s: string) => {
     if (!s) return;
     const last = toks[toks.length - 1];
     if (last && last.kind === 'T' && kind === 'T') last.s += s;
     else toks.push({ kind, s });
   };
-  const lead = line.match(LINE_MARK);
-  if (lead && lead[1]) {
-    push('M', lead[1]);
-    line = line.slice(lead[1].length);
-  }
   let i = 0;
   let buf = '';
   while (i < line.length) {
     const ch = line[i];
-    // 链接：[文字](url) —— `[`、`]`、`(url)` 三段都是标记，中间文字是内容
+    // 行内代码：配对反引号内不解释 * / _ / | / < / [
+    if (ch === '`') {
+      let tickLen = 0;
+      while (line[i + tickLen] === '`') tickLen++;
+      const fence = '`'.repeat(tickLen);
+      let close = line.indexOf(fence, i + tickLen);
+      while (close >= 0) {
+        if (line[close - 1] !== '`' && line[close + tickLen] !== '`') break;
+        close = line.indexOf(fence, close + 1);
+      }
+      if (close > i + tickLen) {
+        push('T', buf); buf = '';
+        push('M', fence);
+        push('T', line.slice(i + tickLen, close));
+        push('M', fence);
+        i = close + tickLen;
+        continue;
+      }
+    }
+    // 链接：[文字](url) —— 平衡括号匹配，内部仅走 tokenizeInline（不误触发 LINE_MARK）
     if (ch === '[') {
-      const close = line.indexOf(']', i + 1);
+      const close = findBalanced(line, i + 1, '[', ']');
       if (close > 0 && line[close + 1] === '(') {
-        const end = line.indexOf(')', close + 2);
+        const end = findBalanced(line, close + 2, '(', ')');
         if (end > 0) {
           push('T', buf); buf = '';
           push('M', '[');
-          for (const t of tokenizeLine(line.slice(i + 1, close))) toks.push(t);
+          tokenizeInline(line.slice(i + 1, close), toks);
           push('M', line.slice(close, end + 1));
           i = end + 1;
           continue;
         }
       }
     }
-    // 行内 HTML 标签（<sup> 等）：整段是标记
+    // 行内 HTML 标签（<sup> 等）：只匹配合法标签形态，避免把 `a < b && c > d` 当标签
     if (ch === '<') {
-      const end = line.indexOf('>', i);
-      if (end > 0) {
+      const tag = line.slice(i).match(INLINE_HTML_TAG_RE);
+      if (tag) {
         push('T', buf); buf = '';
-        push('M', line.slice(i, end + 1));
-        i = end + 1;
+        push('M', tag[0]);
+        i += tag[0].length;
         continue;
       }
     }
@@ -171,7 +252,12 @@ function tokenizeLine(line: string): Tok[] {
       i += matched.length;
       continue;
     }
-    // 表格竖线：是结构不是内容
+    // 表格竖线：转义 `\|` 视为正文；裸 `|` 才是结构分隔符
+    if (ch === '\\' && line[i + 1] === '|') {
+      buf += '\\|';
+      i += 2;
+      continue;
+    }
     if (ch === '|') {
       push('T', buf); buf = '';
       push('M', '|');
@@ -182,6 +268,22 @@ function tokenizeLine(line: string): Tok[] {
     i++;
   }
   push('T', buf);
+}
+
+/**
+ * 把一行源码切成 T/M 序列。
+ *
+ * 判据只有一个：**M 是"不能动的语法"，T 是"用户可以改的字"**。
+ * 所以 `[` `](url)` `<sup>` 都算 M —— 它们的字符不是内容。
+ */
+function tokenizeLine(line: string): Tok[] {
+  const toks: Tok[] = [];
+  const lead = line.match(LINE_MARK);
+  if (lead && lead[1]) {
+    toks.push({ kind: 'M', s: lead[1] });
+    line = line.slice(lead[1].length);
+  }
+  tokenizeInline(line, toks);
   return toks;
 }
 
@@ -190,19 +292,20 @@ function plainOf(toks: Tok[]): string {
   return toks.filter((t) => t.kind === 'T').map((t) => t.s).join('');
 }
 
+const isHighSurrogate = (c: number) => c >= 0xD800 && c <= 0xDBFF;
+const isLowSurrogate = (c: number) => c >= 0xDC00 && c <= 0xDFFF;
+
 /**
- * 字符级定位：剥公共前缀与公共后缀。
- *
- * 不做真正的 LCS：用户改一两个字是最常见的情形，前后缀剥离给出的区间与 LCS 一致，
- * 而复杂度是 O(n)。多处不连续修改时区间会变大 —— 只要仍在同一个 T token 内，
- * 结果依然正确；跨 token 就走退化分支。
+ * 字符级定位：剥公共前缀与公共后缀（保护 UTF-16 代理对不被截断）。
  */
 function diffRange(a: string, b: string): { from: number; to: number; insert: string } {
   let p = 0;
   const min = Math.min(a.length, b.length);
   while (p < min && a[p] === b[p]) p++;
+  if (p > 0 && isLowSurrogate(a.charCodeAt(p)) && isHighSurrogate(a.charCodeAt(p - 1))) p--;
   let s = 0;
   while (s < min - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  if (s > 0 && isHighSurrogate(a.charCodeAt(a.length - s - 1)) && isLowSurrogate(a.charCodeAt(a.length - s))) s--;
   return { from: p, to: a.length - s, insert: b.slice(p, b.length - s) };
 }
 
@@ -271,12 +374,7 @@ const isSep = (l: string) => TABLE_SEP.test(l) && l.includes('-');
 
 /** 按显示宽度把表格重新对齐：保真改了内容之后，分隔行与空格也得跟上 */
 function realignTable(rawLines: string[], align: ('left' | 'center' | 'right')[] = []): string[] {
-  const cellsOf = (l: string): string[] => {
-    let t = l.trim();
-    if (t.startsWith('|')) t = t.slice(1);
-    if (t.endsWith('|')) t = t.slice(0, -1);
-    return t.split('|').map((c) => c.trim());
-  };
+  const cellsOf = (l: string): string[] => splitTableCellsRaw(l).map((c) => c.trim());
   const dataRows = rawLines.filter((l) => l.trim() !== '' && !isSep(l));
   if (!dataRows.length) return rawLines;
   const grid = dataRows.map(cellsOf);
@@ -317,13 +415,11 @@ function editLines(rawLines: string[], plainLines: string[], targetLines: string
     if (plain === target) continue;
 
     if (isTable) {
-      // 单元格逐个改：整行 diff 会被 `|` 和空格干扰
-      const cells = src.split('|');
-      const plainCells = plain.split('|').map((c) => c.trim());
-      const targetCells = target.split('|').map((c) => c.trim());
+      // 单元格逐个改：整行 diff 会被 `|` 和空格干扰（兼容转义 `\|`）
+      const { parts: cells, headEmpty, tailEmpty } = splitTableRawWithBounds(src);
+      const plainCells = splitTableCellsRaw(plain).map((c) => c.trim());
+      const targetCells = splitTableCellsRaw(target).map((c) => c.trim());
       if (plainCells.length !== targetCells.length) return null;
-      const headEmpty = cells[0].trim() === '';
-      const tailEmpty = cells[cells.length - 1].trim() === '';
       const base = cells.length - (headEmpty ? 1 : 0) - (tailEmpty ? 1 : 0);
       if (base !== plainCells.length) return null;
       const nextCells = cells.slice();
@@ -414,7 +510,7 @@ export function rewriteBlock(markdown: string, block: Block, newText: string): R
       ? block.listTree.map((it) => `${'  '.repeat(it.depth)}${htmlToPlain(it.text)}`).join('\n')
       : (block.items || []).map((it) => htmlToPlain(it)).join('\n'))
     : block.type === 'table' && block.table
-      ? [block.table.head, ...block.table.rows].map((r) => r.map(htmlToPlain).join(' | ')).join('\n')
+      ? [block.table.head, ...block.table.rows].map((r) => r.map((c) => htmlToPlain(c).replace(/\|/g, '\\|')).join(' | ')).join('\n')
       : htmlToPlain(block.text);
 
   // 用户其实没改内容（编辑器展示与源码的空白表示不同）→ 一个字节都别动

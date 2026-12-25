@@ -88,6 +88,13 @@ function legend(spec: ChartSpec, colors: string[], plot: PlotBox, token: DesignT
   return parts.join('');
 }
 
+const SAFE_COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+function safeSeriesColor(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  const c = raw.trim();
+  return SAFE_COLOR_RE.test(c) ? c : fallback;
+}
+
 function domainFor(spec: ChartSpec): NiceScale {
   if (spec.type === 'pie' || spec.type === 'timeline') {
     return { ticks: [], lo: 0, hi: 1, step: 1 };
@@ -96,8 +103,8 @@ function domainFor(spec: ChartSpec): NiceScale {
   let lo: number;
   let hi: number;
   if (spec.type === 'stacked-bar') {
-    lo = 0;
-    hi = Math.max(...spec.categories.map((_, i) => spec.values.reduce((s, row) => s + Math.max(0, row[i]), 0)));
+    lo = Math.min(0, ...spec.categories.map((_, i) => spec.values.reduce((s, row) => s + Math.min(0, row[i]), 0)));
+    hi = Math.max(0, ...spec.categories.map((_, i) => spec.values.reduce((s, row) => s + Math.max(0, row[i]), 0)));
   } else {
     lo = Math.min(0, min);
     hi = Math.max(0, max);
@@ -111,19 +118,21 @@ export function chartToSVG(spec: ChartSpec, token: DesignToken, W: number, H: nu
   const pad = Math.round(Math.min(W, H) * 0.06);
   const fs = token.type.scale[0];
   const titleH = spec.options.title ? Math.round(token.type.scale[2] * 1.7) : 0;
-  const legendH = spec.series.length > 1 ? Math.round(fs * 2.6) : 0;
   const noAxis = spec.type === 'pie' || spec.type === 'timeline';
   const axisW = noAxis ? 0 : Math.round(fs * 2.6);
   const axisH = noAxis ? 0 : Math.round(fs * 2.4);
+  const plotW = Math.max(60, W - pad * 2 - axisW);
+  const legendRows = countLegendRows(spec, token, plotW);
+  const legendH = legendRows > 0 ? Math.round(fs * (0.8 + legendRows * 1.8)) : 0;
   const plot: PlotBox = {
     x: pad + axisW,
     y: pad + titleH,
-    w: Math.max(60, W - pad * 2 - axisW),
+    w: plotW,
     h: Math.max(60, H - pad * 2 - titleH - legendH - axisH),
   };
   const scale = domainFor(spec);
   const derived = palette(token, spec.series.length);
-  const colors = spec.series.map((s, i) => s.color || derived[i] || derived[0]);
+  const colors = spec.series.map((s, i) => safeSeriesColor(s.color, derived[i] || derived[0]));
   const ctx: ChartCtx = { W, H, token, plot, spec, colors, scale };
 
   const parts: string[] = [];
@@ -143,10 +152,14 @@ export function chartToSVG(spec: ChartSpec, token: DesignToken, W: number, H: nu
 
 // 确定性高度估算：layout 与 renderer 共用同一公式（施工图 §7）
 // render 内部 overhead ≈ pad*2 + titleH + legendH + axisH，公式须为此预留足够绘图区
-export function chartHeight(spec: ChartSpec, token: DesignToken): number {
+export function chartHeight(spec: ChartSpec, token: DesignToken, availW?: number): number {
   const fs = token.type.scale[0];
-  const legendH = spec.series.length > 1 ? fs * 2.6 : 0;
-  const axisH = (spec.type === 'pie' || spec.type === 'timeline') ? 0 : fs * 2.4;
+  const noAxis = spec.type === 'pie' || spec.type === 'timeline';
+  const axisW = noAxis ? 0 : Math.round(fs * 2.6);
+  const estPlotW = Math.max(60, (availW ?? (token.canvas.width - token.space.cardPadding * 2)) - axisW - 40);
+  const legendRows = countLegendRows(spec, token, estPlotW);
+  const legendH = legendRows > 0 ? Math.round(fs * (0.8 + legendRows * 1.8)) : 0;
+  const axisH = noAxis ? 0 : fs * 2.4;
   const titleH = spec.options.title ? token.type.scale[2] * 1.7 : 0;
   const overhead = token.space.cardPadding * 0.4 + titleH + legendH + axisH + 40;
   let plotH: number;

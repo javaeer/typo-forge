@@ -25,14 +25,29 @@ export interface ZipEntry {
 }
 
 export function buildZip(entries: ZipEntry[]): Buffer {
+  if (entries.length > 0xffff) {
+    throw new Error(`ZIP 条目数超出上限：${entries.length}（最多 65535）`);
+  }
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
+  const seen = new Set<string>();
   let offset = 0;
   const DOS_TIME = 0;
   const DOS_DATE = 0x0021;   // 1980-01-01
 
   for (const e of entries) {
-    const name = Buffer.from(e.name, 'utf-8');
+    const norm = e.name.replace(/\\/g, '/');
+    if (!norm || norm.startsWith('/') || /^[a-zA-Z]:/.test(norm) || norm.split('/').includes('..') || norm.includes('\0')) {
+      throw new Error(`ZIP 条目路径非法：${e.name}`);
+    }
+    if (seen.has(norm)) {
+      throw new Error(`ZIP 条目重名：${norm}`);
+    }
+    seen.add(norm);
+    const name = Buffer.from(norm, 'utf-8');
+    if (name.length > 0xffff) throw new Error(`ZIP 文件名过长：${norm}`);
+    if (e.data.length > 0xffffffff) throw new Error(`ZIP 单文件超过 4GB 上限：${norm}`);
+    if (offset > 0xffffffff) throw new Error('ZIP 总大小超过 4GB 上限');
     const crc = crc32(e.data);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
@@ -69,9 +84,11 @@ export function buildZip(entries: ZipEntry[]): Buffer {
     centrals.push(central, name);
 
     offset += local.length + name.length + e.data.length;
+    if (offset > 0xffffffff) throw new Error('ZIP 总大小超过 4GB 上限');
   }
 
   const centralBuf = Buffer.concat(centrals);
+  if (offset + centralBuf.length > 0xffffffff) throw new Error('ZIP 总大小超过 4GB 上限');
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(0, 4);
@@ -85,7 +102,7 @@ export function buildZip(entries: ZipEntry[]): Buffer {
   return Buffer.concat([...locals, centralBuf, eocd]);
 }
 
-/** 把目录打成一个 zip（只收一级文件，产物目录就是这种形态） */
+/** 把目录打成一个 zip（有意仅收一级文件；产物目录为扁平结构） */
 export function zipDir(dir: string): Buffer {
   const files = fs.readdirSync(dir)
     .filter((f) => fs.statSync(path.join(dir, f)).isFile())

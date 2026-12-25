@@ -23,9 +23,13 @@ export interface StudioConfig {
   fonts: { family: string; cjk: boolean }[];
 }
 
+function escHtml(s: string): string {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 function optgroup(title: string, items: { value: string; label: string }[]): string {
   if (!items.length) return '';
-  return `<optgroup label="${title}">${items.map((i) => `<option value="${i.value}">${i.label}</option>`).join('')}</optgroup>`;
+  return `<optgroup label="${escHtml(title)}">${items.map((i) => `<option value="${escHtml(i.value)}">${escHtml(i.label)}</option>`).join('')}</optgroup>`;
 }
 
 // 工具条插入菜单分组（v2.7）：与「插」弹层同源，都取 MD_BLOCK_SNIPPETS —— 一份真源
@@ -45,7 +49,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
         .join('')
     )
     .join('');
-  const paperOpts = cfg.papers.map((p) => `<option value="${p.id}">${p.label}</option>`).join('');
+  const paperOpts = cfg.papers.map((p) => `<option value="${escHtml(p.id)}">${escHtml(p.label)}</option>`).join('');
   const colorRows = cfg.colors
     .map(
       (c) => `<div class="color-row">
@@ -1931,8 +1935,10 @@ async function pollExport(id, startedAt) {
       const queued = d.status === 'queued';
       const trail = queued ? '排队等待空闲导出槽位（最多 2 个并发）'
         : d.stages.slice(-4).map(s => s.stage + (s.detail ? ' ' + s.detail : '')).join(' → ');
-      card.innerHTML = '<div class="export-progress"><b>' + (queued ? '排队中…' : '导出中…') + '</b><span class="bar"><i style="width:' + esc(pct) + '%"></i></span><span>' + esc(pct) + '% · 已等待 ' + esc(waited) + 's</span></div>'
+      card.innerHTML = '<button class="mini export-close" id="btnExportClose" title="关闭导出栏">✕</button>'
+        + '<div class="export-progress"><b>' + (queued ? '排队中…' : '导出中…') + '</b><span class="bar"><i style="width:' + esc(pct) + '%"></i></span><span>' + esc(pct) + '% · 已等待 ' + esc(waited) + 's</span></div>'
         + '<div class="path">' + esc(trail) + '</div>';
+      $('btnExportClose').onclick = () => { exportDismissed = true; card.classList.remove('show'); };
       setStatus((queued ? '排队中' : '导出中') + '：' + (last ? last.stage + ' ' + last.detail : (queued ? '等待中' : '准备中')) + '（' + waited + 's）');
       exportPollTimer = setTimeout(() => pollExport(id, startedAt), 350);
       return;

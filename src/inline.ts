@@ -113,11 +113,15 @@ function takeLinks(src: string, store: Store): string {
     // 标签自身还要走一遍行内规则（链接文字里的粗体/代码是合法的）
     const inner = renderInline(label, { skipLinks: true });
     if (isImg) {
-      // 行内图：先落 data-src 占位，编译期由 resolveImages 换成 data URI，
-      // 这样渲染层仍是纯函数，不会在出图时才去摸磁盘
-      out += store.put(
-        `<img class="inline-img" data-src="${escapeAttr(url)}" src="${escapeAttr(url)}" alt="${escapeAttr(label)}"${title ? ` title="${escapeAttr(title)}"` : ''}>`,
-      );
+      if (isSafeHref(url)) {
+        // 行内图：先落 data-src 占位，编译期由 resolveImages 换成 data URI，
+        // 这样渲染层仍是纯函数，不会在出图时才去摸磁盘
+        out += store.put(
+          `<img class="inline-img" data-src="${escapeAttr(url)}" src="${escapeAttr(url)}" alt="${escapeAttr(label)}"${title ? ` title="${escapeAttr(title)}"` : ''}>`,
+        );
+      } else {
+        out += store.put(`${inner}（${escapeHtml(url)}）`);
+      }
     } else if (isSafeHref(url)) {
       out += store.put(
         `<a href="${escapeAttr(url)}"${title ? ` title="${escapeAttr(title)}"` : ''}>${inner}</a>`,

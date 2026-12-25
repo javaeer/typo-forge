@@ -133,6 +133,17 @@ export function saveSourceFile(
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backup = path.join(backupRoot, `${path.basename(abs)}.${stamp}.md`);
   fs.writeFileSync(backup, current);
+  // 保留最近 20 份该源文件的备份，防止磁盘无限膨胀
+  try {
+    const prefix = `${path.basename(abs)}.`;
+    const olds = fs.readdirSync(backupRoot)
+      .filter((f) => f.startsWith(prefix) && f.endsWith('.md'))
+      .sort();
+    while (olds.length > 20) {
+      const drop = olds.shift()!;
+      try { fs.unlinkSync(path.join(backupRoot, drop)); } catch { /* 静默：单份旧备份清理失败不阻塞保存 */ }
+    }
+  } catch { /* 静默：备份清理失败不阻塞保存 */ }
   // 原子写：临时文件 + rename（同目录，避免跨文件系统）
   const tmp = `${abs}.tf-tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
   try {
@@ -163,6 +174,20 @@ function json(res: http.ServerResponse, code: number, data: unknown): void {
 // 超限必须 reject 且回 413 —— 不能让恶意/误传的大 body 无限吃内存。
 const BODY_LIMIT = 8 * 1024 * 1024;
 export class BodyTooLargeError extends Error {}
+export class BadJsonError extends Error {}
+async function readJsonBody(req: http.IncomingMessage, limit = BODY_LIMIT): Promise<any> {
+  const raw = await readBody(req, limit);
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new BadJsonError('请求体必须是 JSON 对象');
+    }
+    return parsed;
+  } catch (e) {
+    if (e instanceof BadJsonError) throw e;
+    throw new BadJsonError('请求体不是合法的 JSON');
+  }
+}
 function readBody(req: http.IncomingMessage, limit = BODY_LIMIT): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -349,16 +374,18 @@ export interface StudioServer {
 export function createStudioServer(): StudioServer {
   // 每次起服务都把纸张图片根目录锁到当前工作根（防任意文件读取；setStudioRoot 会同步更新）
   setPaperRoots([ROOT], { enforce: true });
+  let allowRemoteHost = false;
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
       const p = url.pathname;
 
       // S3 入口守卫：Host 必须是环回；Origin 若存在必须同源；浏览器 API 请求必须带令牌。
+      // 显式绑定 0.0.0.0 / ::（如云端预览容器）时放行代理 Host，但仍保留 Origin 同源与令牌校验。
       // Node 直连（CLI/测试/verify）没有 Origin 头，视为可信本地进程，不强制令牌。
       const host = String(req.headers.host || '');
       const hostName = hostNameOf(host);
-      if (!LOCAL_HOSTS.has(hostName)) {
+      if (!allowRemoteHost && !LOCAL_HOSTS.has(hostName)) {
         return json(res, 403, { error: '仅允许本机访问' });
       }
       const origin = String(req.headers.origin || '');
@@ -430,7 +457,7 @@ export function createStudioServer(): StudioServer {
       }
 
       if (p === '/api/preview' && req.method === 'POST') {
-        const body = JSON.parse(await readBody(req));
+        const body = await readJsonBody(req);
         const st = normalizeState(body.state);
         const { token, notes, baseColors } = buildToken(st);
         const sc = sourceOf(st.file);
@@ -440,7 +467,11 @@ export function createStudioServer(): StudioServer {
         // 结果就是"预览用系统字体、导出用内置字集"，所见非所得。
         // 所以把字体 URL 指到本服务自己的 /fonts/ 上（下面有对应路由）。
         // 端口从请求的 Host 头拿：listen(0) 时真实端口只有这里知道
-        const fontBase = `http://${req.headers.host || '127.0.0.1'}/fonts/`;
+        const rawProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+        const proto = rawProto === 'https' || rawProto === 'http'
+          ? rawProto
+          : (origin.startsWith('https://') ? 'https' : 'http');
+        const fontBase = `${proto}://${req.headers.host || '127.0.0.1'}/fonts/`;
         const pages = plan.pages.map((slots, i) =>
           buildHTML(slots, docToken, i + 1, total, 1).split(FONT_URL_BASE).join(fontBase));
         return json(res, 200, {
@@ -474,13 +505,13 @@ export function createStudioServer(): StudioServer {
 
       // v2.7 文档属性：frontmatter 表单写回（值未变时零字节变化）
       if (p === '/api/frontmatter' && req.method === 'POST') {
-        const body = JSON.parse(await readBody(req));
+        const body = await readJsonBody(req);
         const r = writeFrontmatter(String(body.markdown || ''), body.values || {});
         return json(res, 200, { markdown: r.markdown, changed: r.changed });
       }
 
       if (p === '/api/patch' && req.method === 'POST') {
-        const body = JSON.parse(await readBody(req));
+        const body = await readJsonBody(req);
         const st = normalizeState(body.state);
         const { token } = buildToken(st);
         const sc = sourceOf(st.file);
@@ -502,7 +533,7 @@ export function createStudioServer(): StudioServer {
 
       // 块编辑（§26）：前端只发"改哪一块、改成什么"，改写本身是纯函数，在服务端跑
       if (p === '/api/block' && req.method === 'POST') {
-        const body = JSON.parse(await readBody(req));
+        const body = await readJsonBody(req);
         const st = normalizeState(body.state);
         const { token } = buildToken(st);
         const sc = sourceOf(st.file);
@@ -552,7 +583,7 @@ export function createStudioServer(): StudioServer {
       }
 
       if (p === '/api/export' && req.method === 'POST') {
-        const body = JSON.parse(await readBody(req));
+        const body = await readJsonBody(req);
         const st = normalizeState(body.state);
         const id = randomBytes(8).toString('hex');
         const job: ExportJob = { id, status: 'queued', stages: [], startedAt: Date.now() };
@@ -677,6 +708,11 @@ export function createStudioServer(): StudioServer {
         const dir = path.join(outRoot(), d);
         const file = path.resolve(dir, f);
         if (!file.startsWith(dir + path.sep) || !fs.existsSync(file)) return json(res, 404, { error: '文件不存在' });
+        const realDir = fs.realpathSync(dir);
+        const realFile = fs.realpathSync(file);
+        if (!realFile.startsWith(realDir + path.sep) || !fs.statSync(realFile).isFile()) {
+          return json(res, 403, { error: '路径越界' });
+        }
         const ext = path.extname(file).toLowerCase();
         const mime =
           ext === '.png' ? 'image/png' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
@@ -752,7 +788,14 @@ export function createStudioServer(): StudioServer {
         // 绝对路径会被判为不合法并悄悄回退到 examples/demo.md —— 这正是
         // 「上传了文件却每次都渲染成示例」的根因。
         const rel = path.relative(ROOT, target);
-        if (realFile) sourceOrigins.set(originKey(rel), { realPath: realFile, openedHash: sha256(buf), writable: true });
+        if (realFile) {
+          sourceOrigins.set(originKey(rel), { realPath: realFile, openedHash: sha256(buf), writable: true });
+          while (sourceOrigins.size > 50) {
+            const firstKey = sourceOrigins.keys().next().value;
+            if (firstKey === undefined) break;
+            sourceOrigins.delete(firstKey);
+          }
+        }
         return json(res, 200, {
           path: rel,
           originDir: realFile ? path.dirname(realFile) : undefined,
@@ -763,7 +806,7 @@ export function createStudioServer(): StudioServer {
       }
 
       if (p === '/api/source/info' && req.method === 'POST') {
-        const body = JSON.parse(await readBody(req));
+        const body = await readJsonBody(req);
         const st = normalizeState(body.state);
         const rec = st.file ? sourceOrigins.get(originKey(st.file)) : undefined;
         if (!rec || !fs.existsSync(rec.realPath)) return json(res, 200, { linked: false });
@@ -777,7 +820,7 @@ export function createStudioServer(): StudioServer {
       }
 
       if (p === '/api/source/save' && req.method === 'POST') {
-        const body = JSON.parse(await readBody(req));
+        const body = await readJsonBody(req);
         const st = normalizeState(body.state);
         const rec = st.file ? sourceOrigins.get(originKey(st.file)) : undefined;
         if (!rec || !fs.existsSync(rec.realPath)) return json(res, 400, { error: '当前为副本模式，未关联真实源文件' });
@@ -790,7 +833,7 @@ export function createStudioServer(): StudioServer {
       }
 
       if (p === '/api/theme/save' && req.method === 'POST') {
-        const body = JSON.parse(await readBody(req));
+        const body = await readJsonBody(req);
         const id = String(body.id || '').trim();
         if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,40}$/.test(id)) return json(res, 400, { error: 'id 只能是字母数字._-，2-40 字符' });
         const st = normalizeState(body.state);
@@ -812,6 +855,9 @@ export function createStudioServer(): StudioServer {
 
       return json(res, 404, { error: 'Not found' });
     } catch (e: any) {
+      if (e instanceof BadJsonError) {
+        return json(res, 400, { error: e.message || '请求体不是合法的 JSON' });
+      }
       if (e instanceof BodyTooLargeError) {
         return json(res, 413, { error: e.message || '请求体过大' });
       }
@@ -826,8 +872,9 @@ export function createStudioServer(): StudioServer {
     server,
     listen(port: number, host = '127.0.0.1') {
       // S1 默认绑定环回：带文件上传/写盘的服务绝不能默认暴露到局域网。
-      // 需要局域网访问时显式传 '0.0.0.0'，由调用方负责提示风险（见 CLI）。
+      // 需要局域网/容器代理访问时显式传 '0.0.0.0'，由调用方负责提示风险（见 CLI）。
       // 端口占用时必须 reject，否则 Promise 永远挂着、进程静默不动 —— 用户看到的是「启动没反应」
+      allowRemoteHost = host === '0.0.0.0' || host === '::';
       return new Promise<number>((resolve, reject) => {
         const onError = (e: NodeJS.ErrnoException) => {
           server.removeListener('listening', onListening);
@@ -866,14 +913,15 @@ function openExternal(url: string): void {
 /** 端口顺延：4321 被占就试 4322，最多 10 次（施工图 §21.3） */
 const PORT_RETRY = 10;
 
-export async function startStudio(port = 4321, opts: { open?: boolean } = {}): Promise<void> {
+export async function startStudio(port = 4321, opts: { open?: boolean; host?: string } = {}): Promise<void> {
   const { listen } = createStudioServer();
+  const host = opts.host || '127.0.0.1';
 
   let actual = -1;
   let lastErr: unknown = null;
   for (let i = 0; i < PORT_RETRY; i++) {
     try {
-      actual = await listen(port + i);
+      actual = await listen(port + i, host);
       lastErr = null;
       break;
     } catch (e) {
@@ -887,7 +935,8 @@ export async function startStudio(port = 4321, opts: { open?: boolean } = {}): P
     return;
   }
 
-  const url = `http://localhost:${actual}`;
+  const displayHost = host === '0.0.0.0' ? '0.0.0.0' : 'localhost';
+  const url = `http://${displayHost}:${actual}`;
   console.log(`TypoForge Studio 已启动 → ${url}`);
   if (actual !== port) console.log(`（${port} 被占用，已自动改用 ${actual}）`);
   console.log('参数台：画幅 / 纸张 / 配色 / 字体 / 版式 · 右上「导出产物」支持单文件与 zip 打包');

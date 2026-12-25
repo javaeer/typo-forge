@@ -1,6 +1,7 @@
 // ⑤ 渲染层 · HTML 生成（A2 拆分：纯函数，无浏览器副作用）
 // 同输入同输出、零乱码。buildHTML 的字节逻辑在此，拆分前后逐字不变。
 import { LayoutSlot, DesignToken, LayoutRecipe, ListItem } from '../types';
+import type { Plugin } from '../plugin';
 import { chartToSVG, chartHeight } from '../chart/render';
 import { defaultRecipe, densityMultiplier } from '../design/recipe';
 import { imageBox, imageFrameBox, splitStat, statMetrics, quoteMetrics, stepsMetrics, tableMetrics, tableColRatios, defMetrics, decideVariant, footerMetrics, contentUsableHeight, coverTitleMetrics } from '../layout';
@@ -15,11 +16,10 @@ function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// 将 IR 文本里我们生成的安全标签还原（parser 已转义原文）
+// IR 文本已由 renderInline() 生成安全行内标签并转义用户字面量；
+// 不再把 `&lt;strong&gt;`/`&lt;code&gt;` 反转义为活标签，以免破坏原文内容。
 export function safeHtml(s: string): string {
-  return s
-    .replace(/&lt;strong&gt;(.+?)&lt;\/strong&gt;/g, '<strong>$1</strong>')
-    .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, '<code class="inline">$1</code>');
+  return s;
 }
 
 // 封面标识 HTML：从配方 coverMark 派生（editorial 默认 solid-bar = 原样）
@@ -74,12 +74,13 @@ function renderListBlock(block: LayoutSlot['block'], cls: string): string {
   return `<${tag} class="${cls}"${start}>${(block.items || []).map((it) => `<li>${it}</li>`).join('')}</${tag}>`;
 }
 
-export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): string {
+export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1, plugins: Plugin[] = []): string {
   const { variant, block } = slot;
   // 图表块：确定性 SVG 直出，宽度=内容区宽，高度与估算同源
   if (variant.startsWith('chart-') && block.chart && token) {
-    const w = Math.round((token.canvas.width - token.space.cardPadding * 2) * scale);
-    const h = Math.round(chartHeight(block.chart, token) * scale);
+    const availW = token.canvas.width - token.space.cardPadding * 2;
+    const w = Math.round(availW * scale);
+    const h = Math.round(chartHeight(block.chart, token, availW) * scale);
     const svg = chartToSVG(block.chart, token, w, h);
     return `<div class="slot chart-slot">${svg}</div>`;
   }
@@ -139,7 +140,7 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
   // 引用容器：内部逐块渲染（v1.2 §23）。嵌套层级靠 data-depth 递减左边条宽度
   if (variant === 'quote-nest' && block.children && token) {
     const inner = block.children
-      .map((c) => renderSlot({ block: c, variant: decideVariant(c), estimated: 0 }, token, scale))
+      .map((c) => renderSlot({ block: c, variant: decideVariant(c, plugins), estimated: 0 }, token, scale, plugins))
       .join('');
     return `<div class="slot quote-nest"><blockquote>${inner}</blockquote></div>`;
   }
@@ -248,13 +249,13 @@ export function renderSlot(slot: LayoutSlot, token?: DesignToken, scale = 1): st
 // 从配方生成"结构装饰"override CSS（施工图 §三/§4.1）
 // 策略：基础 CSS 保持 editorial 等价（默认路径字节一致），非默认配方追加覆盖规则，
 // 覆盖规则改变 DOM 装饰结构（标题线/列表符号/圆角/栅格/页眉页脚），真正换版式而非换色。
-function ornamentOverride(recipe: LayoutRecipe, token: DesignToken): string {
+function ornamentOverride(recipe: LayoutRecipe, token: DesignToken, scale = 1): string {
   const { headingRule, ruleWeight, coverMark, listMarker, corner } = recipe.ornament;
   const A = token.color.accent;
   const z = typeSizes(token);
-  const s = z.chrome;
-  const b = z.body;
-  const title = z.coverNumber;
+  const s = Math.round(z.chrome * scale);
+  const b = Math.round(z.body * scale);
+  const title = Math.round(z.coverNumber * scale);
   const parts: string[] = [];
 
   // 密度档：行高与段距是 CSS 字面量（字阶/内边距已由 override 层缩放），只能用覆盖规则表达
@@ -262,7 +263,7 @@ function ornamentOverride(recipe: LayoutRecipe, token: DesignToken): string {
   if (Math.abs(d.lineHeightMul - 1) > 0.001 || Math.abs(d.slotGapMul - 1) > 0.001) {
     const lh = (token.type.lineHeight * d.lineHeightMul).toFixed(2);
     parts.push(`p,.num-list li,.bul-list li,blockquote,.callout{line-height:${lh}}`);
-    parts.push(`.slot{margin-bottom:${Math.round(token.space.unit * 3.5 * d.slotGapMul)}px}`);
+    parts.push(`.slot{margin-bottom:${Math.round(token.space.unit * 3.5 * d.slotGapMul * scale)}px}`);
   }
 
   // 标题装饰线（覆盖基础 h2 的 left-bar）
@@ -369,7 +370,7 @@ function directiveCSS(slots: LayoutSlot[], token: DesignToken, scale: number, sa
   return out.join('');
 }
 
-function flattenSlots(slots: LayoutSlot[]): LayoutSlot[] {
+function flattenSlots(slots: LayoutSlot[], plugins: Plugin[] = []): LayoutSlot[] {
   // 引用内子块也算「这页出现的元素」：不然引用里的表格拿不到 .table-slot 的样式，
   // 会掉成一张没边框没表头线的裸表（这正是"静默降级"的典型长相）
   const flat: LayoutSlot[] = [];
@@ -377,7 +378,7 @@ function flattenSlots(slots: LayoutSlot[]): LayoutSlot[] {
     for (const s of list) {
       flat.push(s);
       if (s.block.children?.length) {
-        walk(s.block.children.map((c) => ({ block: c, variant: decideVariant(c), estimated: 0 })));
+        walk(s.block.children.map((c) => ({ block: c, variant: decideVariant(c, plugins), estimated: 0 })));
       }
     }
   };
@@ -414,7 +415,7 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
   const { chromeTop, footerBottom } = footerMetrics(token);
   // 配方覆盖：默认(editorial/normal)为空串，保证与 v0.4 字节一致
   const recipe = token.recipe || defaultRecipe();
-  const override = isDefaultRecipe(token.recipe) ? '' : ornamentOverride(recipe, token);
+  const override = isDefaultRecipe(token.recipe) ? '' : ornamentOverride(recipe, token, scale);
   // 纸张/字体：缺省均为空串，默认输出保持字节一致
   const paperBlock = paperCSS(token.paper, token);
   const fontFace = token.fontFace ? `\n    ${token.fontFace}` : '';
@@ -435,6 +436,7 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
   // 链接/高亮/删除线/上下标也必须进 dense —— 否则这些块里的行内样式不会注入
   const dense = flat.map((x) => {
     const blk = x.block;
+    if (blk.type === 'code' || blk.type === 'chart') return '';
     const parts = [
       blk.table ? JSON.stringify(blk.table) : blk.text || '',
       (blk.items || []).join(''),
@@ -569,21 +571,21 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
     .kicker { font-family:${sansStack}; font-size:${px0(z.kicker)}px; color:${token.color.accent};
       font-weight:700; margin-bottom:28px; letter-spacing:3px; }
     .cover-rule { width:120px; height:6px; background:${token.color.accent}; margin-top:48px; }
-    h2 { font-size:${h}px; font-weight:700; line-height:1.4; padding-left:24px;
-      border-left:8px solid ${token.color.accent}; }
+    h2 { font-size:${h}px; font-weight:700; line-height:1.4; padding-left:${Math.round(24 * scale)}px;
+      border-left:${Math.max(1, Math.round(8 * scale))}px solid ${token.color.accent}; }
     p { font-size:${b}px; line-height:${token.type.lineHeight}; color:${token.color.fg}; }
     strong { color:${token.color.accent}; font-weight:700; }
     code.inline { font-family:${monoStack}; font-size:${px0(z.inlineCode)}px;
       background:${token.color.surface}; padding:2px 8px; border-radius:${token.radius}px; }
     .num-list,.bul-list { list-style:none; counter-reset:n; }
     .num-list li, .bul-list li { font-size:${b}px; line-height:${token.type.lineHeight};
-      margin-bottom:${Math.round(18 * scale)}px; padding-left:64px; position:relative; }
+      margin-bottom:${Math.round(18 * scale)}px; padding-left:${Math.round(64 * scale)}px; position:relative; }
     .num-list li { counter-increment:n; }
     .num-list li::before { content:counter(n,decimal-leading-zero); position:absolute; left:0; top:2px;
       color:${token.color.accent}; font-weight:700; font-family:${sansStack}; font-size:${b}px; }
     .bul-list li::before { content:"—"; position:absolute; left:4px; color:${token.color.accent}; font-weight:700; }
     blockquote { font-size:${px0(z.quote)}px; line-height:${token.type.lineHeight}; color:${token.color.fg};
-      border-left:8px solid ${token.color.accent}; padding:16px 0 16px 36px; font-style:italic; }
+      border-left:${Math.max(1, Math.round(8 * scale))}px solid ${token.color.accent}; padding:${Math.round(16 * scale)}px 0 ${Math.round(16 * scale)}px ${Math.round(36 * scale)}px; font-style:italic; }
     pre { background:${token.color.codeBg || token.color.fg}; color:${token.color.codeFg || token.color.bg}; padding:${Math.round(36 * scale)}px;
       border-radius:${token.radius}px; font-size:${px0(z.code)}px; line-height:1.6; overflow:hidden;
       font-family:${monoStack}; white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere; }
@@ -605,7 +607,7 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
     .tf-frame img { border-radius:0; background:transparent; }
     .tf-frame figcaption { flex:0 0 auto; border-left:3px solid ${token.color.accent}; padding-left:12px; line-height:1.6;
       color:${token.color.muted}; letter-spacing:.3px; }
-    .tf-tape::before { content:""; position:absolute; top:2px; left:50%; width:96px; height:${TAPE_HEIGHT}px;
+    .tf-tape::before { content:""; position:absolute; top:2px; left:50%; width:${Math.round(96 * scale)}px; height:${Math.round(TAPE_HEIGHT * scale)}px;
       transform:translateX(-50%) rotate(-2deg); background:rgba(255,255,255,.62);
       border:1px solid rgba(0,0,0,.08); box-shadow:0 1px 3px rgba(0,0,0,.1); pointer-events:none; }` : ''}${dirCSS}${mdCSS}
     .footer { position:absolute; bottom:${footerBottom}px; left:${token.space.cardPadding}px; right:${token.space.cardPadding}px;
@@ -614,8 +616,8 @@ function buildPageCSS(flat: LayoutSlot[], token: DesignToken, scale: number): st
   `;
 }
 
-function renderPageBody(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
-  const body = slots.map((s) => renderSlot(s, token, scale)).join('\n');
+function renderPageBody(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number, plugins: Plugin[] = []): string {
+  const body = slots.map((s) => renderSlot(s, token, scale, plugins)).join('\n');
   // 页眉/页脚左右四段各自独立三态。默认（各段 undefined / 非空）输出与旧版逐字节一致。
   // 左段 '' = 空 span 占位以维持 flex 两端对齐；右段 '' = 整段不渲染（连 span 都不留）。
   const brandHTML = token.chrome.brand === '' ? '<span></span>' : `<span>${esc(token.chrome.brand)}</span>`;
@@ -637,10 +639,10 @@ function renderPageBody(slots: LayoutSlot[], token: DesignToken, pageNo: number,
     <div class="footer">${footerHTML}${pageCodeHTML}</div>${navHTML}`;
 }
 
-export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number): string {
-  const flat = flattenSlots(slots);
+export function buildHTML(slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number, scale: number, plugins: Plugin[] = []): string {
+  const flat = flattenSlots(slots, plugins);
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${buildPageCSS(flat, token, scale)}</style></head><body>
-${renderPageBody(slots, token, pageNo, total, scale)}
+${renderPageBody(slots, token, pageNo, total, scale, plugins)}
   </body></html>`;
 }
 
@@ -649,8 +651,8 @@ ${renderPageBody(slots, token, pageNo, total, scale)}
  * 后续页的 <style> 会被浏览器丢弃，按需 CSS（表格/链接/脚注…）只在第一页生效。
  * 这里把全部页的块展平后统一生成一份 CSS，每页一个 .pdf-page 容器分页。
  */
-export function buildPDFHTML(pages: LayoutSlot[][], token: DesignToken, scale = 1): string {
-  const flat = flattenSlots(pages.flat());
+export function buildPDFHTML(pages: LayoutSlot[][], token: DesignToken, scale = 1, plugins: Plugin[] = []): string {
+  const flat = flattenSlots(pages.flat(), plugins);
   const css = buildPageCSS(flat, token, scale);
   const total = pages.length;
   const pdfCSS = `
@@ -660,7 +662,7 @@ export function buildPDFHTML(pages: LayoutSlot[][], token: DesignToken, scale = 
       box-sizing:border-box; background:${token.color.bg}; page-break-after:always; break-after:page; }
     .pdf-page:last-child { page-break-after:auto; break-after:auto; }`;
   const bodies = pages
-    .map((slots, i) => `  <div class="pdf-page">\n${renderPageBody(slots, token, i + 1, total, scale)}\n  </div>`)
+    .map((slots, i) => `  <div class="pdf-page">\n${renderPageBody(slots, token, i + 1, total, scale, plugins)}\n  </div>`)
     .join('\n');
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${css}${pdfCSS}</style></head><body>\n${bodies}\n</body></html>`;
 }

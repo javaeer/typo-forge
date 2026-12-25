@@ -10,7 +10,7 @@ import { buildHTML, buildPDFHTML } from './html';
 
 // 防溢出重试：测量真实内容高度，超限则按比例降级重排
 async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: DesignToken, pageNo: number, total: number): Promise<FontStatus> {
-  const max = 6;
+  const max = 9;
   let scale = 1;
   let lastDims = { h: 0, avail: 0 };
   let status: FontStatus = { loaded: [], failed: [], declared: 0 };
@@ -30,7 +30,7 @@ async function renderPageWithRetry(page: Page, slots: LayoutSlot[], token: Desig
     });
     lastDims = dims;
     if (dims.h <= dims.avail + 4) return status; // 通过
-    scale = Math.max(0.62, scale * 0.94);  // 降级：整体缩小字号
+    if (attempt < max - 1) scale = Math.max(0.62, scale * 0.94);  // 降级：整体缩小字号
   }
   // 到达这里说明内容过密，仍输出（分页阶段应尽量规避）
   console.warn(`  ⚠ 第 ${pageNo} 页在 ${max} 次降级后内容高 ${lastDims.h}px 仍超过可用 ${lastDims.avail}px，正文可能压到页脚；建议拆分内容或换用更大画幅`);
@@ -199,7 +199,8 @@ export async function renderPDF(
     // C20：单文档多页（统一一份按需 CSS），不再把多份完整文档 join 在一起
     await page.setContent(buildPDFHTML(plan.pages, token), { waitUntil: 'load' });
     checkFontStatus(await settleFonts(page), { warned: false });
-    await page.pdf({ path: outFile, ...pdfPageSize(token), printBackground: true, preferCSSPageSize: false });
+    const isDefaultCanvas = token.canvas.width === 1080 && token.canvas.height === 1440;
+    await page.pdf({ path: outFile, ...pdfPageSize(token), printBackground: true, preferCSSPageSize: !isDefaultCanvas });
     // 归一化 PDF 元数据日期：只改 CreationDate / ModDate，等长替换不改 xref 偏移
     const buf = fs.readFileSync(outFile);
     const normalized = normalizePdfDates(buf.toString('latin1'));

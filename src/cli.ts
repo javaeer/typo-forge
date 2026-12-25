@@ -282,7 +282,9 @@ async function main() {
 
   if (cmd === 'studio') {
     const { startStudio } = require('./studio') as typeof import('./studio');
-    await startStudio(parseInt(arg('--port', '4321'), 10), { open: !has('--no-open') });
+    const port = parseInt(arg('--port', process.env.PORT || '4321'), 10);
+    const host = has('--host') ? arg('--host', '127.0.0.1') : (process.env.HOST || '127.0.0.1');
+    await startStudio(port, { open: !has('--no-open'), host });
     return;
   }
 

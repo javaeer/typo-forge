@@ -23,6 +23,8 @@ export function splitCSVLine(line: string): string[] {
   return out;
 }
 
+const SAFE_CHART_COLOR = /^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+
 // 解析首部 key=value 选项行（CSV 模式）——支持一行多个 key=value
 function parseOptionLine(line: string): Partial<ChartOptions> | null {
   const t = line.trim();
@@ -31,22 +33,46 @@ function parseOptionLine(line: string): Partial<ChartOptions> | null {
   const parsers: Record<string, (v: string) => unknown> = {
     title: unquote,
     unit: unquote,
-    horizontal: (v) => v === 'true',
-    sorted: (v) => (v === 'asc' || v === 'desc' || v === 'none' ? v : 'none'),
-    showValues: (v) => v === 'true',
-    yTicks: (v) => Number(v),
-    maxCategories: (v) => Number(v),
+    horizontal: (v) => {
+      if (v !== 'true' && v !== 'false') throw new Error(`图表选项 horizontal 须为 true/false，收到：${v}`);
+      return v === 'true';
+    },
+    sorted: (v) => {
+      if (v !== 'asc' && v !== 'desc' && v !== 'none') throw new Error(`图表选项 sorted 须为 asc/desc/none，收到：${v}`);
+      return v;
+    },
+    showValues: (v) => {
+      if (v !== 'true' && v !== 'false') throw new Error(`图表选项 showValues 须为 true/false，收到：${v}`);
+      return v === 'true';
+    },
+    yTicks: (v) => {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 2 || n > 20) throw new Error(`图表选项 yTicks 须为 2..20 的整数，收到：${v}`);
+      return n;
+    },
+    maxCategories: (v) => {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1) throw new Error(`图表选项 maxCategories 须为正整数，收到：${v}`);
+      return n;
+    },
   };
+  // 只有整行都由合法的 key=value 选项组成时才视为选项行，避免把首列含 `=` 的 CSV（如 A=1,2）误吞
+  const pairs: { key: string; val: string }[] = [];
   const re = /([a-zA-Z]+)\s*=\s*("[^"]*"|'[^']*'|\S+)/g;
-  const out: Partial<ChartOptions> = {};
+  let lastEnd = 0;
   let m: RegExpExecArray | null;
-  let matched = 0;
   while ((m = re.exec(t)) !== null) {
-    matched++;
-    const key = m[1];
-    if (key in parsers) (out as Record<string, unknown>)[key] = parsers[key](m[2]);
+    if (t.slice(lastEnd, m.index).trim() !== '') return null;
+    if (!(m[1] in parsers)) return null;
+    pairs.push({ key: m[1], val: m[2] });
+    lastEnd = re.lastIndex;
   }
-  return matched ? out : null;
+  if (!pairs.length || t.slice(lastEnd).trim() !== '') return null;
+  const out: Partial<ChartOptions> = {};
+  for (const { key, val } of pairs) {
+    (out as Record<string, unknown>)[key] = parsers[key](val);
+  }
+  return out;
 }
 
 function parseCSV(raw: string, type: ChartType, optOverrides: Partial<ChartOptions>): ChartSpec {
@@ -65,7 +91,11 @@ function parseCSV(raw: string, type: ChartType, optOverrides: Partial<ChartOptio
     }
     categories.push(cells[0]);
     for (let j = 1; j < header.length; j++) {
-      const num = Number(cells[j]);
+      const cell = cells[j].trim();
+      if (cell === '') {
+        throw new Error(`第 ${i + 1} 行第 ${j + 1} 列为空，不能补零（铁律：不插值、不估算）`);
+      }
+      const num = Number(cell);
       if (!Number.isFinite(num)) {
         throw new Error(`第 ${i + 1} 行「${cells[j]}」不是合法数值`);
       }
@@ -84,12 +114,16 @@ function parseCSV(raw: string, type: ChartType, optOverrides: Partial<ChartOptio
 }
 
 function parseJSON(raw: string, type: ChartType, optOverrides: Partial<ChartOptions>): ChartSpec {
-  let obj: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    obj = JSON.parse(raw) as Record<string, unknown>;
+    parsed = JSON.parse(raw);
   } catch (e) {
     throw new Error('JSON 解析失败：' + (e as Error).message);
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('JSON 图表顶层必须是对象');
+  }
+  const obj = parsed as Record<string, unknown>;
   const resolvedType = (obj.type as ChartType) || type;
   if (!VALID_TYPES.includes(resolvedType)) throw new Error(`未知图表类型：${resolvedType}`);
   // E7：JSON 里的 categories/series/values 必须是数组 —— 非数组（字符串/对象/数字）
@@ -122,6 +156,17 @@ export function validateSpec(spec: ChartSpec): ChartSpec {
   if (!VALID_TYPES.includes(type)) errs.push(`未知图表类型：${type}`);
   if (!categories.length) errs.push('至少需要一个类别（数据点）');
   if (!series.length) errs.push('至少需要一个数据系列');
+  for (let i = 0; i < series.length; i++) {
+    const s = series[i];
+    if (!s || typeof s !== 'object' || typeof s.name !== 'string' || !s.name.trim()) {
+      errs.push(`第 ${i + 1} 个系列缺少合法名称`);
+    } else if (s.color !== undefined && (typeof s.color !== 'string' || !SAFE_CHART_COLOR.test(s.color.trim()))) {
+      errs.push(`系列「${s.name}」的颜色值非法：${String(s.color)}`);
+    }
+  }
+  if (options.yTicks !== undefined && (!Number.isInteger(options.yTicks) || options.yTicks < 2 || options.yTicks > 20)) {
+    errs.push(`刻度数 yTicks 须为 2..20 的整数：${String(options.yTicks)}`);
+  }
   if (values.length !== series.length) {
     errs.push(`系列数(${series.length})与数据行数(${values.length})不一致`);
   }

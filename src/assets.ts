@@ -18,29 +18,60 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
 };
 
+const MAX_IMAGE_DIM = 65536;
+const MAX_IMAGE_PIXELS = 200_000_000;
+
+function validDims(w: number, h: number): boolean {
+  return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 && w <= MAX_IMAGE_DIM && h <= MAX_IMAGE_DIM && w * h <= MAX_IMAGE_PIXELS;
+}
+
+function parseSvgLen(v: string): number {
+  const m = String(v).trim().match(/^([\d.]+)\s*(px|pt|pc|cm|mm|in)?$/i);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const u = (m[2] || 'px').toLowerCase();
+  const mul = u === 'pt' ? 96 / 72 : u === 'pc' ? 16 : u === 'in' ? 96 : u === 'cm' ? 96 / 2.54 : u === 'mm' ? 96 / 25.4 : 1;
+  return n * mul;
+}
+
 /** 从文件头解析像素尺寸：PNG / JPEG / GIF / WebP / SVG。认不出返回 null（由调用方明确报错） */
 export function probeImage(buf: Buffer, ext = ''): ProbeResult | null {
   const e = ext.toLowerCase();
 
   // PNG：签名 + IHDR（宽高各 4 字节大端，位于 16 / 20）
   if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) {
-    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20), mime: 'image/png' };
+    const w = buf.readUInt32BE(16);
+    const h = buf.readUInt32BE(20);
+    return validDims(w, h) ? { width: w, height: h, mime: 'image/png' } : null;
   }
   // GIF：逻辑屏幕宽高，小端
   if (buf.length > 10 && buf.toString('ascii', 0, 3) === 'GIF') {
-    return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8), mime: 'image/gif' };
+    const w = buf.readUInt16LE(6);
+    const h = buf.readUInt16LE(8);
+    return validDims(w, h) ? { width: w, height: h, mime: 'image/gif' } : null;
   }
-  // JPEG：扫描 SOFn 段（C0-CF，排除 C4/C8/CC）
+  // JPEG：扫描 SOFn 段（C0-CF，排除 C4/C8/CC），跳过填充 0xFF 与无长度标记（01, D0-D9）
   if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
     let i = 2;
-    while (i < buf.length - 9) {
-      // E6：防御性边界 —— 读 marker 与段长前必须保证 8 字节可读（畸形 JPEG 不得越界抛 RangeError）
-      if (i + 8 >= buf.length) break;
+    while (i < buf.length - 1) {
       if (buf[i] !== 0xff) { i++; continue; }
+      while (i + 1 < buf.length && buf[i + 1] === 0xff) i++;
+      if (i + 1 >= buf.length) break;
       const marker = buf[i + 1];
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-        return { width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5), mime: 'image/jpeg' };
+      // 无段长标记：TEM(01)、RST0-7(D0-D7)、SOI(D8)、EOI(D9)、字节填充(00)
+      if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
+        if (marker === 0xd9) break;
+        i += 2;
+        continue;
       }
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        if (i + 8 >= buf.length) break;
+        const h = buf.readUInt16BE(i + 5);
+        const w = buf.readUInt16BE(i + 7);
+        return validDims(w, h) ? { width: w, height: h, mime: 'image/jpeg' } : null;
+      }
+      if (i + 3 >= buf.length) break;
       const len = buf.readUInt16BE(i + 2);
       if (len < 2) break;
       i += 2 + len;
@@ -51,28 +82,38 @@ export function probeImage(buf: Buffer, ext = ''): ProbeResult | null {
   if (buf.length > 30 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
     const kind = buf.toString('ascii', 12, 16);
     if (kind === 'VP8X') {
-      return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3), mime: 'image/webp' };
+      const w = 1 + buf.readUIntLE(24, 3);
+      const h = 1 + buf.readUIntLE(27, 3);
+      return validDims(w, h) ? { width: w, height: h, mime: 'image/webp' } : null;
     }
     if (kind === 'VP8 ') {
-      return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff, mime: 'image/webp' };
+      const w = buf.readUInt16LE(26) & 0x3fff;
+      const h = buf.readUInt16LE(28) & 0x3fff;
+      return validDims(w, h) ? { width: w, height: h, mime: 'image/webp' } : null;
     }
     if (kind === 'VP8L') {
       const bits = buf.readUInt32LE(21);
-      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1, mime: 'image/webp' };
+      const w = (bits & 0x3fff) + 1;
+      const h = ((bits >> 14) & 0x3fff) + 1;
+      return validDims(w, h) ? { width: w, height: h, mime: 'image/webp' } : null;
     }
     return null;
   }
-  // SVG：读 width/height，退化用 viewBox
+  // SVG：只解析 <svg ...> 根开标签的属性（避免误读子元素 <rect> 或 stroke-width）
   // E6：只扫前 2048 字节会漏掉「长注释/长 title 之后才是 <svg>」的合法文件 —— 放宽到 64KB
   const head = buf.toString('utf-8', 0, Math.min(buf.length, 65536));
-  if (/<svg[\s>]/i.test(head)) {
-    const num = (v: string) => Number(String(v).replace(/[^\d.]/g, '')) || 0;
-    const wAttr = /\bwidth\s*=\s*["']([\d.]+)/i.exec(head);
-    const hAttr = /\bheight\s*=\s*["']([\d.]+)/i.exec(head);
-    const vb = /\bviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(head);
-    const w = wAttr ? num(wAttr[1]) : vb ? num(vb[1]) : 0;
-    const h = hAttr ? num(hAttr[1]) : vb ? num(vb[2]) : 0;
-    if (w > 0 && h > 0) return { width: Math.round(w), height: Math.round(h), mime: 'image/svg+xml' };
+  const svgTag = /<svg\b([^>]*)>/i.exec(head);
+  if (svgTag) {
+    const attrs = svgTag[1];
+    const wAttr = /(?:^|\s)width\s*=\s*["']([^"']+)["']/i.exec(attrs);
+    const hAttr = /(?:^|\s)height\s*=\s*["']([^"']+)["']/i.exec(attrs);
+    const vb = /(?:^|\s)viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["']/i.exec(attrs);
+    const w = wAttr ? parseSvgLen(wAttr[1]) : vb ? Number(vb[1]) : 0;
+    const h = hAttr ? parseSvgLen(hAttr[1]) : vb ? Number(vb[2]) : 0;
+    if (w > 0 && h > 0) {
+      if (!validDims(w, h)) return null;
+      return { width: Math.round(w), height: Math.round(h), mime: 'image/svg+xml' };
+    }
     return { width: 0, height: 0, mime: 'image/svg+xml' };
   }
   if (e && MIME[e]) return null;
@@ -97,7 +138,12 @@ export function inlineImage(file: string): InlineResult {
   // SVG 里的 <text> 是本引擎管不到的字形：<img> 内的 SVG 是独立文档，
   // 拿不到页面的 @font-face，只能落到系统字体上 —— 换台机器就换字形，屏蔽系统 CJK 就是豆腐块。
   // 这条不修（要修等于自己写 SVG 文本转路径），但必须说出来（不变量三：失败必须可见）
-  if (mime === 'image/svg+xml' && /<text[\s>]/i.test(buf.toString('utf-8'))) {
+  const svgClean = mime === 'image/svg+xml'
+    ? buf.toString('utf-8')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<(desc|title)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    : '';
+  if (mime === 'image/svg+xml' && /<text[\s>]/i.test(svgClean)) {
     console.warn(
       `  ⚠ 图片内含文字：${path.basename(file)}\n` +
       `    <img> 里的 SVG 用不到页面内嵌字体，字形来自系统字体 —— 换台机器可能不一致；\n` +

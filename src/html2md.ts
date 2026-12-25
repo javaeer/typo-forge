@@ -18,14 +18,15 @@ const KEEP = /^(h[1-6]|p|br|hr|strong|b|em|i|code|pre|a|ul|ol|li|table|thead|tbo
 const DROP = /^(style|script|xml|head|title|meta|link|iframe|object|embed|svg|math)$/i;
 
 function decodeEntities(s: string): string {
+  const safeChar = (cp: number) => (Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '');
   return s
     .replace(/&nbsp;/gi, ' ')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => safeChar(Number(d)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => safeChar(parseInt(h, 16)))
     .replace(/&amp;/gi, '&');
 }
 
@@ -100,23 +101,21 @@ function inlineToMd(s: string): string {
 function splitListItems(inner: string): string[] {
   const out: string[] = [];
   const open = /<li\b[^>]*>/gi;
+  const tokenRe = /<\/?li\b[^>]*>/gi;
   let m: RegExpExecArray | null;
   while ((m = open.exec(inner))) {
     const start = m.index + m[0].length;
     let depth = 1;
-    let i = start;
     let end = -1;
-    while (i < inner.length) {
-      const nextIdx = inner.slice(i).search(/<\/?li\b/i);
-      if (nextIdx < 0) break;
-      const at = i + nextIdx;
-      if (/^<\/li/i.test(inner.slice(at))) {
+    tokenRe.lastIndex = start;
+    let t: RegExpExecArray | null;
+    while ((t = tokenRe.exec(inner))) {
+      if (t[0][1] === '/') {
         depth--;
-        if (!depth) { end = at; break; }
-      } else {
+        if (!depth) { end = t.index; break; }
+      } else if (!/\/>\s*$/.test(t[0])) {
         depth++;
       }
-      i = at + 3;
     }
     out.push(inner.slice(start, end < 0 ? inner.length : end));
     if (end < 0) break;
@@ -125,18 +124,28 @@ function splitListItems(inner: string): string[] {
   return out;
 }
 
-/** 列表：按 li 的缩进层级还原（<ul> 嵌套用栈记深度） */
+/** 列表：按 li 的缩进层级还原（嵌套 <ul>/<ol> 必须走平衡匹配，支持 3+ 层嵌套） */
 function convertList(inner: string, ordered: boolean, indent: number): string {
   const lines: string[] = [];
   let n = 0;
-  // 先把嵌套的子列表整体摘出来，避免 li 正文里混进子列表的标签
+  // 先用 takeBalanced 把嵌套子列表整体摘出来，避免非贪婪正则截断 3 层及以上嵌套
   for (const body0 of splitListItems(inner)) {
-    let body = body0;
     const subs: string[] = [];
-    body = body.replace(/<(ul|ol)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, tag: string, sub: string) => {
-      subs.push(convertList(sub, tag.toLowerCase() === 'ol', indent + 1));
-      return '';
-    });
+    let body = '';
+    let pos = 0;
+    const subRe = /<(ul|ol)\b[^>]*>/gi;
+    let sm: RegExpExecArray | null;
+    while ((sm = subRe.exec(body0))) {
+      if (sm.index < pos) continue;
+      const tag = sm[1].toLowerCase();
+      const bal = takeBalanced(body0, sm.index, tag);
+      if (!bal) continue;
+      body += body0.slice(pos, sm.index);
+      subs.push(convertList(bal.inner, tag === 'ol', indent + 1));
+      pos = bal.end;
+      subRe.lastIndex = bal.end;
+    }
+    body += body0.slice(pos);
     const task = body.match(/^[\s\S]*?<input\b[^>]*\btype\s*=\s*["']?checkbox["']?[^>]*>/i);
     let prefix = ordered ? `${n + 1}. ` : '- ';
     if (task) {
@@ -241,6 +250,7 @@ export function htmlToMd(html: string): string {
  * 为什么不是"前端再写一个简化版"：两份实现必然漂移，而漂移的表现是
  * 「单测全绿、用户粘贴照样坏」—— 本项目最不想要的那种测试。
  * 这里的顺序就是依赖顺序（常量 → 被调函数 → 入口）。
+ * 注意：此清单内的函数必须保持完全自包含，不要引用外部模块 helper 或依赖 tsc 编译改名。
  */
 export function htmlToMdSource(): string {
   return [

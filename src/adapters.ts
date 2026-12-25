@@ -2,6 +2,7 @@
 import * as path from 'path';
 import { VERSION } from './version';
 import { ContentIR, DesignToken, LayoutPlan, RenderManifest, AdaptResult, ListItem, Block } from './types';
+import type { Plugin } from './plugin';
 import { chartToSVG, chartHeight } from './chart/render';
 import { splitStat, decideVariant } from './layout';
 
@@ -19,9 +20,26 @@ export function supportedPlatforms(): string[] {
 
 // ---------- 公众号：全内联样式 HTML，粘贴不丢格式 ----------
 
+function isSafeImageUrl(url: string): boolean {
+  const u = (url || '').trim();
+  if (!u || /[\x00-\x1f]/.test(u)) return false;
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,/i.test(u)) return true;
+  if (/^data:image\/svg\+xml;base64,/i.test(u)) return true;
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(u);
+  if (!m) return true;
+  return m[1].toLowerCase() === 'http' || m[1].toLowerCase() === 'https';
+}
+
 // 嵌套列表：公众号里 ul/ol 能正确嵌套，直接生成真结构（比扁平缩进可靠）
-function wechatList(tree: ListItem[] | undefined, flat: string[] | undefined, liStyle: string, accent = ''): string {
+function wechatList(
+  tree: ListItem[] | undefined,
+  flat: string[] | undefined,
+  liStyle: string,
+  accent = '',
+  ordered = false,
+): string {
   if (!tree || !tree.length) return (flat || []).map((it) => `<li style="${liStyle}">${it}</li>`).join('');
+  const tag = ordered ? 'ol' : 'ul';
   const build = (from: number, depth: number): { html: string; next: number } => {
     let s = '';
     let open: string | null = null;
@@ -36,7 +54,7 @@ function wechatList(tree: ListItem[] | undefined, flat: string[] | undefined, li
       k++;
       if (k < tree.length && tree[k].depth > depth) {
         const sub = build(k, tree[k].depth);
-        open += `<ul style="padding-left:24px;">${sub.html}</ul>`;
+        open += `<${tag} style="padding-left:24px;">${sub.html}</${tag}>`;
         k = sub.next;
       }
     }
@@ -78,13 +96,28 @@ export function blockPlain(bk: Block): string {
   if (bk.type === 'footnotes' && bk.footnotes) {
     return ['注', ...bk.footnotes.map((n) => `${n.id} ${stripTags(n.text)}`)].join('\n');
   }
+  if (bk.type === 'chart' && bk.chart) {
+    const spec = bk.chart;
+    const head = spec.options.title ? `【图】${spec.options.title}` : '【图】数据';
+    const rows = spec.categories.map((cat, i) =>
+      `${cat}: ${spec.series.map((s, j) => `${s.name} ${spec.values[j][i]}`).join('，')}`
+    );
+    return [head, ...rows].join('\n');
+  }
+  if (bk.type === 'image' && bk.image) {
+    const cap = stripTags(bk.text || bk.image.alt || '').trim();
+    return cap ? `[图] ${cap}` : '[图]';
+  }
   if (bk.type === 'table' && bk.table) {
     // 纯文本没有表格，就按「列 | 列」逐行还原 —— 至少保住行列关系
     const row = (cells: string[]) => cells.map(stripTags).join(' | ');
     return [row(bk.table.head), ...bk.table.rows.map(row)].join('\n');
   }
   if (bk.listTree && bk.listTree.length) {
-    return bk.listTree.map((it) => `${'  '.repeat(it.depth)}${bk.ordered ? '' : '· '}${stripTags(it.text)}`).join('\n');
+    return bk.listTree.map((it) => {
+      const box = it.checked === undefined ? (bk.ordered ? '' : '· ') : (it.checked ? '☑ ' : '☐ ');
+      return `${'  '.repeat(it.depth)}${box}${stripTags(it.text)}`;
+    }).join('\n');
   }
   if (bk.type === 'code') return bk.text;
   return bk.items
@@ -92,7 +125,12 @@ export function blockPlain(bk: Block): string {
     : stripTags(bk.text);
 }
 
-export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken): { html: string; text: string } {
+export function adaptWechat(
+  ir: ContentIR,
+  plan: LayoutPlan,
+  token: DesignToken,
+  plugins: Plugin[] = [],
+): { html: string; text: string } {
   const [s, , b] = token.type.scale;
   const style = {
     p: `font-size:${b}px;line-height:${token.type.lineHeight};color:${token.color.fg};margin:0 0 20px;`,
@@ -114,18 +152,16 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
   // 行内标记的"解转义 + 补内联样式"：公众号会剥掉 <style>，所有样式必须写进标签上。
   // v1.3 起多三条（高亮 / 上标 / 下标），否则复制出去会变成 `&lt;mark&gt;高亮&lt;/mark&gt;` 这种字符串 ——
   // 那是最糟的一种"支持"：预览里有、粘进编辑器就成乱码。
+  // 行内标记补内联样式：公众号会剥掉 <style>，所有样式必须写进标签上。
+  // 不再全局反转义 `&lt;` / `&gt;` / `&amp;` —— 避免把正文里的 `<div>` 或 `a < b` 变成活标签。
   const dec = (t: string): string => t
-    .replace(/&lt;strong&gt;(.+?)&lt;\/strong&gt;/g, `<strong style="${style.strong}">$1</strong>`)
-    .replace(/&lt;code&gt;(.+?)&lt;\/code&gt;/g, `<code style="${style.code}">$1</code>`)
-    // 三条新语法要同时认两种形态：转义过的实体串，和 renderInline 直出的真标签。
-    // 只认一种就会出现"预览里有样式、粘贴后没样式"——两边都算错。
-    .replace(/&lt;mark class=&quot;hl&quot;&gt;|<mark class="hl">/g, `<span style="${style.mark}">`)
-    .replace(/&lt;\/mark&gt;|<\/mark>/g, '</span>')
-    .replace(/&lt;sup&gt;|<sup>/g, `<sup style="${style.sup}">`)
-    .replace(/&lt;\/sup&gt;|<\/sup>/g, '</sup>')
-    .replace(/&lt;sub&gt;|<sub>/g, `<sub style="${style.sub}">`)
-    .replace(/&lt;\/sub&gt;|<\/sub>/g, '</sub>')
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    .replace(/<strong>/g, `<strong style="${style.strong}">`)
+    .replace(/<code class="inline">/g, `<code style="${style.code}">`)
+    .replace(/<code>/g, `<code style="${style.code}">`)
+    .replace(/<mark class="hl">/g, `<span style="${style.mark}">`)
+    .replace(/<\/mark>/g, '</span>')
+    .replace(/<sup>/g, `<sup style="${style.sup}">`)
+    .replace(/<sub>/g, `<sub style="${style.sub}">`);
   // 单块渲染器：引用容器的子块要递归调用同一份实现。
   // 另写一套「引用里的表格怎么排」必然与这里漂移，最后就是一个平台两种长相。
   const emit = (variant: string, block: Block, safe: string): string => {
@@ -137,11 +173,13 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
       case 'section':
         out.push(`<h2 style="${style.h2}">${safe}</h2>`);
         break;
-      case 'numbered-list':
-        out.push(`<ol style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent)}</ol>`);
+      case 'numbered-list': {
+        const startAttr = block.listStart && block.listStart > 1 ? ` start="${block.listStart}"` : '';
+        out.push(`<ol${startAttr} style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent, true)}</ol>`);
         break;
+      }
       case 'bullet-list':
-        out.push(`<ul style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent)}</ul>`);
+        out.push(`<ul style="padding-left:24px;">${wechatList(block.listTree, block.items, style.li, token.color.accent, false)}</ul>`);
         break;
       case 'table': {
         if (block.table) {
@@ -218,11 +256,23 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
         out.push(`<section style="margin:0 0 28px;">${rows}</section>`);
         break;
       }
+      case 'image': {
+        if (block.image) {
+          const imgSrc = block.image.uri || block.image.src;
+          const cap = safe ? `<figcaption style="font-size:${s}px;color:${token.color.muted};text-align:center;margin:8px 0 0;">${safe}</figcaption>` : '';
+          if (isSafeImageUrl(imgSrc)) {
+            out.push(`<figure style="margin:0 0 28px;text-align:center;"><img src="${esc(imgSrc)}" alt="${esc(block.image.alt)}" style="max-width:100%;height:auto;border-radius:${token.radius}px;">${cap}</figure>`);
+          } else if (block.image.alt) {
+            out.push(`<p style="${style.p}">[图] ${esc(block.image.alt)}</p>`);
+          }
+        }
+        break;
+      }
       // 文末注：一条一行，编号与正文上标对得上
       case 'footnotes': {
         const lis = (block.footnotes || []).map((n) =>
           `<p style="font-size:${s}px;line-height:1.6;color:${token.color.muted};margin:0 0 8px;padding-left:24px;">`
-          + `<span style="color:${token.color.accent};font-weight:700;">${n.id}</span> ${n.text}</p>`).join('');
+          + `<span style="color:${token.color.accent};font-weight:700;">${esc(n.id)}</span> ${dec(n.text)}</p>`).join('');
         out.push(`<section style="margin:28px 0 0;border-top:1px solid ${token.color.border};padding-top:16px;">`
           + `<p style="font-size:${s}px;letter-spacing:3px;color:${token.color.muted};margin:0 0 10px;">注</p>${lis}</section>`);
         break;
@@ -236,7 +286,7 @@ export function adaptWechat(ir: ContentIR, plan: LayoutPlan, token: DesignToken)
   for (const slot of plan.pages.flat()) {
     const { variant, block } = slot;
     if (variant === 'quote-nest' && block.children?.length) {
-      const inner = block.children.map((c) => emit(decideVariant(c), c, dec(c.text))).join('');
+      const inner = block.children.map((c) => emit(decideVariant(c, plugins), c, dec(c.text))).join('');
       parts.push(`<blockquote style="${style.quote}font-style:normal;">${inner}</blockquote>`);
       continue;
     }
@@ -293,15 +343,49 @@ export function adaptX(ir: ContentIR, maxWeight = 280): Tweet[] {
       }
       continue;
     }
+    // 结构化块统一走 blockPlain，避免表格 / 定义列表 / 脚注 / 图片在顶层推文串里静默消失
+    if (b.type === 'table' || b.type === 'deflist' || b.type === 'footnotes' || b.type === 'image') {
+      const p = blockPlain(b);
+      if (p) units.push(p);
+      continue;
+    }
     // 引用容器没有 text，只能摊平子块 —— 否则引用里的内容在推文串里整段消失
     const plain = b.children?.length ? blockPlain(b) : b.text.replace(/<[^>]+>/g, '');
-    if (b.items) {
-      b.items.forEach((it, i) => units.push(`${b.ordered ? `${i + 1}.` : '•'} ${it.replace(/<[^>]+>/g, '')}`));
+    if (b.listTree?.length) {
+      const counters: number[] = [];
+      b.listTree.forEach((it) => {
+        const box = it.checked === undefined ? '' : (it.checked ? '☑ ' : '☐ ');
+        let marker = '•';
+        if (b.ordered) {
+          counters.length = it.depth + 1;
+          const start = it.depth === 0 && counters[0] === undefined ? (b.listStart || 1) : undefined;
+          counters[it.depth] = start !== undefined ? start : (counters[it.depth] || 0) + 1;
+          marker = `${counters[it.depth]}.`;
+        }
+        units.push(`${'  '.repeat(it.depth)}${marker} ${box}${stripTags(it.text)}`);
+      });
+    } else if (b.items) {
+      b.items.forEach((it, i) => units.push(`${b.ordered ? `${(b.listStart || 1) + i}.` : '•'} ${it.replace(/<[^>]+>/g, '')}`));
     } else if (plain) {
       // 按句号/问号/换行切分，避免一条推文塞太长
       units.push(...plain.split(/(?<=[。！？!?\n])/).filter((u) => u.trim()));
     }
   }
+
+  // 把超长单元切成不破坏 URL 的原子片段（URL 视作整体，避免把链接拦腰截断）
+  const splitKeepingUrls = (s: string): string[] => {
+    const out: string[] = [];
+    const re = /https?:\/\/\S+/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(s)) !== null) {
+      if (m.index > last) out.push(...Array.from(s.slice(last, m.index)));
+      out.push(m[0]);
+      last = m.index + m[0].length;
+    }
+    if (last < s.length) out.push(...Array.from(s.slice(last)));
+    return out;
+  };
 
   const tweets: Tweet[] = [];
   let buf = '';
@@ -316,12 +400,16 @@ export function adaptX(ir: ContentIR, maxWeight = 280): Tweet[] {
       flush();
       if (xWeight(u) > maxWeight) {
         let cur = '';
-        for (const ch of u) {
-          if (xWeight(cur + ch) > maxWeight) {
+        for (const piece of splitKeepingUrls(u)) {
+          if (cur && xWeight(cur + piece) > maxWeight) {
             tweets.push({ index: tweets.length + 1, text: cur, weight: xWeight(cur) });
             cur = '';
           }
-          cur += ch;
+          if (!cur && xWeight(piece) > maxWeight) {
+            tweets.push({ index: tweets.length + 1, text: piece, weight: xWeight(piece) });
+          } else {
+            cur += piece;
+          }
         }
         buf = cur;
       } else {

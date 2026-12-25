@@ -54,9 +54,18 @@ export function charWidthCoarse(ch: string, fontSize: number): number {
   return CJK.test(ch) || FULLWIDTH_PUNCT.test(ch) ? fontSize : fontSize * 0.55;
 }
 
-/** 兼容档文本宽（layout 现有 textWidth 的行为，原样搬到单一真源） */
+function decodeBasicEntities(s: string): string {
+  return s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/** 兼容档文本宽（layout 现有 textWidth 的行为，先解码基础 HTML 实体避免 &amp; 等被放大估宽） */
 export function textWidthCoarse(s: string, fontSize: number): number {
-  const plain = s.replace(/<[^>]+>/g, '');
+  const plain = decodeBasicEntities(s.replace(/<[^>]+>/g, ''));
   let w = 0;
   for (const ch of plain) w += charWidthCoarse(ch, fontSize);
   return w;
@@ -64,11 +73,11 @@ export function textWidthCoarse(s: string, fontSize: number): number {
 
 /**
  * A2-2：标题确定性字号降档。
- * 估算行数（精细档，更接近实绘）→ 字号档位：1-2 行不降、3 行降一档、4 行降两档、>4 降三档并告警。
- * 短标题返回 1（默认路径字节不变）。档位系数 0.88^n，下限 0.7。
+ * 估算行数（精细档，更接近实绘）→ 字号档位：1-2 行不降、3 行降 2 步、4 行及以上降 3 步并告警。
+ * 短标题返回 1（默认路径字节不变）。线性步长 max(0.7, 1 - 0.12 * steps)。
  */
 export function titleScaleFor(text: string, baseSize: number, contentW: number): { scale: number; lines: number; warn: boolean } {
-  const plain = text.replace(/<[^>]+>/g, '');
+  const plain = decodeBasicEntities(text.replace(/<[^>]+>/g, ''));
   const lines = Math.max(1, Math.ceil(textWidthFine(plain, baseSize) / Math.max(1, contentW)));
   if (lines <= 2) return { scale: 1, lines, warn: false };
   const steps = lines >= 5 ? 3 : lines - 1;

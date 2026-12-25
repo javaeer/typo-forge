@@ -5,8 +5,9 @@
 //   写：renderFormSource() 生成标准源码行 → applyForm() 只替换该块的行区间
 // 铁律：默认（不点表单）逐字节不变；非法输入一律中文报错，不静默降级。
 import { Block, TableAlign } from './types';
-import { ImageFrame, formatImageFrameArgs, parseImageFrameArgs } from './design/image-frame';
+import { ImageFrame, FRAME_MIN, FRAME_MAX, formatImageFrameArgs, parseImageFrameArgs } from './design/image-frame';
 import { ChartType, ChartOptions, VALID_TYPES, DEFAULT_OPTIONS } from './chart/types';
+import { splitCSVLine } from './chart/parse';
 import { htmlToPlain } from './inline';
 import { addQuote, stripQuote } from './rewrite';
 import { FOOTNOTE_FORM_RE, FOOTNOTE_ID_RE } from './parser';
@@ -36,6 +37,7 @@ export interface StepsForm {
 export interface ChartForm {
   kind: 'chart';
   chartType: ChartType;
+  categoryLabel?: string;
   categories: string[];
   series: { name: string; values: number[] }[];
   options: ChartOptions;
@@ -183,9 +185,20 @@ export function formOf(block: Block, markdown?: string): BlockForm | null {
 
   if (block.type === 'chart' && block.chart) {
     const c = block.chart;
+    let categoryLabel: string | undefined;
+    if (src && c.sourceFormat === 'csv') {
+      const inner = src.slice(1, src.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(src[src.length - 1]) ? -1 : undefined);
+      let cursor = 0;
+      while (cursor < inner.length && (!inner[cursor].trim() || /^[a-zA-Z]+\s*=/.test(inner[cursor].trim()))) cursor++;
+      if (inner[cursor]) {
+        const header = splitCSVLine(inner[cursor]);
+        if (header[0] && header[0] !== '类别') categoryLabel = header[0];
+      }
+    }
     return {
       kind: 'chart',
       chartType: c.type,
+      ...(categoryLabel ? { categoryLabel } : {}),
       categories: [...c.categories],
       series: c.series.map((s, i) => ({ name: s.name, values: [...(c.values[i] || [])] })),
       options: { ...c.options },
@@ -305,9 +318,16 @@ export function renderFormSource(form: BlockForm): string[] {
         opts.push(`maxCategories=${o.maxCategories}`);
       }
       if (opts.length) lines.push(opts.join(' '));
-      lines.push(['类别', ...form.series.map((s) => s.name)].map(csvCell).join(','));
+      lines.push([form.categoryLabel || '类别', ...form.series.map((s) => s.name)].map(csvCell).join(','));
       form.categories.forEach((c, i) => {
-        lines.push([csvCell(c), ...form.series.map((s) => String(s.values[i] ?? 0))].join(','));
+        const vals = form.series.map((s) => {
+          const v = s.values[i];
+          if (typeof v !== 'number' || !Number.isFinite(v)) {
+            throw new Error(`系列「${s.name}」第 ${i + 1} 个值缺失或非法，不能自动补零`);
+          }
+          return String(v);
+        });
+        lines.push([csvCell(c), ...vals].join(','));
       });
       lines.push('```');
       return lines;
@@ -348,14 +368,19 @@ export function validateForm(raw: unknown, expected: FormKind | string): BlockFo
       if (typeof f.frame !== 'object' || f.frame === null || Array.isArray(f.frame)) {
         throw new Error('装裱帧数据格式不对');
       }
-      // 借 parseImageFrameArgs 的同一套白名单与边界：先序列化再解析，规则只有一份
+      const fr = f.frame as Record<string, unknown>;
+      // 先按各字段自身上下界校验数字类型与范围，再序列化交给 parseImageFrameArgs
+      const bounds: readonly [keyof typeof fr & string, keyof typeof FRAME_MIN, boolean][] = [
+        ['borderWidth', 'border-width', true],
+        ['radius', 'radius', true],
+        ['pad', 'pad', true],
+        ['rotate', 'rotate', false],
+      ];
+      for (const [prop, key, isInt] of bounds) {
+        if (fr[prop] !== undefined) intIn(fr[prop], FRAME_MIN[key], FRAME_MAX[key], `装裱参数 ${prop}`, isInt);
+      }
       const rawArgs = formatImageFrameArgs(f.frame as ImageFrame);
       frame = rawArgs ? parseImageFrameArgs(rawArgs) : {};
-      // 额外挡掉「数字型字段传了字符串」这类夹带
-      const fr = f.frame as Record<string, unknown>;
-      for (const k of ['borderWidth', 'radius', 'pad', 'rotate'] as const) {
-        if (fr[k] !== undefined) intIn(fr[k], -15, 60, `装裱参数 ${k}`, k !== 'rotate');
-      }
     }
     return { kind: 'image', alt, src, frame };
   }
@@ -369,10 +394,13 @@ export function validateForm(raw: unknown, expected: FormKind | string): BlockFo
     return { kind: 'stat', value, label, note };
   }
 
+  const hasFenceBreaker = (s: string) => s.split('\n').some((l) => /^\s*(?::::|`{3,}|~{3,})/.test(l));
+
   if (kind === 'quote') {
     const cite = text(f.cite ?? '', '署名', FORM_LIMITS.quoteCite);
     const body = text(f.text ?? '', '引文', FORM_LIMITS.quoteText, true);
     if (!body.trim()) throw new Error('引文不能为空');
+    if (hasFenceBreaker(body)) throw new Error('引文不能包含以 ::: 或代码围栏（```/~~~）开头的行');
     return { kind: 'quote', cite, text: body };
   }
 
@@ -387,6 +415,7 @@ export function validateForm(raw: unknown, expected: FormKind | string): BlockFo
     const items = rawItems.map((it, i) => {
       const s = text(it, `第 ${i + 1} 步`, FORM_LIMITS.stepsItemLen);
       if (!s) throw new Error(`第 ${i + 1} 步不能为空`);
+      if (hasFenceBreaker(s)) throw new Error(`第 ${i + 1} 步不能以 ::: 或代码围栏（\`\`\`/~~~）开头`);
       return s;
     });
     return { kind: 'steps', title, items };
@@ -443,7 +472,8 @@ export function validateForm(raw: unknown, expected: FormKind | string): BlockFo
     if (ro.showValues !== undefined) options.showValues = !!ro.showValues;
     if (ro.yTicks !== undefined) options.yTicks = intIn(ro.yTicks, 2, 12, '刻度数');
     if (ro.maxCategories !== undefined) options.maxCategories = intIn(ro.maxCategories, 1, 200, '类别上限');
-    return { kind: 'chart', chartType, categories, series, options };
+    const categoryLabel = f.categoryLabel !== undefined ? text(f.categoryLabel, '类别表头', 40) : undefined;
+    return { kind: 'chart', chartType, ...(categoryLabel ? { categoryLabel } : {}), categories, series, options };
   }
 
   if (kind === 'table') {
@@ -486,6 +516,8 @@ export function validateForm(raw: unknown, expected: FormKind | string): BlockFo
       const term = text(o.term ?? '', `第 ${i + 1} 个术语`, FORM_LIMITS.defLen);
       const def = text(o.def ?? '', `第 ${i + 1} 条定义`, FORM_LIMITS.defLen);
       if (!term) throw new Error(`第 ${i + 1} 个术语不能为空`);
+      if (term.startsWith(':')) throw new Error(`第 ${i + 1} 个术语不能以 : 开头`);
+      if (hasFenceBreaker(term)) throw new Error(`第 ${i + 1} 个术语不能以 ::: 或代码围栏开头`);
       if (!def) throw new Error(`第 ${i + 1} 条定义不能为空`);
       return { term, def };
     });
@@ -529,7 +561,7 @@ export function formKindOf(block: Block): FormKind | null {
   return null;
 }
 
-export function applyForm(markdown: string, block: Block, form: BlockForm): { markdown: string } {
+export function applyForm(markdown: string, block: Block, form: BlockForm): { markdown: string; warnings?: string[] } {
   if (!block.src) throw new Error('这一块没有源码位置信息，无法写回');
   const expect = formKindOf(block);
   if (!expect) throw new Error(`这种块没有表单：${block.type}`);
@@ -587,7 +619,14 @@ export function applyForm(markdown: string, block: Block, form: BlockForm): { ma
     if (bodyBefore.join('\n') !== bodyAfter.join('\n')) {
       throw new Error('脚注写回会影响正文内容，已拒绝本次保存（请重新打开脚注表单）');
     }
-    return { markdown: out.join('\n') };
+    const bodyText = bodyAfter.join('\n');
+    const orphans = existing
+      .map((n) => n.id)
+      .filter((id) => !newById.has(id) && bodyText.includes(`[^${id}]`));
+    return {
+      markdown: out.join('\n'),
+      ...(orphans.length ? { warnings: [`正文仍引用已删除或重命名的脚注：${orphans.map((id) => `[^${id}]`).join('、')}`] } : {}),
+    };
   }
 
   const { start, end } = block.src;

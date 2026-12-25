@@ -11,6 +11,7 @@
 // 于是"我只改了一个字"变成"整篇格式重排"。
 import { Block } from './types';
 import { blockToEditable } from './binding';
+import { joinSoftLines } from './inline';
 
 /** 插入面板的 12 种块（§26.2）。模板必须自身合法，否则用户点一下就报错 */
 export interface MdBlockSnippet {
@@ -66,10 +67,15 @@ export function insertAfter(md: string, block: Block, snippet: MdBlockSnippet): 
   const lines = split(md);
   const at = block.src.end + 1;
   if (at > lines.length) throw new Error(`插入位置越界：第 ${at + 1} 行`);
-  const body = snippet.text.replace(/\n$/, '').split('\n');
-  // 前后各留一个空行：md 的块边界靠空行，不留的话新块会和邻块粘成一段
-  const need = at < lines.length && lines[at].trim() === '' ? body : [...body, ''];
-  const head = at > 0 && lines[at - 1].trim() === '' ? need : ['', ...need];
+  const depth = block.quoteDepth || 0;
+  const rawBody = snippet.text.replace(/\n$/, '').split('\n');
+  const body = depth
+    ? rawBody.map((l) => (l.trim() === '' ? '>'.repeat(depth) : `${'> '.repeat(depth)}${l}`))
+    : rawBody;
+  const sep = depth ? '>'.repeat(depth) : '';
+  // 前后各留一个空行（引用内留空引用行）：md 的块边界靠空行，不留的话新块会和邻块粘成一段
+  const need = at < lines.length && lines[at].replace(/>/g, '').trim() === '' ? body : [...body, sep];
+  const head = at > 0 && lines[at - 1].replace(/>/g, '').trim() === '' ? need : [sep, ...need];
   const out = [...lines.slice(0, at), ...head, ...lines.slice(at)];
   return { markdown: out.join('\n'), at: at + (head.length - need.length) };
 }
@@ -123,21 +129,32 @@ function contentLines(md: string, block: Block): string[] {
   const lines = split(md).slice(block.src.start, block.src.end + 1);
   const depth = block.quoteDepth || 0;
   // E11：`>文字`（无空格）也是合法引用行，只剥 `> ` 会把 `>` 带进编辑内容
-  const unq = lines.map((l) => (depth ? l.replace(new RegExp(`^(?:> ?){${depth}}`), '') : l));
+  const unq = lines.map((l) => {
+    let s = l;
+    for (let k = 0; k < depth; k++) s = s.replace(/^ {0,3}>(?: |\t)?/, '');
+    return s;
+  });
   if (unq.length === 0) return [];
   switch (block.type) {
     case 'heading':
-      return unq.map((l) => l.replace(/^ {0,3}#{1,6}\s+/, '').replace(/\s*#*\s*$/, ''));
+      // 只剥空白后的闭合 #（保留 `## C#` / `## F#`）
+      return unq.map((l) => l.replace(/^ {0,3}#{1,6}\s+/, '').replace(/\s+#+\s*$/, '').replace(/\s+$/, ''));
     case 'list':
       return unq.filter((l) => l.trim()).map((l) => l.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+/, ''));
     case 'quote':
-      return unq.map((l) => l.replace(/^ {0,3}>\s?/, ''));
-    case 'code':
-      // 去掉首尾围栏，中间原样
-      if (/^\s*(`{3,}|~{3,})/.test(unq[0] || '')) {
-        return unq.slice(1, unq[unq.length - 1].match(/^\s*(`{3,}|~{3,})\s*$/) ? -1 : undefined);
+      return unq.map((l) => l.replace(/^ {0,3}>(?: |\t)?/, ''));
+    case 'code': {
+      // 去掉首尾围栏（收尾字符与长度须匹配开围栏），中间原样
+      const openM = (unq[0] || '').match(/^\s*(`{3,}|~{3,})/);
+      if (openM) {
+        const ch = openM[1][0];
+        const len = openM[1].length;
+        const last = unq[unq.length - 1] || '';
+        const closeRe = new RegExp(`^\\s*${ch}{${len},}\\s*$`);
+        return unq.slice(1, unq.length > 1 && closeRe.test(last) ? -1 : undefined);
       }
       return unq.map((l) => l.replace(/^( {4}|\t)/, ''));
+    }
     case 'table':
       return unq.filter((l) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(l));
     case 'divider':
@@ -180,10 +197,10 @@ export function retypeBlock(md: string, block: Block, to: RetypeTarget): string 
   let next: string[];
   switch (to) {
     case 'h2':
-      next = [`## ${text.join(' ')}`];
+      next = [`## ${joinSoftLines(text)}`];
       break;
     case 'h3':
-      next = [`### ${text.join(' ')}`];
+      next = [`### ${joinSoftLines(text)}`];
       break;
     case 'ul':
       next = text.map((l) => `- ${l}`);

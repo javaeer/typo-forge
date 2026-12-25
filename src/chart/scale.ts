@@ -15,17 +15,21 @@ export function niceTicks(min: number, max: number, target = 5): NiceScale {
   if (!Number.isFinite(min) || !Number.isFinite(max)) throw new Error('niceTicks: 非有限数');
   let lo = min;
   let hi = max;
+  if (lo > hi) [lo, hi] = [hi, lo];
   if (lo === hi) hi = lo + Math.max(1, Math.abs(lo) * 0.1);
   const range = hi - lo;
   const rough = range / Math.max(1, target);
+  if (!Number.isFinite(rough) || rough <= 0) throw new Error('niceTicks: 数值范围无效');
   const mag = Math.pow(10, Math.floor(Math.log10(rough)));
   const residual = rough / mag;
   const mult = residual < 1.5 ? 1 : residual < 3 ? 2 : residual < 7 ? 5 : 10;
   const step = mult * mag;
+  if (!Number.isFinite(step) || step <= 0) throw new Error('niceTicks: 刻度步长无效');
   const niceLo = Math.floor(lo / step) * step;
   const niceHi = Math.ceil(hi / step) * step;
   const ticks: number[] = [];
   const count = Math.round((niceHi - niceLo) / step);
+  if (!Number.isFinite(count) || count > 1000) throw new Error('niceTicks: 刻度数量过多');
   for (let i = 0; i <= count; i++) ticks.push(round6(niceLo + step * i));
   return { ticks, lo: niceLo, hi: niceHi, step };
 }
@@ -35,6 +39,7 @@ export function domainOf(values: number[][]): { min: number; max: number } {
   let max = -Infinity;
   for (const row of values) {
     for (const v of row) {
+      if (!Number.isFinite(v)) throw new Error(`domainOf: 非有限值 ${v}`);
       if (v < min) min = v;
       if (v > max) max = v;
     }
@@ -59,9 +64,20 @@ export function bandCenters(count: number, left: number, width: number): number[
   return Array.from({ length: count }, (_, i) => bandX(i, count, left, width));
 }
 
-// 时间线位置：全为合法日期则按真实时间间隔，否则等距
+function parseDateUTC(raw: string): number {
+  const s = raw.trim();
+  const ym = s.match(/^(\d{4})-(\d{1,2})$/);
+  if (ym) return Date.UTC(Number(ym[1]), Number(ym[2]) - 1, 1);
+  const ymd = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (ymd) return Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+  const y = s.match(/^(\d{4})$/);
+  if (y) return Date.UTC(Number(y[1]), 0, 1);
+  return Date.parse(s);
+}
+
+// 时间线位置：全为合法日期则按 UTC 真实时间间隔（避免跨时区漂移），否则等距
 export function timelinePositions(categories: string[], left: number, width: number): number[] {
-  const dates = categories.map((c) => Date.parse(c));
+  const dates = categories.map((c) => parseDateUTC(c));
   const allDates = dates.every((d) => !Number.isNaN(d));
   if (!allDates || categories.length < 2) {
     return categories.map((_, i) => left + width * (categories.length === 1 ? 0.5 : i / (categories.length - 1)));

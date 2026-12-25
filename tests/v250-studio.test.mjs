@@ -260,7 +260,7 @@ test('E11 引用前缀剥离容忍 `>文字`（无空格），空内容提前返
   // 空内容行（unq.length === 0）提前返回，不进入后续下标访问
   const src = fs.readFileSync(path.join(ROOT, 'src', 'blocks-edit.ts'), 'utf-8');
   assert.ok(src.includes('if (unq.length === 0) return [];'), '缺少空内容行提前返回');
-  assert.match(src, /\(\?:\> \?\)\{\$/);
+  assert.match(src, /\^ \{0,3\}>\(\?: \|\\t\)\?/);
 });
 
 test('E12 CI electron job 不再残留 macOS 条件步骤（macOS 全部在 macos-suite）', () => {

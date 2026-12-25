@@ -56,8 +56,8 @@ export function readFrontmatter(markdown: string): {
     if (!raw.trim()) continue;
     const m = raw.match(/^([A-Za-z_][\w.-]*)\s*:\s*(.*)$/);
     if (!m || FORBIDDEN_KEYS.has(m[1])) continue;
-    // 空值键且下一行缩进 = 未知多行 YAML 块起始行，不参与单行键表单/模板变量
-    if (!m[2].trim() && lines[i + 1] && /^\s{2,}\S/.test(lines[i + 1])) continue;
+    // 空值键且后续非空行缩进或为 YAML 列表项 = 未知多行 YAML 块起始行
+    if (!m[2].trim() && isMultilineStart(lines, i + 1)) continue;
     let val = m[2].trim();
     if (val.length >= 2 && ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))) {
       val = val.slice(1, -1);
@@ -78,10 +78,17 @@ function cleanValue(v: unknown, key: string): string {
   return t;
 }
 
-/** 需要引号的情形：首尾空格（trim 已去）、以引号开头/结尾、等于 ---（会截断块） */
+function isMultilineStart(lines: string[], nextIdx: number): boolean {
+  let j = nextIdx;
+  while (j < lines.length && !lines[j].trim()) j++;
+  const next = lines[j];
+  return !!next && (/^\s+\S/.test(next) || /^-\s/.test(next));
+}
+
+/** 需要引号的情形：首尾引号、YAML 结构前缀(#/[/{)、含 ': ' 或等于 --- */
 function quoteValue(v: string): string {
   if (v === '---') throw new Error('值不能是 ---（会截断 frontmatter 块）');
-  if (/^["']|["']$/.test(v)) {
+  if (/^["']|["']$/.test(v) || /^[#[{]/.test(v) || /:\s/.test(v)) {
     if (!v.includes('"')) return '"' + v + '"';
     if (!v.includes("'")) return "'" + v + "'";
     throw new Error('该值同时含单引号与双引号，无法写入 frontmatter');
@@ -143,7 +150,7 @@ export function writeFrontmatter(markdown: string, values: Record<string, unknow
     const m = raw.match(rowRe);
     // 空值键且下一行是缩进块 = 未知多行 YAML 的起始行（`nested:` + `  a: 1`）；
     // 整块原样保留，否则删掉起始行会让后续缩进行变成孤儿、破坏 YAML 结构。
-    const multiStart = m && !m[2].trim() && orig[i + 1] && /^\s{2,}\S/.test(orig[i + 1]);
+    const multiStart = !!(m && !m[2].trim() && isMultilineStart(orig, i + 1));
     if (m && !FORBIDDEN_KEYS.has(m[1]) && !multiStart) {
       emitted.add(m[1]);
       if (next[m[1]] === undefined) continue; // 显式清空/未提交 = 删除该键
