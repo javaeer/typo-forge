@@ -130,11 +130,17 @@ function imageLookup(opts: ImageResolveOptions): (src: string) => string {
     const candidate = variants.some((s) => path.isAbsolute(s))
       ? variants.filter((s) => path.isAbsolute(s))
       : variants.flatMap((s) => [...bases, ...fallback, ...builtin].map((d) => path.resolve(d, s)));
+    // 显式绝对路径或含 .. 段 = 有穿越意图：哪怕目标不存在也按「越界」拒绝（不泄露存在性），
+    // 普通相对路径找不到只报「找不到图片」—— 旧版把每个越界候选都算越界，正常缺图会被误报成越界。
+    const escaping = variants.some((v) => path.isAbsolute(v) || /(^|[\\/])\.\.([\\/]|$)/.test(v));
     let hit: string | undefined;
     let sawOutside = false;
     for (const f of candidate) {
-      // 先看文件是否真的存在，再判越界：不存在的候选路径不该被说成「越界」（旧版文案误导）
-      if (!fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      const exists = fs.existsSync(f) && fs.statSync(f).isFile();
+      if (!exists) {
+        if (escaping && restricted) sawOutside = true;
+        continue;
+      }
       if (restricted && !isInsideRoots(f, allowed)) { sawOutside = true; continue; }
       hit = f;
       break;
