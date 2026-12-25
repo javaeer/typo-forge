@@ -4,7 +4,7 @@ import { RATIO_PRESETS, PAPER_PRESETS, COLOR_SLOTS } from '../design/catalog';
 import { SUPPORT, supportSummary } from '../support';
 import { MD_SNIPPETS } from '../studio-options';
 import { FONT_SIZE_PARTS, FONT_SIZE_MIN, FONT_SIZE_MAX } from '../design/type-parts';
-import { IMAGE_FRAME_KINDS, IMAGE_BORDER_KINDS, IMAGE_TONES, FRAME_MIN, FRAME_MAX } from '../design/image-frame';
+import { IMAGE_FRAME_KINDS, IMAGE_BORDER_KINDS, IMAGE_SHADOW_KINDS, IMAGE_TONES, FRAME_MIN, FRAME_MAX } from '../design/image-frame';
 import { MD_BLOCK_SNIPPETS } from '../blocks-edit';
 import { TEMPLATES, TEMPLATE_GROUPS, defaultTemplate } from '../templates';
 import { htmlToMdSource } from '../html2md';
@@ -120,6 +120,18 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .edit-panel label{font-size:11px;color:var(--accent);display:block;margin-bottom:6px}
   .edit-panel textarea{width:100%;min-height:74px;resize:vertical;font-size:12px;line-height:1.6;padding:8px}
   .edit-panel .actions{display:flex;gap:8px;margin-top:8px;justify-content:flex-end}
+  .edit-form{max-height:340px;overflow:auto;padding-right:2px}
+  .edit-form .frow{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+  .edit-form .frow>label{flex:none;width:64px;font-size:10.5px;color:var(--dim);margin:0}
+  .edit-form .frow>input,.edit-form .frow>select,.edit-form .frow>textarea{flex:1;min-width:0;font-size:11.5px;padding:4px 6px}
+  .edit-form textarea{min-height:52px}
+  .edit-form .grid{width:100%;border-collapse:collapse;margin:4px 0 6px;table-layout:fixed}
+  .edit-form .grid th{font-size:10px;color:var(--dim);font-weight:500;padding:2px 3px;text-align:left}
+  .edit-form .grid td{padding:1px 2px}
+  .edit-form .grid input{width:100%;box-sizing:border-box;font-size:11px;padding:3px 4px}
+  .edit-form .grid .rm{width:18px;height:18px;padding:0;line-height:1;font-size:10px}
+  .edit-form .rowbtn{font-size:10.5px;padding:3px 7px;margin:2px 4px 2px 0}
+  .edit-form .grp{font-size:10.5px;color:var(--dim);margin:8px 0 4px;border-top:1px dashed var(--line);padding-top:6px}
   .hint{font-size:11px;color:#666;padding:8px 12px;line-height:1.7}
   .preview-pane{display:flex;flex-direction:column;min-width:0;min-height:0;background:#1c1c1c;position:relative}
   .preview-bar{flex:none;height:36px;display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1px solid var(--line);font-size:11px;color:var(--dim);letter-spacing:.5px}
@@ -311,6 +323,7 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
     <div class="edit-panel" id="editPanel">
       <label id="editLabel">编辑块</label>
       <textarea id="editText"></textarea>
+      <div class="edit-form hide" id="editForm"></div>
       <div class="actions"><button id="editCancel">取消</button><button class="primary" id="editSave">写回源码</button></div>
     </div>
     <div class="hint">点选块 → 改文字 → 写回源码（双向绑定）</div>
@@ -492,6 +505,11 @@ const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</
 const md = $('md'), cards = $('cards'), statusEl = $('status'), outline = $('outline');
 // 指令块模板由 studio-options 单一维护，这里只负责注入（避免模板字符串二次转义）
 const SNIPS = ${JSON.stringify(Object.fromEntries(MD_SNIPPETS.map((s) => [s.id, s.text])))};
+// 块级表单用的枚举与边界（服务端单一真源，前端只做展示）
+const FRAME_META = ${JSON.stringify({
+  kinds: IMAGE_FRAME_KINDS, borders: IMAGE_BORDER_KINDS, shadows: IMAGE_SHADOW_KINDS,
+  tones: IMAGE_TONES, min: FRAME_MIN, max: FRAME_MAX,
+})};
 // 插入面板的 14 种块（§26.2）同样由服务端单一维护：模板自身合法性已被测试盯住
 const MD_BLOCKS = ${JSON.stringify(MD_BLOCK_SNIPPETS.map((s) => ({ id: s.id, label: s.label })))};
 // 各级字号的部件清单与边界由服务端单一维护（与 CLI / 估算 / 实绘同源）
@@ -501,7 +519,7 @@ const FS_DEFAULT = {};
 // 富文本粘贴：把服务端那一份转换器的源码注进来（同一份实现，见 html2md.ts 的注释）
 ${htmlToMdSource()}
 ${draftScriptSource()}
-const editPanel = $('editPanel'), editText = $('editText'), editLabel = $('editLabel');
+const editPanel = $('editPanel'), editText = $('editText'), editLabel = $('editLabel'), editFormEl = $('editForm');
 let timer = null, currentBlock = null, outlineData = [], lastCli = '', baseColors = {}, themeColors = {};
 let lastChrome = {}, lastBindings = {}, lastFmKeys = [];
 let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，避免卡片与状态栏错位
@@ -940,10 +958,255 @@ $('btnRedo').onclick = async () => {
   md.value = next; saveHash(); scheduleDraft(); await preview(); toast('已重做');
   syncUndo();
 };
+// ---- 块级表单（v2.7）：自造语法的表单投影 ----
+// 表单不存第二份状态：渲染自 outline[].form（服务端从 IR 提取），保存发回 op:'form'，
+// 由服务端 validateForm + renderFormSource 生成标准源码。这里只做控件与内存对象。
+let currentForm = null;
+function fEl(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+function fInput(val, ph, type) { const i = fEl('input'); i.type = type || 'text'; i.value = val == null ? '' : String(val); if (ph) i.placeholder = ph; return i; }
+function fArea(val, rows) { const t = fEl('textarea'); t.value = val == null ? '' : String(val); if (rows) t.rows = rows; return t; }
+function fSelect(val, opts) { const s = fEl('select'); opts.forEach(function (o) { const op = fEl('option', null, o[1]); op.value = o[0]; s.appendChild(op); }); s.value = val == null ? '' : String(val); return s; }
+function fRow(label, ctrl) { const r = fEl('div', 'frow'); r.appendChild(fEl('label', null, label)); r.appendChild(ctrl); return r; }
+function fGroup(txt) { return fEl('div', 'grp', txt); }
+function fBtn(txt, fn) { const b = fEl('button', 'rowbtn', txt); b.type = 'button'; b.onclick = fn; return b; }
+function fOpts(list, blank) { const out = blank ? [['', blank]] : []; list.forEach(function (v) { out.push([v, v]); }); return out; }
+
+function renderBlockForm(form) {
+  currentForm = JSON.parse(JSON.stringify(form));
+  const f = currentForm;
+  editFormEl.innerHTML = '';
+  const add = function (n) { editFormEl.appendChild(n); return n; };
+
+  if (f.kind === 'image') {
+    f.frame = f.frame || {};
+    const alt = fInput(f.alt, '题注（同时是 alt）');
+    alt.oninput = function () { f.alt = alt.value; };
+    add(fRow('题注', alt));
+    add(fGroup('装裱帧（数值留空 = 跟随预设）'));
+    const kind = fSelect(f.frame.kind || 'plain', fOpts(FRAME_META.kinds));
+    kind.onchange = function () { f.frame.kind = kind.value; };
+    add(fRow('帧', kind));
+    const tone = fSelect(f.frame.tone || '', fOpts(FRAME_META.tones, '跟随预设'));
+    tone.onchange = function () { if (tone.value) f.frame.tone = tone.value; else delete f.frame.tone; };
+    add(fRow('纸底色', tone));
+    const border = fSelect(f.frame.border || '', fOpts(FRAME_META.borders, '跟随预设'));
+    border.onchange = function () { if (border.value) f.frame.border = border.value; else delete f.frame.border; };
+    add(fRow('外边框', border));
+    const shadow = fSelect(f.frame.shadow || '', fOpts(FRAME_META.shadows, '跟随预设'));
+    shadow.onchange = function () { if (shadow.value) f.frame.shadow = shadow.value; else delete f.frame.shadow; };
+    add(fRow('阴影', shadow));
+    [['borderWidth', '边框宽'], ['radius', '圆角'], ['pad', '内衬'], ['rotate', '倾斜']].forEach(function (pr) {
+      const k = pr[0];
+      const inp = fInput(f.frame[k] == null ? '' : f.frame[k], '跟随预设', 'number');
+      inp.min = FRAME_META.min[k === 'borderWidth' ? 'border-width' : k];
+      inp.max = FRAME_META.max[k === 'borderWidth' ? 'border-width' : k];
+      inp.oninput = function () {
+        const v = inp.value.trim();
+        if (v === '') delete f.frame[k]; else f.frame[k] = Number(v);
+      };
+      add(fRow(pr[1], inp));
+    });
+    return;
+  }
+
+  if (f.kind === 'stat') {
+    const v = fInput(f.value, '如 87%'); v.oninput = function () { f.value = v.value; };
+    const l = fInput(f.label, '一句话说明这个数字'); l.oninput = function () { f.label = l.value; };
+    const n = fInput(f.note, '来源 / 口径（可空）'); n.oninput = function () { f.note = n.value; };
+    add(fRow('数值', v)); add(fRow('说明', l)); add(fRow('来源', n));
+    return;
+  }
+
+  if (f.kind === 'quote') {
+    const c = fInput(f.cite, '署名（可空）'); c.oninput = function () { f.cite = c.value; };
+    const t = fArea(f.text, 4); t.oninput = function () { f.text = t.value; };
+    add(fRow('署名', c)); add(fRow('引文', t));
+    return;
+  }
+
+  if (f.kind === 'steps') {
+    const title = fInput(f.title, '步骤标题'); title.oninput = function () { f.title = title.value; };
+    const ta = fArea(f.items.join('\\n'), 5);
+    ta.oninput = function () { f.items = ta.value.split('\\n').map(function (x) { return x.trim(); }).filter(Boolean); };
+    add(fRow('标题', title));
+    add(fGroup('步骤（每行一步，序号由版式生成）'));
+    add(ta);
+    return;
+  }
+
+  if (f.kind === 'chart') {
+    f.options = f.options || {};
+    const type = fSelect(f.chartType, fOpts(['bar', 'line', 'timeline', 'pie', 'stacked-bar']));
+    type.onchange = function () { f.chartType = type.value; };
+    add(fRow('类型', type));
+    const title = fInput(f.options.title || '', '可空');
+    title.oninput = function () { f.options.title = title.value; };
+    add(fRow('标题', title));
+    const unit = fInput(f.options.unit || '', '如 万');
+    unit.oninput = function () { f.options.unit = unit.value; };
+    add(fRow('单位', unit));
+    const sorted = fSelect(f.options.sorted || 'none', [['none', '不排序'], ['desc', '降序'], ['asc', '升序']]);
+    sorted.onchange = function () { f.options.sorted = sorted.value; };
+    add(fRow('排序', sorted));
+    const hc = fEl('input'); hc.type = 'checkbox'; hc.checked = !!f.options.horizontal;
+    hc.onchange = function () { f.options.horizontal = hc.checked; };
+    add(fRow('横向', hc));
+    const sc = fEl('input'); sc.type = 'checkbox'; sc.checked = f.options.showValues !== false;
+    sc.onchange = function () { f.options.showValues = sc.checked; };
+    add(fRow('标数值', sc));
+    add(fGroup('数据（首列类别，其余每列一个系列）'));
+    const wrap = fEl('div');
+    const draw = function () {
+      wrap.innerHTML = '';
+      const tb = fEl('table', 'grid');
+      const hr = fEl('tr');
+      hr.appendChild(fEl('th', null, '类别'));
+      f.series.forEach(function (s, j) {
+        const th = fEl('th');
+        const inp = fInput(s.name, '系列' + (j + 1));
+        inp.oninput = function () { s.name = inp.value; };
+        th.appendChild(inp); hr.appendChild(th);
+      });
+      tb.appendChild(hr);
+      f.categories.forEach(function (c, i) {
+        const tr = fEl('tr');
+        const ci = fInput(c, '类别');
+        ci.oninput = function () { f.categories[i] = ci.value; };
+        const td0 = fEl('td'); td0.appendChild(ci); tr.appendChild(td0);
+        f.series.forEach(function (s, j) {
+          const vi = fInput(s.values[i] == null ? 0 : s.values[i], '', 'number');
+          vi.oninput = function () { s.values[i] = Number(vi.value); };
+          const td = fEl('td'); td.appendChild(vi); tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      });
+      wrap.appendChild(tb);
+      wrap.appendChild(fBtn('+ 类别', function () {
+        f.categories.push('类别' + (f.categories.length + 1));
+        f.series.forEach(function (s) { s.values.push(0); });
+        draw();
+      }));
+      wrap.appendChild(fBtn('- 类别', function () {
+        if (f.categories.length <= 1) return toast('至少保留一个类别');
+        f.categories.pop(); f.series.forEach(function (s) { s.values.pop(); }); draw();
+      }));
+      wrap.appendChild(fBtn('+ 系列', function () {
+        if (f.series.length >= 6) return toast('最多 6 个系列');
+        f.series.push({ name: '系列' + (f.series.length + 1), values: f.categories.map(function () { return 0; }) });
+        draw();
+      }));
+      wrap.appendChild(fBtn('- 系列', function () {
+        if (f.series.length <= 1) return toast('至少保留一个系列');
+        f.series.pop(); draw();
+      }));
+    };
+    add(wrap); draw();
+    return;
+  }
+
+  if (f.kind === 'table') {
+    const wrap = fEl('div');
+    const draw = function () {
+      wrap.innerHTML = '';
+      const tb = fEl('table', 'grid');
+      const hr = fEl('tr');
+      f.head.forEach(function (h, k) {
+        const th = fEl('th');
+        const inp = fInput(h, '列' + (k + 1));
+        inp.oninput = function () { f.head[k] = inp.value; };
+        th.appendChild(inp); hr.appendChild(th);
+      });
+      tb.appendChild(hr);
+      const ar = fEl('tr');
+      f.head.forEach(function (_, k) {
+        const td = fEl('td');
+        const sel = fSelect(f.align[k] || 'left', [['left', '左'], ['center', '中'], ['right', '右']]);
+        sel.onchange = function () { f.align[k] = sel.value; };
+        td.appendChild(sel); ar.appendChild(td);
+      });
+      tb.appendChild(ar);
+      f.rows.forEach(function (r, i) {
+        const tr = fEl('tr');
+        f.head.forEach(function (_, k) {
+          const td = fEl('td');
+          const inp = fInput(r[k] == null ? '' : r[k], '');
+          inp.oninput = function () { r[k] = inp.value; };
+          td.appendChild(inp); tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      });
+      wrap.appendChild(tb);
+      wrap.appendChild(fBtn('+ 行', function () { f.rows.push(f.head.map(function () { return ''; })); draw(); }));
+      wrap.appendChild(fBtn('- 行', function () { if (f.rows.length) { f.rows.pop(); draw(); } }));
+      wrap.appendChild(fBtn('+ 列', function () {
+        if (f.head.length >= 12) return toast('最多 12 列');
+        f.head.push('列' + (f.head.length + 1));
+        f.rows.forEach(function (r) { r.push(''); });
+        f.align.push('left');
+        draw();
+      }));
+      wrap.appendChild(fBtn('- 列', function () {
+        if (f.head.length <= 1) return toast('至少保留一列');
+        f.head.pop(); f.rows.forEach(function (r) { r.pop(); }); f.align.pop(); draw();
+      }));
+    };
+    add(fGroup('表格（表头 / 对齐 / 数据）'));
+    add(wrap); draw();
+    return;
+  }
+
+  if (f.kind === 'deflist') {
+    const wrap = fEl('div');
+    const draw = function () {
+      wrap.innerHTML = '';
+      f.items.forEach(function (it, i) {
+        const term = fInput(it.term, '术语'); term.oninput = function () { it.term = term.value; };
+        const def = fInput(it.def, '定义'); def.oninput = function () { it.def = def.value; };
+        const row = fEl('div', 'frow');
+        row.appendChild(term); row.appendChild(def);
+        row.appendChild(fBtn('✕', function () { if (f.items.length <= 1) return toast('至少保留一项'); f.items.splice(i, 1); draw(); }));
+        wrap.appendChild(row);
+      });
+      wrap.appendChild(fBtn('+ 术语', function () { f.items.push({ term: '', def: '' }); draw(); }));
+    };
+    add(fGroup('术语 / 定义')); add(wrap); draw();
+    return;
+  }
+
+  if (f.kind === 'footnotes') {
+    const wrap = fEl('div');
+    const draw = function () {
+      wrap.innerHTML = '';
+      f.items.forEach(function (it, i) {
+        const id = fInput(it.id, '编号'); id.style.flex = '0 0 52px';
+        id.oninput = function () { it.id = id.value; };
+        const tx = fInput(it.text, '注文'); tx.oninput = function () { it.text = tx.value; };
+        const row = fEl('div', 'frow');
+        row.appendChild(id); row.appendChild(tx);
+        row.appendChild(fBtn('✕', function () { if (f.items.length <= 1) return toast('至少保留一条'); f.items.splice(i, 1); draw(); }));
+        wrap.appendChild(row);
+      });
+      wrap.appendChild(fBtn('+ 脚注', function () { f.items.push({ id: String(f.items.length + 1), text: '' }); draw(); }));
+    };
+    add(fGroup('脚注编号 / 注文')); add(wrap); draw();
+    return;
+  }
+}
+
 function selectBlock(b) {
   currentBlock = b.id;
   editLabel.textContent = '编辑块 ' + b.id + ' · ' + b.type + ' · 行 ' + (b.start + 1) + '-' + (b.end + 1);
-  editText.value = b.text;
+  if (b.form) {
+    editText.classList.add('hide');
+    editFormEl.classList.remove('hide');
+    renderBlockForm(b.form);
+  } else {
+    currentForm = null;
+    editFormEl.classList.add('hide');
+    editFormEl.innerHTML = '';
+    editText.classList.remove('hide');
+    editText.value = b.text;
+  }
   editPanel.classList.add('show');
   renderOutline();
   const lines = md.value.split('\\n');
@@ -952,11 +1215,22 @@ function selectBlock(b) {
   md.focus(); md.setSelectionRange(before, before);
   md.scrollTop = Math.max(0, b.start * 24 - md.clientHeight / 2);
 }
-$('editCancel').onclick = () => { editPanel.classList.remove('show'); currentBlock = null; renderOutline(); };
+$('editCancel').onclick = () => { editPanel.classList.remove('show'); currentBlock = null; currentForm = null; editFormEl.innerHTML = ''; renderOutline(); };
 $('editSave').onclick = async () => {
   if (!currentBlock) return;
   setStatus('写回源码中…');
   try {
+    // 结构化块走表单通道：服务端 validateForm + renderFormSource 生成标准源码
+    if (currentForm) {
+      const r = await fetch('/api/block', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ markdown: md.value, state: S, op: 'form', id: currentBlock, form: currentForm }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || '写回失败');
+      commitMarkdown(d.markdown, '写回表单');
+      await preview();
+      toast(d.note || '已写回源码并重新排版');
+      return;
+    }
     const r = await fetch('/api/patch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ markdown: md.value, id: currentBlock, text: editText.value, state: S }) });
     const d = await r.json();

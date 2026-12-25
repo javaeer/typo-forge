@@ -149,6 +149,33 @@ export function parseImageFrameArgs(raw: string): ImageFrame {
 }
 
 /**
+ * 反向：ImageFrame → 单图 {...} 参数串（不含花括号）。与 parseImageFrameArgs 互逆。
+ * 键序固定（frame,tone,border,border-width,border-color,shadow,radius,pad,rotate,tape），
+ * 未设的键不输出 —— 表单往返稳定，默认（全空）返回空串、不写花括号。
+ */
+export function formatImageFrameArgs(frame: ImageFrame): string {
+  const parts: string[] = [];
+  const others: string[] = [];
+  const push = (k: string, v: string | number | undefined) => {
+    if (v !== undefined) others.push(`${k}=${v}`);
+  };
+  push('tone', frame.tone);
+  push('border', frame.border);
+  push('border-width', frame.borderWidth);
+  push('border-color', frame.borderColor);
+  push('shadow', frame.shadow);
+  push('radius', frame.radius);
+  push('pad', frame.pad);
+  push('rotate', frame.rotate);
+  if (frame.tape !== undefined) others.push(`tape=${frame.tape ? 1 : 0}`);
+  // frame=plain 只有「同时设了别的参数」时才需要显式写出：
+  // 否则全局默认是 sticky 时，单图的 plain 会被全局帧覆盖掉。
+  if (frame.kind && (frame.kind !== 'plain' || others.length)) parts.push(`frame=${frame.kind}`);
+  parts.push(...others);
+  return parts.join(',');
+}
+
+/**
  * 全局默认 + 单图覆盖 + 帧预设 → 完整几何与 CSS 值。
  * 优先级：单图 > 全局 > 帧预设 > plain。
  */

@@ -9,6 +9,7 @@ import { compileAndRender, compileToPlan, loadTheme } from './compiler';
 import { buildHTML } from './renderer';
 import { platformInfo } from './platforms/registry';
 import { editableBlocks } from './binding';
+import { applyForm, validateForm, type BlockForm } from './block-forms';
 import { rewriteBlock } from './rewrite';
 import { applyOverrides } from './design/override';
 import { typeSizes } from './design/type-parts';
@@ -529,6 +530,13 @@ export function createStudioServer(): StudioServer {
         }
         if (op === 'swap') {
           return json(res, 200, { markdown: swapBlocks(markdown, need(body.idA), need(body.idB)), note: '已调序' });
+        }
+        // v2.7 块级表单：前端只发结构化字段，生成源码是服务端纯函数（可单测）
+        if (op === 'form') {
+          const b = need(body.id);
+          const f = validateForm(body.form, String((body.form && body.form.kind) || ''));
+          const r = applyForm(markdown, b, f as BlockForm);
+          return json(res, 200, { markdown: r.markdown, note: `已写回「${f.kind}」表单` });
         }
         throw new Error(`未知块操作：${op}`);
       }

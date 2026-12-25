@@ -3,6 +3,7 @@
 import { Block } from './types';
 import { htmlToPlain } from './inline';
 import { blockToMarkdown, rewriteBlock } from './rewrite';
+import { formOf, BlockForm } from './block-forms';
 
 // 序列化实现搬到 rewrite.ts（回写保真与"按语义重写"是同一件事的两面，
 // 分开放会形成 binding ⇄ rewrite 的循环依赖）。这里转出去，老调用方不用改。
@@ -66,15 +67,27 @@ export function patchBlock(markdown: string, block: Block, newText: string): str
 }
 
 // 给定 markdown，返回每个块的可编辑信息（供 Studio 展示）
+//
+// v2.7：带 `form`（结构化字段，给块级表单用）。form 是源码的投影 ——
+// 前端按 form.kind 渲染表单，保存时发回服务端由 applyForm 生成标准源码。
+// 不传 markdown 时 form 仍可提取（只是文本字段回退到纯文本，丢行内标记），
+// 所以老调用方只取 text 不受影响。
 export function editableBlocks(
   blocks: Block[],
+  markdown?: string,
   depth = 0,
-): { id: string; type: string; text: string; start: number; end: number; depth: number }[] {
-  const out: { id: string; type: string; text: string; start: number; end: number; depth: number }[] = [];
+): {
+  id: string; type: string; text: string; start: number; end: number; depth: number;
+  form: BlockForm | null;
+}[] {
+  const out: {
+    id: string; type: string; text: string; start: number; end: number; depth: number;
+    form: BlockForm | null;
+  }[] = [];
   for (const b of blocks) {
     // 容器块自己不列出来（它的 text 是空的，改它没有意义），只列它里面的子块
     if (b.children?.length) {
-      out.push(...editableBlocks(b.children, depth + 1));
+      out.push(...editableBlocks(b.children, markdown, depth + 1));
       continue;
     }
     if (!b.src) continue;
@@ -86,6 +99,7 @@ export function editableBlocks(
       start: b.src.start,
       end: b.src.end,
       depth,
+      form: formOf(b, markdown),
     });
   }
   return out;

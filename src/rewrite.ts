@@ -255,13 +255,13 @@ function editLine(srcLine: string, plain: string, next: string): string | null {
 }
 
 /** 剥/补 n 层 `> ` 前缀（回写时原样补回） */
-function stripQuote(line: string, depth: number): string {
+export function stripQuote(line: string, depth: number): string {
   let s = line;
   for (let k = 0; k < depth; k++) s = s.replace(/^ {0,3}>\s?/, '');
   return s;
 }
 
-function addQuote(line: string, depth: number): string {
+export function addQuote(line: string, depth: number): string {
   if (!depth) return line;
   return line.trim() === '' ? '>'.repeat(depth) : `${'> '.repeat(depth)}${line}`;
 }
