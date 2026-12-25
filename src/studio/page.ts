@@ -7,6 +7,7 @@ import { FONT_SIZE_PARTS, FONT_SIZE_MIN, FONT_SIZE_MAX } from '../design/type-pa
 import { IMAGE_FRAME_KINDS, IMAGE_BORDER_KINDS, IMAGE_SHADOW_KINDS, IMAGE_TONES, FRAME_MIN, FRAME_MAX } from '../design/image-frame';
 import { MD_BLOCK_SNIPPETS } from '../blocks-edit';
 import { TEMPLATES, TEMPLATE_GROUPS, defaultTemplate } from '../templates';
+import { FM_KNOWN_KEYS } from '../frontmatter-edit';
 import { htmlToMdSource } from '../html2md';
 import { draftScriptSource } from './draft-source';
 
@@ -184,6 +185,13 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
   .export-card a{color:#7fd67f;text-decoration:none;margin-right:12px;border-bottom:1px dashed #3a5a3a}
   .export-card a:hover{color:#b6ffb6}
   .export-card .path{color:#6a8a6a;font-family:monospace;font-size:10px}
+  .fm-add{display:flex;gap:6px;margin:6px 0}
+  .fm-add input{flex:1;min-width:0;font-size:11.5px;padding:4px 6px}
+  .fm-act{display:flex;justify-content:flex-end;margin-bottom:4px}
+  .fm-row{display:flex;align-items:center;gap:6px;margin-bottom:5px}
+  .fm-row>label{flex:none;width:62px;font-size:10.5px;color:var(--dim);margin:0}
+  .fm-row>input{flex:1;min-width:0;font-size:11.5px;padding:4px 6px}
+  .fm-row .rm{width:18px;height:18px;padding:0;line-height:1;font-size:10px;flex:none}
   .fm-slots{display:flex;flex-wrap:wrap;gap:6px}
   .fm-slots button{font-size:10px;padding:3px 8px;border:1px solid var(--line);border-radius:4px;background:#222;color:#bcd;cursor:pointer}
   .fm-slots button:hover{border-color:var(--accent);color:#fff}
@@ -424,6 +432,15 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
         </div>
       </details>
 
+      <details class="sec" id="secFm"><summary>文档属性<span class="badge" id="bdFm">无</span></summary>
+        <div class="sec-body">
+          <div id="fmForm"></div>
+          <div class="fm-add"><input type="text" id="fmNewKey" placeholder="新字段名，如 author" spellcheck="false"><button class="mini" id="fmAddBtn">添加</button></div>
+          <div class="fm-act"><button class="mini primary" id="fmApply">应用到文档</button></div>
+          <div class="note">写回 YAML 头部；留空表示删除该键。改完点「应用」。</div>
+        </div>
+      </details>
+
       <details class="sec" id="secChrome" open><summary>页眉页脚<span class="badge" id="bdChrome">跟随主题</span></summary>
         <div class="sec-body">
           <div class="field chrome" data-slot="header"><label>页眉</label>
@@ -520,6 +537,7 @@ const FS_DEFAULT = {};
 ${htmlToMdSource()}
 ${draftScriptSource()}
 const editPanel = $('editPanel'), editText = $('editText'), editLabel = $('editLabel'), editFormEl = $('editForm');
+const FM_KNOWN = ${JSON.stringify(FM_KNOWN_KEYS)};
 let timer = null, currentBlock = null, outlineData = [], lastCli = '', baseColors = {}, themeColors = {};
 let lastChrome = {}, lastBindings = {}, lastFmKeys = [];
 let seq = 0;   // 预览请求序号：快速改参数时丢弃过期响应，避免卡片与状态栏错位
@@ -796,6 +814,7 @@ async function preview() {
     updateChromeResolved();
     updateBadges();
     renderFrontmatterSlots(d.frontmatter);
+  renderFmForm(d.frontmatter);
     const sums = d.summary || [];
     setStatus(sums.length ? '已同步 · ' + sums.join(' · ') : '已同步 · 全程跟随主题');
   } catch (e) { setStatus(e.message, true); }
@@ -835,6 +854,57 @@ function renderFrontmatterSlots(fm) {
   list.innerHTML = keys.map(k => '<button data-fm="' + esc(k) + '" title="' + esc(fm[k]) + '">{' + esc(k) + '}</button>').join('');
   list.querySelectorAll('button').forEach(b => b.onclick = () => insertAtCursor('{' + b.getAttribute('data-fm') + '}', '插入模板变量'));
 }
+// ---- 文档属性（v2.7）：frontmatter 表单，改完点「应用」写回 YAML 头部 ----
+let fmDraft = {};
+function renderFmForm(fm) {
+  const box = $('fmForm');
+  fmDraft = Object.assign({}, fm || {});
+  const keys = Object.keys(fmDraft);
+  const extra = keys.filter(function (k) { return !FM_KNOWN.some(function (f) { return f.key === k; }); });
+  box.innerHTML = '';
+  const row = function (key, label, val, removable) {
+    const r = document.createElement('div'); r.className = 'fm-row';
+    const l = document.createElement('label'); l.textContent = label; l.title = key;
+    const inp = document.createElement('input'); inp.type = 'text'; inp.value = val || '';
+    inp.placeholder = '留空 = 不设置';
+    inp.oninput = function () { fmDraft[key] = inp.value; };
+    r.appendChild(l); r.appendChild(inp);
+    if (removable) {
+      const b = document.createElement('button'); b.className = 'rm'; b.type = 'button'; b.textContent = '✕';
+      b.title = '删除该字段';
+      b.onclick = function () { delete fmDraft[key]; renderFmForm(fmDraft); };
+      r.appendChild(b);
+    }
+    box.appendChild(r);
+  };
+  FM_KNOWN.forEach(function (f) { row(f.key, f.label, fmDraft[f.key], false); });
+  extra.forEach(function (k) { row(k, k, fmDraft[k], true); });
+  const badge = $('bdFm');
+  if (badge) badge.textContent = keys.length ? keys.length + ' 字段' : '无';
+}
+$('fmApply').onclick = async function () {
+  setStatus('写回文档属性…');
+  try {
+    const r = await fetch('/api/frontmatter', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ markdown: md.value, values: fmDraft }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '写回失败');
+    if (!d.changed) return toast('没有改动');
+    commitMarkdown(d.markdown, '写回文档属性');
+    await preview();
+    toast('已写回文档属性');
+  } catch (e) { setStatus(e.message, true); }
+};
+$('fmAddBtn').onclick = function () {
+  const inp = $('fmNewKey');
+  const k = (inp.value || '').trim();
+  if (!/^[A-Za-z_][\w.-]*$/.test(k)) return toast('字段名只能是字母/数字/下划线/点/连字符，且以字母或下划线开头');
+  if (fmDraft[k] !== undefined) return toast('字段已存在：' + k);
+  fmDraft[k] = '';
+  inp.value = '';
+  renderFmForm(fmDraft);
+};
+
 function renderCards(d) {
   const w = d.meta.canvas.width, h = d.meta.canvas.height;
   const aspect = w / h;

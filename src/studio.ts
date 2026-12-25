@@ -9,6 +9,7 @@ import { compileAndRender, compileToPlan, loadTheme } from './compiler';
 import { buildHTML } from './renderer';
 import { platformInfo } from './platforms/registry';
 import { editableBlocks } from './binding';
+import { writeFrontmatter } from './frontmatter-edit';
 import { applyForm, validateForm, type BlockForm } from './block-forms';
 import { rewriteBlock } from './rewrite';
 import { applyOverrides } from './design/override';
@@ -467,6 +468,13 @@ export function createStudioServer(): StudioServer {
           summary: summarize(st),
           cli: stateToCli(st),
         });
+      }
+
+      // v2.7 文档属性：frontmatter 表单写回（值未变时零字节变化）
+      if (p === '/api/frontmatter' && req.method === 'POST') {
+        const body = JSON.parse(await readBody(req));
+        const r = writeFrontmatter(String(body.markdown || ''), body.values || {});
+        return json(res, 200, { markdown: r.markdown, changed: r.changed });
       }
 
       if (p === '/api/patch' && req.method === 'POST') {
