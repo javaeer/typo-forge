@@ -1,0 +1,14 @@
+# pnpm 12 又把它从 onlyBuiltDependencies 数组改成了 allowBuilds 映射。
+#
+# electron 的 postinstall 会去 GitHub 拉 ~100MB 平台二进制，国内经常 ECONNRESET，
+# 一挂就把整个 pnpm install 判失败 —— 而 CLI 与 Studio 用的是系统浏览器，
+# 根本不需要这个二进制。所以这里显式关掉：
+#
+#   pnpm install            几秒装完纯 JS 依赖，pnpm build && pnpm studio 直接可用
+#   pnpm setup:electron     真要用桌面版 / 打包时再补（带镜像与重试）
+#
+# 关掉不等于装不上：false 只表示「不自动跑 postinstall」。写 false 而不是删掉这一行，
+# 是为了让 pnpm 明确知道这是有意为之，不再反复提示 "Ignored build scripts: electron"。
+allowBuilds:
+  electron: false
+  electron-winstaller: false
