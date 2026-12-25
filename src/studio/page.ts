@@ -28,6 +28,14 @@ function optgroup(title: string, items: { value: string; label: string }[]): str
   return `<optgroup label="${title}">${items.map((i) => `<option value="${i.value}">${i.label}</option>`).join('')}</optgroup>`;
 }
 
+// 工具条插入菜单分组（v2.7）：与「插」弹层同源，都取 MD_BLOCK_SNIPPETS —— 一份真源
+const INS_GROUPS: { label: string; ids: string[] }[] = [
+  { label: '文本', ids: ['p', 'h2', 'h3', 'ul', 'task', 'ol', 'quote'] },
+  { label: '结构', ids: ['table', 'img', 'code', 'divider', 'pagebreak'] },
+  { label: '指令块', ids: ['stat', 'quoteHero', 'steps'] },
+  { label: '扩展', ids: ['deflist', 'footnote'] },
+];
+
 export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): string {
   const ratioGroups = ['竖版', '横版', '方形', '纸张开本', '超宽'];
   const ratioOpts = ['<option value="">跟随主题（1080×1440）</option>']
@@ -275,6 +283,10 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
     padding:6px;display:flex;flex-wrap:wrap;gap:4px;max-width:260px;box-shadow:0 10px 30px rgba(0,0,0,.6)}
   .blockpop button{font-size:11px;padding:4px 8px;background:#242424;border:1px solid #3d3d3d;border-radius:4px}
   .blockpop button:hover{border-color:var(--accent);color:#fff}
+  .tp-hint{font-size:10px;color:var(--dim);padding:6px 7px 2px}
+  .tp-grid{display:grid;grid-template-columns:repeat(8,16px);gap:2px;padding:5px 7px 7px}
+  .tp-grid button{width:16px;height:16px;padding:0;border:1px solid #3d3d3d;background:#242424;border-radius:2px;cursor:pointer}
+  .tp-grid button.on{background:var(--accent);border-color:var(--accent)}
 </style></head><body>
 <header>
   <div class="logo">TYPO<span>FORGE</span> STUDIO</div>
@@ -317,8 +329,8 @@ export function pageHTML(cfg: StudioConfig, sessionToken: string, nonce = ''): s
       <button class="mini" id="btnUndo" title="撤销上一步块编辑（Ctrl/⌘ + Z）" aria-label="撤销">↶</button>
       <button class="mini" id="btnRedo" title="重做（Ctrl/⌘ + Shift + Z）" aria-label="重做">↷</button>
       <button class="mini" id="btnInsertImg" title="上传图片并插入到光标处（支持中文/空格文件名）">图片</button>
-      <select id="insKind" class="mini" title="在光标处插入指令块">
-        <option value="">插入指令块…</option>${MD_SNIPPETS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}
+      <select id="insKind" class="mini" title="在光标处插入块">
+        <option value="">插入块…</option>${INS_GROUPS.map((g) => `<optgroup label="${g.label}">${g.ids.map((id) => { const x = MD_BLOCK_SNIPPETS.find((s) => s.id === id); return x ? `<option value="${x.id}">${x.label}</option>` : ''; }).join('')}</optgroup>`).join('')}
       </select>
     </div>
     <textarea id="md" spellcheck="false" placeholder="在这里写内容，或把 .md 文件拖进来…"></textarea>
@@ -521,14 +533,14 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const md = $('md'), cards = $('cards'), statusEl = $('status'), outline = $('outline');
 // 指令块模板由 studio-options 单一维护，这里只负责注入（避免模板字符串二次转义）
-const SNIPS = ${JSON.stringify(Object.fromEntries(MD_SNIPPETS.map((s) => [s.id, s.text])))};
+const SNIPS = ${JSON.stringify(Object.fromEntries(MD_BLOCK_SNIPPETS.map((s) => [s.id, s.text])))};
 // 块级表单用的枚举与边界（服务端单一真源，前端只做展示）
 const FRAME_META = ${JSON.stringify({
   kinds: IMAGE_FRAME_KINDS, borders: IMAGE_BORDER_KINDS, shadows: IMAGE_SHADOW_KINDS,
   tones: IMAGE_TONES, min: FRAME_MIN, max: FRAME_MAX,
 })};
 // 插入面板的 14 种块（§26.2）同样由服务端单一维护：模板自身合法性已被测试盯住
-const MD_BLOCKS = ${JSON.stringify(MD_BLOCK_SNIPPETS.map((s) => ({ id: s.id, label: s.label })))};
+const MD_BLOCKS = ${JSON.stringify(MD_BLOCK_SNIPPETS.map((s) => ({ id: s.id, label: s.label, text: s.text, caret: s.caret })))};
 // 各级字号的部件清单与边界由服务端单一维护（与 CLI / 估算 / 实绘同源）
 const FS_PARTS = ${JSON.stringify(FONT_SIZE_PARTS)};
 const FS_MIN = ${FONT_SIZE_MIN}, FS_MAX = ${FONT_SIZE_MAX};
@@ -1724,17 +1736,53 @@ $('btnExport').onclick = async () => {
   finally { btn.disabled = false; }
 };
 
-// 插入指令块模板：光标处插入，插完光标落到模板末尾，直接就能改写
+// 插入块：光标处插入，光标落到 caret 行（指令块模板落到可改写的那一行）
+function insertBlockText(text, caret) {
+  const s = md.selectionStart == null ? md.value.length : md.selectionStart;
+  const en = md.selectionEnd == null ? s : md.selectionEnd;
+  const before = md.value.slice(0, s), after = md.value.slice(en);
+  const t = text.replace(/\\n+$/, '');
+  // 块边界靠空行：插入前后各保证一个空行，免得新块与邻块粘成一段
+  const pre = before === '' || before.endsWith('\\n\\n') ? '' : (before.endsWith('\\n') ? '\\n' : '\\n\\n');
+  const post = after === '' ? '\\n' : (after.startsWith('\\n\\n') ? '' : (after.startsWith('\\n') ? '\\n' : '\\n\\n'));
+  const next = before + pre + t + post + after;
+  const lines = t.split('\\n');
+  let off = 0;
+  for (let i = 0; i < Math.min(caret || 0, lines.length); i++) off += lines[i].length + 1;
+  commitMarkdown(next, '插入块');
+  const pos = s + pre.length + off;
+  md.focus(); md.setSelectionRange(pos, pos);
+}
+// 表格：选行列（8×8 网格）再生成骨架 —— 不让用户手敲一堆竖线
+function openTablePicker() {
+  const anchor = $('insKind');
+  let html = '<div class="tp-hint">选行 × 列</div><div class="tp-grid" id="tpGrid">';
+  for (let r = 1; r <= 8; r++) for (let c = 1; c <= 8; c++) html += '<button type="button" data-r="' + r + '" data-c="' + c + '"></button>';
+  html += '</div>';
+  const el = popAt(anchor, html);
+  const btns = Array.prototype.slice.call(el.querySelectorAll('#tpGrid button'));
+  const hl = function (r, c) {
+    btns.forEach(function (b) { b.classList.toggle('on', Number(b.getAttribute('data-r')) <= r && Number(b.getAttribute('data-c')) <= c); });
+  };
+  btns.forEach(function (b) {
+    b.onmouseenter = function () { hl(Number(b.getAttribute('data-r')), Number(b.getAttribute('data-c'))); };
+    b.onclick = function () {
+      closePop();
+      const r = Number(b.getAttribute('data-r')), c = Number(b.getAttribute('data-c'));
+      const cells = function (fn) { return '| ' + Array.from({ length: c }, function (_, i) { return fn(i); }).join(' | ') + ' |'; };
+      const out = [cells(function (i) { return '列' + (i + 1); }), cells(function () { return '---'; })];
+      for (let i = 1; i < r; i++) out.push(cells(function () { return ' '; }));
+      insertBlockText(out.join('\\n') + '\\n', 0);
+    };
+  });
+}
 $('insKind').onchange = (e) => {
   const k = e.target.value;
   e.target.value = '';
-  if (!SNIPS[k]) return;
-  const s = md.selectionStart == null ? md.value.length : md.selectionStart;
-  const en = md.selectionEnd == null ? s : md.selectionEnd;
-  const next = md.value.slice(0, s) + SNIPS[k] + md.value.slice(en);
-  const pos = s + SNIPS[k].length;
-  commitMarkdown(next, '插入指令块');
-  md.focus(); md.setSelectionRange(pos, pos);
+  if (k === 'table') return openTablePicker();
+  const sn = MD_BLOCKS.find(function (x) { return x.id === k; });
+  if (!sn) return;
+  insertBlockText(sn.text, sn.caret);
 };
 
 // 逐字输入：把一次连续输入会话合并成一步 Undo（800ms 静默或失焦即结算），

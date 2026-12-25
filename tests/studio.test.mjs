@@ -278,8 +278,8 @@ test('页面脚本：对 HTTP 响应里的 <script> 做语法校验（白屏事�
     const m = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
     assert.ok(m, '页面里应有内联脚本');
     assert.doesNotThrow(() => new vm.Script(m[1]), '页面脚本语法必须合法');
-    assert.match(html, /插入指令块/, '面板要有指令块插入入口');
-    assert.match(m[1], /const SNIPS = \{/, '模板要从 MD_SNIPPETS 注入');
+    assert.match(html, /插入块/, '面板要有块插入入口');
+    assert.match(m[1], /const SNIPS = \{/, '模板要从块片段注入');
   } finally {
     server.close();
   }
